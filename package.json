@@ -1,0 +1,15 @@
+{
+  "name": "AgentWebApplication",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "reload": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dotnet/project-reload.ps1",
+    "new:service": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dotnet/create-service.ps1",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@10.15.1"
+}

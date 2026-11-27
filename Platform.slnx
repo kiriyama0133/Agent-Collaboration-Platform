@@ -1,0 +1,35 @@
+<Solution>
+  <Folder Name="/Aspire/">
+    <Project Path="AppHost/Agent/Agent.AppHost/Agent.AppHost.csproj" Id="73e9a9a5-1bf0-4b7a-86cb-9fa1117f50ac" />
+  </Folder>
+  <Folder Name="/packages/">
+    <Project Path="AppHost/Agent/Agent.ServiceDefaults/Agent.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/packages/MafService/" />
+  <Folder Name="/packages/MafService/MafService/" />
+  <Folder Name="/packages/MafService/MafService/src/">
+    <Project Path="packages/MafService/MafService/src/AcceptanceTests/AcceptanceTests.csproj" />
+    <Project Path="packages/MafService/MafService/src/Application/Application.csproj" />
+    <Project Path="packages/MafService/MafService/src/Contracts/Contracts.csproj" />
+    <Project Path="packages/MafService/MafService/src/Domain/Domain.csproj" />
+    <Project Path="packages/MafService/MafService/src/Infrastructure/Infrastructure.csproj" />
+    <Project Path="packages/MafService/MafService/src/IntegrationTests/IntegrationTests.csproj" />
+    <Project Path="packages/MafService/MafService/src/UnitTests/UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/packages/MafService/MafService/src/WebApi/">
+    <Project Path="packages/MafService/MafService/src/WebApi/MafService.WebApi.csproj" />
+  </Folder>
+  <Folder Name="/packages/MafService/MafService/src/Worker/">
+    <Project Path="packages/MafService/MafService/src/Worker/MafService.Worker.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="AGENTS.md" />
+    <File Path="README.md" />
+    <File Path="package.json" />
+  </Folder>
+  <Folder Name="/Scripts/" />
+  <Folder Name="/Scripts/Dotnet/">
+    <File Path="scripts/dotnet/project-reload.ps1" />
+    <File Path="scripts/dotnet/create-service.ps1" />
+  </Folder>
+</Solution>
