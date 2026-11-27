@@ -61,7 +61,6 @@ TestResult.xml
 
 # NuGet 包缓存与还原
 *.nupkg
-**/[Pp]ackages/*
 !**/[Pp]ackages/build/
 *.nuspec
 project.lock.json

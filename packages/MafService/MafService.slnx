@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/tests/">
+    <Project Path="MafService/src/AcceptanceTests/AcceptanceTests.csproj" />
+    <Project Path="MafService/src/IntegrationTests/IntegrationTests.csproj" />
+    <Project Path="MafService/src/UnitTests/UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/WebApi/">
+    <Project Path="MafService/src/WebApi/Host.csproj" />
+  </Folder>
+  <Folder Name="/Worker/">
+    <Project Path="MafService/src/Worker/Host.csproj" />
+  </Folder>
+  <Folder Name="/_SolutionItems/">
+    <File Path="MafService/Directory.Build.props" />
+    <File Path="MafService/Directory.Build.targets" />
+    <File Path="MafService/dotnet.ruleset" />
+    <File Path="MafService/global.json" />
+    <File Path="MafService/Makefile" />
+    <File Path="MafService/README.md" />
+    <File Path="MafService/stylecop.json" />
+  </Folder>
+  <Project Path="MafService/src/Application/Application.csproj" />
+  <Project Path="MafService/src/Contracts/Contracts.csproj" />
+  <Project Path="MafService/src/Domain/Domain.csproj" />
+  <Project Path="MafService/src/Infrastructure/Infrastructure.csproj" />
+</Solution>
