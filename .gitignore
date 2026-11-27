@@ -1,0 +1,158 @@
+# ==========================================
+# 1. 操作系统文件 (OS Files)
+# ==========================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# ==========================================
+# 2. 编辑器与 IDE (Editors & IDEs)
+# ==========================================
+# Visual Studio / Rider
+.vs/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+
+# VS Code (通常忽略整个文件夹，或根据团队规范只忽略特定文件)
+# .vscode/
+# 建议保留部分配置，可以只忽略个人设置：
+.vscode/settings.json
+.vscode/launch.json
+.vscode/tasks.json
+
+# ==========================================
+# 3. 环境与敏感信息 (Environment & Secrets)
+# ==========================================
+# 本地环境变量
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# .NET 本地机密 (如果使用 dotnet user-secrets，文件通常在系统目录，但防止误传)
+secrets.json
+appsettings.Development.json # 视团队情况而定，如果包含本地数据库密码建议忽略
+
+# 证书
+*.pfx
+*.pem
+*.key
+
+# ==========================================
+# 4. .NET 后端 (Backend - .NET)
+# ==========================================
+# 构建输出
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+artifacts/
+*.dll
+*.exe
+*.pdb
+*.cache
+*.patch
+
+# 测试结果与覆盖率
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.VisualState.xml
+TestResult.xml
+*.coverage
+*.coveragexml
+
+# NuGet 包缓存与还原
+*.nupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
+*.nuspec
+project.lock.json
+project.fragment.lock.json
+.nuget/
+
+# ASP.NET / .NET Aspire 特有
+appsettings.json.bak
+*.swp
+aspire-manifest.json
+aspire*.json
+.aspire/
+
+# ==========================================
+# 5. 前端 (Frontend - JS/TS, Node, Monorepo)
+# ==========================================
+# 依赖包
+node_modules/
+.pnp
+.pnp.js
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+
+# 包管理器日志
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# 构建与缓存输出
+dist/
+build/
+out/
+.turbo/
+.next/
+.nuxt/
+.vite/
+.cache/
+.parcel-cache/
+.rollup.cache/
+
+# 测试与覆盖率
+coverage/
+.nyc_output/
+*.lcov
+
+# 类型/编译产物
+*.tsbuildinfo
+*.js.map
+
+# 前端微服务/模块联邦可能产生的临时文件
+module-federation-*.json
+.storybook/out
+
+# ==========================================
+# 6. 容器与基础设施 (Docker & Infra)
+# ==========================================
+# Docker 本地数据卷映射 (如果你在 docker-compose 中映射了数据到本地目录)
+docker-data/
+docker-volumes/
+data/
+pgdata/
+
+# 提示：如果你有 docker-compose.override.yml，通常该文件供本地开发使用，建议加入忽略
+docker-compose.override.yml
+docker-compose.*.local.yml
+
+# ==========================================
+# 7. 其他 (Others)
+# ==========================================
+# 临时文件
+*.tmp
+*.temp
+*.bak
+*.log
+*.pid
+.cache/
+
+# 构建产物 (如果你在根目录有全局的 build 脚本)
+/build/
