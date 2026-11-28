@@ -52,11 +52,7 @@ function onAction(value: string) {
         : 'text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground'
     "
   >
-    <button
-      type="button"
-      class="min-w-0 flex-1 cursor-pointer overflow-hidden px-3 py-2 text-left text-sm text-ellipsis whitespace-nowrap"
-      @click="emit('select', props.conversation.id)"
-    >
+    <button type="button" class="conversation-title" @click="emit('select', props.conversation.id)">
       {{ props.conversation.title || t('chat.newConversation') }}
     </button>
 
@@ -64,7 +60,7 @@ function onAction(value: string) {
       <template #trigger>
         <button
           type="button"
-          class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 active:scale-90 data-[state=open]:bg-background data-[state=open]:opacity-100"
+          class="conversation-actions flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 active:scale-90 data-[state=open]:bg-background data-[state=open]:opacity-100"
           :aria-label="t('chat.actions.more')"
         >
           <MoreHorizontal class="size-4" />
@@ -73,3 +69,27 @@ function onAction(value: string) {
     </Dropdown>
   </div>
 </template>
+
+<style scoped>
+/* 内联声明，避免样式只在宿主 Tailwind 扫到远程源码时才生效 */
+.conversation-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.25rem;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 让三点不贴右边缘：留出 8px 内缩，配合行内 pr-2 共 16px */
+.conversation-actions {
+  margin-right: 0.5rem;
+}
+</style>
