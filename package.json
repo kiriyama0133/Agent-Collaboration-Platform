@@ -6,10 +6,20 @@
   "scripts": {
     "reload": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dotnet/project-reload.ps1",
     "new:service": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dotnet/create-service.ps1",
+    "dev": "pnpm --parallel --filter host-app --filter remote-chat dev",
+    "dev:chat": "pnpm --filter remote-chat dev",
+    "dev:host": "pnpm --filter host-app dev",
+    "build:fe": "pnpm --filter remote-chat build && pnpm --filter host-app build",
+    "typecheck:fe": "pnpm -r typecheck",
+    "lint": "oxlint -c ./.oxlintrc.json --deny-warnings apps",
+    "lint:fix": "oxlint -c ./.oxlintrc.json --fix apps",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "packageManager": "pnpm@10.15.1"
+  "packageManager": "pnpm@10.15.1",
+  "devDependencies": {
+    "oxlint": "^1.95.0"
+  }
 }

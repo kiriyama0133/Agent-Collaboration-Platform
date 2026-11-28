@@ -1,28 +1,27 @@
-# ==========================================
+﻿# ==========================================
 # Tool Script: Create a new microservice and reload solution
 # ==========================================
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$templatePackage = "Gencos.CleanArchitecture.Template"
-# NOTE: Change this if your template's short name is different (run `dotnet new list` to check)
-$templateShortName = "gencos.cleanarchitecture" 
+$templateShortName = "gencos.cleanarchitecture"
+$localTemplatePath = Join-Path $PSScriptRoot "..\..\packages\MafService"
 $packagesPath = "packages"
 
-Write-Host ">>> Checking if '$templatePackage' is installed..." -ForegroundColor Cyan
+Write-Host ">>> Checking if '$templateShortName' template is installed..." -ForegroundColor Cyan
 
 # 1. Check if the template is installed
-$installedTemplates = dotnet new list
-if ($installedTemplates -match $templatePackage) {
-    Write-Host "  -> Template found!" -ForegroundColor Green
+$installedTemplates = dotnet new list $templateShortName 2>&1 | Out-String
+if ($installedTemplates -match $templateShortName) {
+    Write-Host "  -> Template '$templateShortName' found!" -ForegroundColor Green
 }
 else {
-    Write-Host "  -> Template NOT found. Installing '$templatePackage'..." -ForegroundColor Yellow
+    Write-Host "  -> Template NOT found. Installing from '$localTemplatePath'..." -ForegroundColor Yellow
     try {
-        dotnet new install $templatePackage
+        dotnet new install $localTemplatePath --force
         Write-Host "  -> Template installed successfully!" -ForegroundColor Green
     }
     catch {
-        Write-Host "  -> ERROR: Failed to install '$templatePackage'." -ForegroundColor Red
+        Write-Host "  -> ERROR: Failed to install template from '$localTemplatePath'." -ForegroundColor Red
         Write-Host $_.Exception.Message
         exit 1
     }

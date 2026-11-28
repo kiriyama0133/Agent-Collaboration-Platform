@@ -1,0 +1,34 @@
+{
+  "name": "@agent/design-system",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles/globals.css",
+    "./utils": "./src/lib/utils.ts"
+  },
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src"
+  },
+  "dependencies": {
+    "@ark-ui/vue": "^5.10.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-vue-next": "^0.475.0",
+    "tailwind-merge": "^3.0.1"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "tailwindcss": "^4.0.9",
+    "typescript": "~5.7.3",
+    "vue": "^3.5.13",
+    "vue-tsc": "^2.2.4"
+  }
+}

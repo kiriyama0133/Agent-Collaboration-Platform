@@ -1,14 +1,26 @@
 using MafService.Application.Boundaries.GetCustomerDetails;
 using MafService.Application.Interfaces;
 using MafService.Application.Repositories;
+using MassTransit;
 
 namespace MafService.Application.UseCases;
 
-public sealed class GetCustomerDetails(IOutputPort outputHandler, ICustomerRepository customerRepository, IAccountRepository accountRepository) : IUseCase<GetCustomerDetailsInput>
+/// <summary>
+/// Read Example (Query): Retrieves customer details and associated accounts.
+/// Dispatched in-process via <see cref="MassTransit.Mediator.IScopedMediator"/>.
+/// </summary>
+public sealed class GetCustomerDetails(
+    IOutputPort outputHandler,
+    ICustomerRepository customerRepository,
+    IAccountRepository accountRepository)
+    : IUseCase<GetCustomerDetailsInput>, IConsumer<GetCustomerDetailsInput>
 {
     private readonly IOutputPort _outputHandler = outputHandler ?? throw new ArgumentNullException(nameof(outputHandler));
     private readonly ICustomerRepository _customerRepository = customerRepository ?? throw new ArgumentNullException(nameof(customerRepository));
     private readonly IAccountRepository _accountRepository = accountRepository ?? throw new ArgumentNullException(nameof(accountRepository));
+
+    public Task Consume(ConsumeContext<GetCustomerDetailsInput> context)
+        => ExecuteAsync(context.Message, context.CancellationToken);
 
     public async Task ExecuteAsync(GetCustomerDetailsInput input, CancellationToken cancellationToken = default)
     {
@@ -24,7 +36,7 @@ public sealed class GetCustomerDetails(IOutputPort outputHandler, ICustomerRepos
 
         foreach (var accountId in customer.Accounts.GetAccountIds())
         {
-            var account = await _accountRepository.GetAsync(accountId);
+            var account = await _accountRepository.GetAsync(accountId, cancellationToken);
 
             if (account != null)
             {

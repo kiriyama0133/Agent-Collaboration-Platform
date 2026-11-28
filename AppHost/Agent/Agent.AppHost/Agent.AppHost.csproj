@@ -10,6 +10,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="13.5.3" />
+    <PackageReference Include="Aspire.Hosting.RabbitMQ" Version="13.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\packages\DevUI\DevUI.csproj" />
     <ProjectReference Include="..\..\..\packages\MafService\MafService\src\WebApi\MafService.WebApi.csproj" />
     <ProjectReference Include="..\..\..\packages\MafService\MafService\src\Worker\MafService.Worker.csproj" />
   </ItemGroup>

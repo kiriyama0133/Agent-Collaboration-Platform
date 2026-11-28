@@ -1,13 +1,12 @@
 using MafService.Domain.Accounts;
+using MafService.Domain.Conversations;
 using MafService.Domain.Customers;
 using MafService.Domain.ValueObjects;
 
 namespace MafService.Domain;
 
 /// <summary>
-/// The <c>IEntityFactory</c> interface defines a contract for creating instances of domain entities such as customers, accounts, credits, and debits.
-/// It provides methods for instantiating these entities with the necessary parameters,
-/// ensuring that the creation logic is centralized and consistent across the application.
+/// The <c>IEntityFactory</c> interface defines a contract for creating instances of domain entities.
 /// </summary>
 public interface IEntityFactory
 {
@@ -15,4 +14,20 @@ public interface IEntityFactory
     IAccount NewAccount(ICustomer customer);
     ICredit NewCredit(IAccount account, PositiveMoney amountToDeposit, DateTime transactionDate);
     IDebit NewDebit(IAccount account, PositiveMoney amountToWithdraw, DateTime transactionDate);
+
+    IConversation NewConversation(
+        string title,
+        string agentId,
+        string modelId,
+        Guid? userId = null,
+        Guid? tenantId = null,
+        string? metadataJson = null,
+        Guid? id = null);
+
+    IConversationItem NewConversationItem(
+        Guid conversationId,
+        int sequence,
+        string role,
+        string contentJson,
+        Guid? id = null);
 }

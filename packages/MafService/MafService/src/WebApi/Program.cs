@@ -1,44 +1,36 @@
-using MafService.Infrastructure.HealthChecks;
-using MafService.WebApi.ApiClient;
-using MafService.WebApi.Extensions;
-using MafService.WebApi.Extensions.FeatureFlags;
-using MafService.WebApi.Extensions.SQLServer;
-
 using Genocs.Core.Builders;
 using Genocs.Logging;
 using Genocs.Telemetry;
 using Genocs.WebApi;
 using Genocs.WebApi.OpenApi;
+using MafService.Application.Services;
+using MafService.Infrastructure.HealthChecks;
+using MafService.WebApi.Extensions;
+using MafService.WebApi.Extensions.MassTransitSB;
+using MafService.WebApi.Extensions.PostgreSQL;
+using MafService.WebApi.Hubs;
+using Microsoft.Agents.AI.DevUI;
+using Microsoft.Agents.AI.Hosting;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Refit;
 using Serilog;
 
 StaticLogger.EnsureInitialized();
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host
-        .UseLogging();
+builder.Host.UseLogging();
 
-// Use Genocs Core Builders to register services and build the container
 IGenocsBuilder genocsBuilder = builder
     .AddGenocs()
     .AddTelemetry()
     .AddWebApi()
     .AddOpenApiDocs();
 
+// Add Aspire ServiceDefaults (OpenTelemetry tracing/metrics, service discovery, resilience, default health checks)
+builder.AddServiceDefaults();
+
 var services = builder.Services;
-
-// services.ConfigureTelemetryModule<DependencyTrackingTelemetryModule>((module, _) =>
-// {
-//     module.IncludeDiagnosticSourceActivities.Add("MassTransit");
-// });
-
-services.AddControllers().AddControllersAsServices();
-
-services.AddBusinessExceptionFilter();
-services.AddFeatureFlags(builder.Configuration);
-services.AddVersioning();
 
 services.AddCustomHealthChecks(builder.Configuration);
 
@@ -48,63 +40,79 @@ services.Configure<HealthCheckPublisherOptions>(options =>
     options.Predicate = check => check.Tags.Contains("ready");
 });
 
-// Setup Cors
+// Setup CORS
 services.AddCors(options =>
 {
-    options.AddPolicy("AllowAll", builder =>
+    options.AddPolicy("AllowAll", policy =>
     {
-        builder.WithOrigins(
-                            "https://localhost:5001",
-                            "http://localhost:5000")
-                .AllowAnyMethod()
-                .AllowAnyHeader()
-                .AllowCredentials();
+        policy.SetIsOriginAllowed(_ => true)
+            .AllowAnyMethod()
+            .AllowAnyHeader()
+            .AllowCredentials();
     });
 });
 
-// Setup Database
-services.AddSQLServerPersistence(builder.Configuration);
+// Setup PostgreSQL Database + Aspire Npgsql OpenTelemetry Tracing & Enrichment
+builder.AddPostgreSQLPersistence();
 
-// Setup the enterprise service bus library
-services.AddRebusServiceBus(builder.Configuration);
+// Setup In-Process Communication (MassTransit Mediator: IScopedMediator)
+services.AddInProcessMediator();
 
+// Setup SignalR (conversation hub consumed by the web frontend)
+// 开发期把服务端异常原文回传给客户端，否则客户端只会看到 "Failed to invoke 'X' due to an error on the server."
+services.AddSignalR(options => options.EnableDetailedErrors = builder.Environment.IsDevelopment());
+
+// Setup Cross-Process Communication (MassTransit v8 + RabbitMQ + PostgreSQL EF Core Outbox)
+services.AddCrossProcessMassTransit(builder.Configuration);
+
+// Setup UseCases & Presenters (including IAPIProviderFactory & IDynamicChatClient)
 services.AddUseCases();
+services.AddPresenters();
 
-services.AddPresentersV1();
-services.AddPresentersV2();
-
-// refit apis
-services.AddRefitClient<IOrderApi>()
-
-  // .AddHttpMessageHandler<AuthorizationMessageHandler>()
-  .ConfigureHttpClient(c => c.BaseAddress = new Uri(builder.Configuration["ExternalWebServices:Order"]));
+// Register Microsoft Agent Framework (MAF) Dynamic IChatClient, Agent, and DevUI
+services.AddChatClient(sp => sp.GetRequiredService<IDynamicChatClient>());
+builder.AddAIAgent(
+    "maf-assistant",
+    "You are the MafService AI development assistant. Help developers test and debug agent workflows and tools.");
+builder.AddOpenAIResponses();
+builder.AddOpenAIConversations();
+builder.AddDevUI(options => options.AllowRemoteAccess = true);
 
 var app = builder.Build();
 
-// Setup Database
-app.Services.UseSqlServerPersistence();
+// Apply PostgreSQL Migrations
+app.Services.UsePostgreSQLPersistence();
 
 genocsBuilder.Build(app.Services);
 
 app.UseGenocs()
     .UseOpenApiDocs();
 
-app.UseHttpsRedirection();
+// HTTPS 重定向会让 SignalR 的 ws:// 握手失败（开发环境前端直连 http 端口）
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseCookiePolicy();
 
-// var provider = app.Services.GetRequiredService<IApiVersionDescriptionProvider>();
-// app.UseVersionedSwagger(provider);
-
-app.MapControllers();
-
 app.UseRouting();
+app.UseCors("AllowAll");
 app.UseAuthorization();
 
-app.UseEndpoints(endpoints =>
+Microsoft.Extensions.Hosting.Extensions.MapDefaultEndpoints(app);
+app.MapHub<ConversationHub>("/hubs/conversations");
+app.MapHub<AiProviderHub>("/hubs/ai");
+
+// Map MAF OpenAI Responses/Conversations & DevUI endpoints (/devui) on MafService.WebApi
+app.MapOpenAIResponses();
+app.MapOpenAIConversations();
+if (app.Environment.IsDevelopment())
 {
-    endpoints.MapControllers();
-});
+    app.MapDevUI();
+}
+
+StartupHealthCheck.MarkStartupComplete();
 
 await app.RunAsync();
 

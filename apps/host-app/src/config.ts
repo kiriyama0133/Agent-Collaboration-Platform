@@ -1,0 +1,4 @@
+/** 宿主侧读到的环境变量。来源：apps/host-app/.env.*（各应用共享同一份） */
+export const hostConfig = {
+  remoteChatOrigin: (import.meta.env.VITE_REMOTE_CHAT_URL ?? '').replace(/\/+$/, ''),
+}

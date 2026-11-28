@@ -1,0 +1,247 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "vue",
+    "promise"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "env": {
+    "browser": true,
+    "es2022": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/.__mf__temp/**",
+    "**/@mf-types/**",
+    "**/coverage/**",
+    "packages/MafService/**",
+    "packages/DevUI/**",
+    "AppHost/**"
+  ],
+  "rules": {
+    "no-debugger": "error",
+    "no-console": ["warn", { "allow": ["warn", "error", "info"] }],
+    "no-var": "error",
+    "prefer-const": "error",
+    "eqeqeq": ["error", "always", { "null": "ignore" }],
+
+    "typescript/no-explicit-any": "warn",
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "prefer": "type-imports",
+        "fixStyle": "inline-type-imports"
+      }
+    ],
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/no-require-imports": "error",
+
+    "import/no-unassigned-import": "off",
+    "import/no-duplicates": "error",
+    "import/no-self-import": "error",
+    "import/no-cycle": "error",
+    "import/no-commonjs": "error",
+    "import/no-amd": "error",
+    "import/first": "error",
+
+    "promise/param-names": "error",
+    "promise/no-new-statics": "error",
+    "promise/no-return-in-finally": "error",
+
+    "vue/no-async-in-computed-properties": "error",
+    "vue/no-side-effects-in-computed-properties": "error",
+    "vue/no-arrow-functions-in-watch": "error",
+    "vue/no-export-in-script-setup": "error",
+    "vue/no-expose-after-await": "error",
+    "vue/no-lifecycle-after-await": "error",
+    "vue/no-watch-after-await": "error",
+    "vue/prefer-import-from-vue": "error",
+    "vue/return-in-computed-property": "error",
+    "vue/valid-define-emits": "error",
+    "vue/valid-define-props": "error",
+    "vue/valid-define-options": "error",
+    "vue/define-emits-declaration": ["error", "type-based"],
+    "vue/define-props-declaration": ["error", "type-based"],
+    "vue/no-import-compiler-macros": "error",
+    "vue/no-required-prop-with-default": "warn",
+
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["**/apps/host-app/**", "**/host-app/src/**"],
+            "message": "【微前端隔离规范】严禁跨应用直接通过相对/绝对路径导入 host-app 源码。请通过 @agent/design-system 或 @agent/contracts 共享。"
+          },
+          {
+            "group": ["**/apps/remote-Chat/**", "**/remote-Chat/src/**"],
+            "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Chat 子应用源码。宿主应用必须通过 @module-federation/vite 远程模块 (remote_chat/*) 加载。"
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "apps/**/src/**/*.vue",
+        "apps/**/src/**/*.ts",
+        "apps/**/src/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "【架构强约束】禁止在 Vue 组件或非 Composable 模块中直接调用 fetch()！所有异步数据请求必须收敛至 src/composables/use*.ts 或统一 api-client 中。"
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "【架构强约束】禁止直接使用 XMLHttpRequest！请将网络请求封装到 src/composables/use*.ts 或 api-client 中。"
+          },
+          {
+            "name": "WebSocket",
+            "message": "【架构强约束】禁止在组件中直接实例化 WebSocket！请将实时连接逻辑封装到 src/composables/use*.ts 或 agent-runtime 中。"
+          },
+          {
+            "name": "EventSource",
+            "message": "【架构强约束】禁止在组件中直接实例化 EventSource (SSE)！请将流式对话逻辑封装到 src/composables/use*.ts 中。"
+          },
+          {
+            "name": "localStorage",
+            "message": "【架构强约束】禁止在组件中直接读写 localStorage！请通过 src/composables/use*.ts 或 shared-store 统一管理持久化状态。"
+          },
+          {
+            "name": "sessionStorage",
+            "message": "【架构强约束】禁止在组件中直接读写 sessionStorage！请通过 src/composables/use*.ts 或 shared-store 统一管理会话状态。"
+          },
+          {
+            "name": "useGlobalStore",
+            "message": "【全局状态单一数据源规范】严禁调用 useGlobalStore()！请直接导入宿主暴露的唯一实例：import globalStore from 'host_app/globalStore'。"
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "fetch",
+            "message": "【架构强约束】禁止通过 window.fetch 直接发起请求！请封装至 src/composables/use*.ts 中。"
+          },
+          {
+            "object": "globalThis",
+            "property": "fetch",
+            "message": "【架构强约束】禁止通过 globalThis.fetch 直接发起请求！请封装至 src/composables/use*.ts 中。"
+          },
+          {
+            "object": "window",
+            "property": "localStorage",
+            "message": "【架构强约束】禁止在组件中直接访问 window.localStorage！请封装至 src/composables/use*.ts 中。"
+          },
+          {
+            "object": "window",
+            "property": "sessionStorage",
+            "message": "【架构强约束】禁止在组件中直接访问 window.sessionStorage！请封装至 src/composables/use*.ts 中。"
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "axios",
+                "message": "【架构强约束】禁止在 Vue 组件层直接导入 axios！请封装至 src/composables/use*.ts 或 api-client 中。"
+              },
+              {
+                "name": "ofetch",
+                "message": "【架构强约束】禁止在 Vue 组件层直接导入 ofetch！请封装至 src/composables/use*.ts 或 api-client 中。"
+              },
+              {
+                "name": "ky",
+                "message": "【架构强约束】禁止在 Vue 组件层直接导入 ky！请封装至 src/composables/use*.ts 或 api-client 中。"
+              },
+              {
+                "name": "host_app/globalStore",
+                "importNames": ["useGlobalStore"],
+                "message": "【全局状态单一数据源规范】远程应用严禁导入 useGlobalStore()！请直接默认导入宿主暴露的实例：import globalStore from 'host_app/globalStore'。"
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["**/apps/host-app/**", "**/host-app/src/**"],
+                "message": "【微前端隔离规范】严禁跨应用直接导入 host-app 源码。"
+              },
+              {
+                "group": ["**/apps/remote-Chat/**", "**/remote-Chat/src/**"],
+                "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Chat 子应用源码。请使用 Module Federation (remote_chat/*)。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "apps/**/src/composables/**/use*.ts",
+        "apps/packages/api-client/src/**/*.ts",
+        "apps/packages/auth-clients/src/**/*.ts",
+        "apps/packages/services/src/**/*.ts",
+        "apps/packages/agent-runtime/src/**/*.ts",
+        "apps/packages/workflow-runtime/src/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "useGlobalStore",
+            "message": "【全局状态单一数据源规范】远程应用严禁调用 useGlobalStore()！请直接导入宿主暴露的实例：import globalStore from 'host_app/globalStore'。"
+          }
+        ],
+        "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": [
+        "apps/packages/design-system/**/*.ts",
+        "apps/packages/design-system/**/*.vue"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "【Design System 规范】UI 组件库必须保持纯展示与无状态交互逻辑，严禁包含任何 fetch 网络请求！"
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "【Design System 规范】UI 组件库严禁包含任何 XMLHttpRequest 网络请求！"
+          },
+          {
+            "name": "localStorage",
+            "message": "【Design System 规范】UI 组件库严禁直接依赖 localStorage！"
+          },
+          {
+            "name": "sessionStorage",
+            "message": "【Design System 规范】UI 组件库严禁直接依赖 sessionStorage！"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.d.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "import/no-duplicates": "off"
+      }
+    }
+  ]
+}

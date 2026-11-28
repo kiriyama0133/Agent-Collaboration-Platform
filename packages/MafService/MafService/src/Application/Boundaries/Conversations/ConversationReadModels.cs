@@ -1,0 +1,22 @@
+namespace MafService.Application.Boundaries.Conversations;
+
+public sealed record ConversationReadModel(
+    Guid Id,
+    string Title,
+    string AgentId,
+    Guid? UserId,
+    Guid? TenantId,
+    string ModelId,
+    int LastSequence,
+    string MetadataJson,
+    int Status,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
+public sealed record ConversationItemReadModel(
+    Guid Id,
+    Guid ConversationId,
+    int Sequence,
+    string Role,
+    string ContentJson,
+    DateTime CreatedAt);

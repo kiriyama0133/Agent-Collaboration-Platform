@@ -1,10 +1,4 @@
-<<<<<<< HEAD
 
-=======
-# ==========================================
-# 1. 操作系统文件 (OS Files)
-# ==========================================
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
 .DS_Store
 .DS_Store?
 ._*
@@ -13,12 +7,6 @@
 ehthumbs.db
 Thumbs.db
 
-<<<<<<< HEAD
-=======
-# ==========================================
-# 2. 编辑器与 IDE (Editors & IDEs)
-# ==========================================
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
 # Visual Studio / Rider
 .vs/
 .idea/
@@ -35,12 +23,6 @@ Thumbs.db
 .vscode/launch.json
 .vscode/tasks.json
 
-<<<<<<< HEAD
-=======
-# ==========================================
-# 3. 环境与敏感信息 (Environment & Secrets)
-# ==========================================
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
 # 本地环境变量
 .env
 .env.local
@@ -57,12 +39,6 @@ appsettings.Development.json # 视团队情况而定，如果包含本地数据�
 *.pem
 *.key
 
-<<<<<<< HEAD
-=======
-# ==========================================
-# 4. .NET 后端 (Backend - .NET)
-# ==========================================
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
 # 构建输出
 [Bb]in/
 [Oo]bj/
@@ -85,10 +61,7 @@ TestResult.xml
 
 # NuGet 包缓存与还原
 *.nupkg
-<<<<<<< HEAD
-=======
-**/[Pp]ackages/*
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
+*.nuget
 !**/[Pp]ackages/build/
 *.nuspec
 project.lock.json
@@ -102,12 +75,6 @@ aspire-manifest.json
 aspire*.json
 .aspire/
 
-<<<<<<< HEAD
-=======
-# ==========================================
-# 5. 前端 (Frontend - JS/TS, Node, Monorepo)
-# ==========================================
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
 # 依赖包
 node_modules/
 .pnp
@@ -149,12 +116,6 @@ coverage/
 module-federation-*.json
 .storybook/out
 
-<<<<<<< HEAD
-=======
-# ==========================================
-# 6. 容器与基础设施 (Docker & Infra)
-# ==========================================
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
 # Docker 本地数据卷映射 (如果你在 docker-compose 中映射了数据到本地目录)
 docker-data/
 docker-volumes/
@@ -165,12 +126,6 @@ pgdata/
 docker-compose.override.yml
 docker-compose.*.local.yml
 
-<<<<<<< HEAD
-=======
-# ==========================================
-# 7. 其他 (Others)
-# ==========================================
->>>>>>> 11cc3a4bfb51257ed65e9814f80374bc5187c6ad
 # 临时文件
 *.tmp
 *.temp

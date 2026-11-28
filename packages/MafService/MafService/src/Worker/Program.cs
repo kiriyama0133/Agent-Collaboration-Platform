@@ -1,34 +1,30 @@
-﻿using MafService.Worker.Configurator;
-using MafService.Worker.HealthCheck;
-using MafService.Worker.WebApi;
-using Genocs.Core.Builders;
+﻿using Genocs.Core.Builders;
 using Genocs.Logging;
 using Genocs.Telemetry;
+using MafService.Worker.HealthCheck;
+using MafService.Worker.MassTransitSB.Configurator;
 using Serilog;
 
 StaticLogger.EnsureInitialized();
 
-IGenocsBuilder? gnxBuilder = null;
+var builder = Host.CreateApplicationBuilder(args);
 
-IHost host = Host.CreateDefaultBuilder(args)
-    .UseLogging()
-    .ConfigureServices((hostContext, services) =>
-    {
-        gnxBuilder = services
-            .AddGenocs(hostContext.Configuration)
-            .AddTelemetry();
+// Add Aspire ServiceDefaults (OpenTelemetry tracing/metrics, service discovery, resilience, default health checks)
+builder.AddServiceDefaults();
 
-        services.ConfigureRebus(hostContext.Configuration);
+IGenocsBuilder gnxBuilder = builder.Services
+    .AddGenocs(builder.Configuration)
+    .AddTelemetry();
 
-        // Add other services here
-        services.ConfigureWebApiServices(hostContext.Configuration);
+// Configure PostgreSQL (with Aspire Npgsql OpenTelemetry Tracing) & Cross-Process MassTransit v8 (RabbitMQ + Outbox/Saga)
+builder.ConfigureMassTransit();
 
-        // Add health checks
-        services.ConfigureHealthChecks(hostContext.Configuration);
-    })
-    .Build();
+// Configure Health Checks
+builder.Services.ConfigureHealthChecks(builder.Configuration);
 
-gnxBuilder?.Build(host.Services);
+IHost host = builder.Build();
+
+gnxBuilder.Build(host.Services);
 
 await host.RunAsync();
 

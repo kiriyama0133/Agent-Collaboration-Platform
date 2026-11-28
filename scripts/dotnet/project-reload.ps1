@@ -35,8 +35,10 @@ Write-Host ">>> Recreating $slnxPath..." -ForegroundColor Cyan
 if (Test-Path $slnxPath) { Remove-Item $slnxPath -Force }
 dotnet new sln -n $solutionName --format slnx | Out-Null
 
-# 4. Add all C# projects
-$allProjects = Get-ChildItem -Path $packagesPath -Filter "*.csproj" -Recurse | Select-Object -ExpandProperty FullName
+# 4. Add all C# projects (including AppHost & packages)
+$searchPaths = @($packagesPath)
+if (Test-Path "AppHost") { $searchPaths += "AppHost" }
+$allProjects = Get-ChildItem -Path $searchPaths -Filter "*.csproj" -Recurse | Select-Object -ExpandProperty FullName
 if ($allProjects.Count -gt 0) {
     dotnet sln $slnxPath add $allProjects | Out-Null
     Write-Host ">>> Added $($allProjects.Count) projects to solution." -ForegroundColor Green

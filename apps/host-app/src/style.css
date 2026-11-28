@@ -1,0 +1,4 @@
+@import "@agent/design-system/styles.css";
+@source "./**/*.vue";
+/* 远端组件在宿主里渲染，但 Tailwind 只扫本应用源码，不带上它就会出现「类名写了却没样式」的静默失效 */
+@source "../../remote-Chat/src/**/*.vue";

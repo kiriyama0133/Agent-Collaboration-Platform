@@ -5,10 +5,10 @@
     <Project Path="MafService/src/UnitTests/UnitTests.csproj" />
   </Folder>
   <Folder Name="/WebApi/">
-    <Project Path="MafService/src/WebApi/Host.csproj" />
+    <Project Path="MafService/src/WebApi/MafService.WebApi.csproj" />
   </Folder>
   <Folder Name="/Worker/">
-    <Project Path="MafService/src/Worker/Host.csproj" />
+    <Project Path="MafService/src/Worker/MafService.Worker.csproj" />
   </Folder>
   <Folder Name="/_SolutionItems/">
     <File Path="MafService/Directory.Build.props" />

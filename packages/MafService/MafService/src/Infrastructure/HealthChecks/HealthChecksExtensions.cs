@@ -7,43 +7,15 @@ namespace MafService.Infrastructure.HealthChecks;
 
 public static class HealthChecksExtensions
 {
-    /// <summary>
-    /// Extension method to add custom health checks to the DI container.
-    /// </summary>
-    /// <param name="services">The service collection.</param>
-    /// <param name="configuration">The configuration manager.</param>
-    /// <returns>The Genocs builder to be used for chain.</returns>
     public static IServiceCollection AddCustomHealthChecks(this IServiceCollection services, IConfiguration configuration)
     {
-        // Configure health check settings
         services.Configure<HealthCheckSettings>(configuration.GetSection(HealthCheckSettings.Position));
 
-        // Configure comprehensive health checks
         services.AddHealthChecks()
-            .AddCheck<ConfigurationHealthCheck>("configuration", tags: new[] { "readiness", "startup" })
-            .AddCheck<StartupHealthCheck>("startup", tags: new[] { "readiness", "startup" })
-            .AddCheck<MemoryHealthCheck>("memory", tags: new[] { "liveness", "system" })
+            .AddCheck<ConfigurationHealthCheck>("configuration", tags: ["readiness", "startup"])
+            .AddCheck<StartupHealthCheck>("startup", tags: ["readiness", "startup"])
+            .AddCheck<MemoryHealthCheck>("memory", tags: ["liveness", "system"]);
 
-            // .AddMongoDb(
-            //    dbFactory: serviceProvider =>
-            //    {
-            //        var configuration = serviceProvider.GetRequiredService<IConfiguration>();
-            //        var mongoDbSettings = new MongoDbOptions();
-            //        configuration.GetSection(MongoDbOptions.Position).Bind(mongoDbSettings);
-            //        return new MongoDB.Driver.MongoClient(mongoDbSettings.ConnectionString).GetDatabase(mongoDbSettings.Database);
-            //    },
-            //    name: "mongo",
-            //    failureStatus: HealthStatus.Unhealthy,
-            //    tags: new[] { "readiness", "database" },
-            //    timeout: TimeSpan.FromSeconds(5))
-
-            .AddUrlGroup(
-                new Uri("https://httpbin.org/status/200"),
-                name: "external-api",
-                tags: new[] { "readiness", "external" },
-                timeout: TimeSpan.FromSeconds(5));
-
-        // Configure health check publisher options
         services.Configure<HealthCheckPublisherOptions>(options =>
         {
             var healthCheckSettings = new HealthCheckSettings();
@@ -58,4 +30,3 @@ public static class HealthChecksExtensions
         return services;
     }
 }
-

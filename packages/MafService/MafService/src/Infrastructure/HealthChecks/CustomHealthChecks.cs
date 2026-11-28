@@ -1,5 +1,5 @@
-﻿using MafService.Infrastructure.Options;
-// using MafService.Infrastructure.ServiceBus.MassTransit;
+﻿using MafService.Infrastructure.MassTransitSB;
+using MafService.Infrastructure.Options;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
@@ -17,29 +17,11 @@ public class ConfigurationHealthCheck(IConfiguration configuration) : IHealthChe
     {
         try
         {
-            // Check if essential configuration sections exist
-
-            /* Example: Check for RabbitMQ settings
-             * You can add checks for other essential configurations as needed
-            */
-
-            /*
-            var rabbitMQSettings = _configuration.GetSection(MassTransitSetting.Position);
-            if (!rabbitMQSettings.Exists())
+            var massTransitSettings = _configuration.GetSection(MassTransitSettings.Position);
+            if (!massTransitSettings.Exists())
             {
-                return Task.FromResult(HealthCheckResult.Unhealthy("RabbitMQ settings are not configured"));
+                return Task.FromResult(HealthCheckResult.Unhealthy("MassTransitSettings are not configured"));
             }
-            */
-
-            /*
-             * Add here other configuration sections to validate as needed
-            var mongoDbSettings = _configuration.GetSection(Persistence.MongoDb.Configurations.MongoDbOptions.Position);
-
-            if (!mongoDbSettings.Exists())
-            {
-                return Task.FromResult(HealthCheckResult.Unhealthy("MongoDb settings are not configured"));
-            }
-            */
 
             return Task.FromResult(HealthCheckResult.Healthy("Configuration is valid"));
         }
@@ -55,7 +37,7 @@ public class ConfigurationHealthCheck(IConfiguration configuration) : IHealthChe
 /// </summary>
 public class StartupHealthCheck : IHealthCheck
 {
-    private static bool _isStartupComplete = false;
+    private static bool _isStartupComplete;
 
     public static void MarkStartupComplete()
     {
@@ -82,7 +64,6 @@ public class MemoryHealthCheck(IOptions<HealthCheckSettings> settings) : IHealth
 
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
-        var memoryInfo = GC.GetGCMemoryInfo();
         long totalMemory = GC.GetTotalMemory(false);
         long totalMemoryMB = totalMemory / 1024 / 1024;
 
@@ -113,4 +94,3 @@ public class MemoryHealthCheck(IOptions<HealthCheckSettings> settings) : IHealth
         return Task.FromResult(HealthCheckResult.Healthy($"Memory usage is normal ({totalMemoryMB}MB)", data: data));
     }
 }
-

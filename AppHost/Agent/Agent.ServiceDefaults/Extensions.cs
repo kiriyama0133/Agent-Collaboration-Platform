@@ -101,7 +101,7 @@ public static class Extensions
     {
         builder.Services.AddHealthChecks()
             // Add a default liveness check to ensure app is responsive
-            .AddCheck("self", () => HealthCheckResult.Healthy(), ["live"]);
+            .AddCheck("aspire-self", () => HealthCheckResult.Healthy(), ["live"]);
 
         return builder;
     }

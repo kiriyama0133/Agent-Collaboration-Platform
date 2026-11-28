@@ -1,0 +1,10 @@
+{
+  "latestErrorEvent": {
+    "code": "TYPE-001",
+    "message": "Failed to generate type declaration. Execute the below cmd to reproduce and fix the error. #TYPE-001\nargs: {\"cmd\":\"E:\\\\emsdk\\\\node\\\\22.16.0_64bit\\\\bin\\\\node.exe E:\\\\AgentWebApplication\\\\node_modules\\\\.pnpm\\\\typescript@5.7.3\\\\node_modules\\\\typescript\\\\bin\\\\tsc --project E:\\\\AgentWebApplication\\\\apps\\\\host-app\\\\node_modules\\\\.federation\\\\tsconfig.df0dc00967e3d4b753bc2772488a5b41.json\"}\nView the docs to see how to solve: https://module-federation.io/guide/troubleshooting/type#type-001",
+    "args": {
+      "cmd": "E:\\emsdk\\node\\22.16.0_64bit\\bin\\node.exe E:\\AgentWebApplication\\node_modules\\.pnpm\\typescript@5.7.3\\node_modules\\typescript\\bin\\tsc --project E:\\AgentWebApplication\\apps\\host-app\\node_modules\\.federation\\tsconfig.df0dc00967e3d4b753bc2772488a5b41.json"
+    },
+    "timestamp": 1795867256478
+  }
+}

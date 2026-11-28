@@ -9,6 +9,12 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="FluentValidation" Version="11.11.0" />
+        <PackageReference Include="MassTransit.Abstractions" Version="8.5.12" />
+        <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\Domain\Domain.csproj" />
         <ProjectReference Include="..\Contracts\Contracts.csproj" />
     </ItemGroup>
