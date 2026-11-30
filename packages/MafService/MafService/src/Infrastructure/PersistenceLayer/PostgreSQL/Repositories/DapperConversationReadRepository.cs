@@ -174,7 +174,11 @@ public sealed class DapperConversationReadRepository(GenocsContext context) : IC
                     i.Sequence,
                     i.Role,
                     i.ContentJson,
-                    i.CreatedAt))
+                    i.CreatedAt,
+                    i.InputTokens,
+                    i.OutputTokens,
+                    i.CachedInputTokens,
+                    i.ReasoningTokens))
                 .ToListAsync(cancellationToken);
 
             itemsDesc.Reverse();
@@ -190,7 +194,11 @@ public sealed class DapperConversationReadRepository(GenocsContext context) : IC
                 "Sequence",
                 "Role",
                 "ContentJson",
-                "CreatedAt"
+                "CreatedAt",
+                "InputTokens",
+                "OutputTokens",
+                "CachedInputTokens",
+                "ReasoningTokens"
             FROM "ConversationItems"
             WHERE "ConversationId" = @ConversationId
               AND (@BeforeSequence IS NULL OR "Sequence" < @BeforeSequence)

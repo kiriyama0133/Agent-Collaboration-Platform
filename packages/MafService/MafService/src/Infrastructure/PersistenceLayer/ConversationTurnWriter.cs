@@ -81,7 +81,8 @@ public sealed class ConversationTurnWriter(
                     conversation.Id,
                     conversation.NextSequence(),
                     "assistant",
-                    JsonSerializer.Serialize(payload, ContentOptions));
+                    JsonSerializer.Serialize(payload, ContentOptions),
+                    turn.Usage);
 
                 await itemRepository.AddAsync(assistantItem, cancellationToken);
             }

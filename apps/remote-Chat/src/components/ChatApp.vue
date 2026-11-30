@@ -9,6 +9,7 @@ import '../services/markdown'
 import { useChatSession } from '../composables/useChatSession'
 import { useConversationSync } from '../composables/useConversationSync'
 import AgentTrace from './trace/AgentTrace.vue'
+import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
 const {
@@ -136,6 +137,9 @@ watch(
               <AlertCircle class="mt-0.5 size-4 shrink-0" />
               <span class="min-w-0">{{ message.error }}</span>
             </div>
+
+            <!-- token 用量：每次模型请求结束就更新，历史会话从库里读回来 -->
+            <UsageBar :usage="message.usage" :context="message.context" />
           </div>
         </template>
       </div>

@@ -29,5 +29,6 @@ public interface IEntityFactory
         int sequence,
         string role,
         string contentJson,
+        TokenUsage? usage = null,
         Guid? id = null);
 }

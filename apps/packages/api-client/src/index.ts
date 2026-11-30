@@ -22,6 +22,7 @@ export type {
   ChatStreamEvent,
   ChatStreamEventName,
   ChatTraceStepDto,
+  ChatUsage,
 } from './chat/model/chatStreamEvent'
 export { createSettingsConnection, fetchAiProviderConfig, configureAiProvider } from './settings/api/aiProviders'
 export type { AiProviderConfigDto, AiProviderConfigInput } from './settings/model/aiProvider'

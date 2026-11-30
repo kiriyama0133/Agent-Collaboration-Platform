@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using MafService.Domain.Conversations;
 
 namespace MafService.Application.Boundaries.Conversations;
 
@@ -12,6 +13,7 @@ public static class ChatEventNames
     public const string MessageDelta = "message_delta";
     public const string ToolCall = "tool_call";
     public const string ToolResult = "tool_result";
+    public const string Usage = "usage";
     public const string TurnFinished = "turn_finished";
     public const string Error = "error";
 }
@@ -64,14 +66,51 @@ public sealed record ChatStreamEvent
     [JsonPropertyName("model")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Model { get; init; }
+
+    // usage 事件：第几次模型请求（0 起）与本轮真实用量
+    [JsonPropertyName("round")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Round { get; init; }
+
+    [JsonPropertyName("inputTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? InputTokens { get; init; }
+
+    [JsonPropertyName("outputTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? OutputTokens { get; init; }
+
+    [JsonPropertyName("cachedInputTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CachedInputTokens { get; init; }
+
+    [JsonPropertyName("reasoningTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ReasoningTokens { get; init; }
+
+    // turn_started 事件：发请求之前的预算快照，前端据此显示「上下文占了多少」
+    [JsonPropertyName("estimatedInputTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EstimatedInputTokens { get; init; }
+
+    [JsonPropertyName("budgetTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BudgetTokens { get; init; }
+
+    [JsonPropertyName("droppedMessages")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DroppedMessages { get; init; }
 }
 
 public static class ChatStreamEvents
 {
-    public static ChatStreamEvent TurnStarted(string modelId) => new()
+    public static ChatStreamEvent TurnStarted(string modelId, int estimatedInputTokens, int budgetTokens, int droppedMessages) => new()
     {
         Event = ChatEventNames.TurnStarted,
-        Model = modelId
+        Model = modelId,
+        EstimatedInputTokens = estimatedInputTokens,
+        BudgetTokens = budgetTokens,
+        DroppedMessages = droppedMessages
     };
 
     public static ChatStreamEvent ThoughtStart(string content) => new()
@@ -108,6 +147,17 @@ public static class ChatStreamEvents
         Result = result,
         DurationMs = durationMs,
         Failed = failed
+    };
+
+    // 每轮请求收尾推一次：只在整轮结束发汇总的话，看不出贵在第几轮
+    public static ChatStreamEvent Usage(int round, TokenUsage usage) => new()
+    {
+        Event = ChatEventNames.Usage,
+        Round = round,
+        InputTokens = usage.InputTokens,
+        OutputTokens = usage.OutputTokens,
+        CachedInputTokens = usage.CachedInputTokens,
+        ReasoningTokens = usage.ReasoningTokens
     };
 
     public static ChatStreamEvent TurnFinished(long durationMs) => new()

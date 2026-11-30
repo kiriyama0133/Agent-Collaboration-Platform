@@ -85,6 +85,12 @@ public sealed class GenocsContext(DbContextOptions<GenocsContext> options) : DbC
             entity.Property(e => e.ContentJson).HasColumnType("jsonb").IsRequired();
             entity.Property(e => e.CreatedAt).IsRequired();
 
+            // 用量列：只有 assistant 条目有，老数据保持 null
+            entity.Property(e => e.InputTokens);
+            entity.Property(e => e.OutputTokens);
+            entity.Property(e => e.CachedInputTokens);
+            entity.Property(e => e.ReasoningTokens);
+
             // Relational B-Tree indexes
             entity.HasIndex(e => e.ConversationId).HasDatabaseName("IX_ConversationItems_ConversationId");
             entity.HasIndex(e => e.Role).HasDatabaseName("IX_ConversationItems_Role");

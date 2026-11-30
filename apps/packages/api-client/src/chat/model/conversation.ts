@@ -1,4 +1,4 @@
-import type { ChatTraceStepDto } from './chatStreamEvent'
+import type { ChatTraceStepDto, ChatUsage } from './chatStreamEvent'
 
 /** 与 MafService.Application.Boundaries.Conversations.ConversationReadModel 对应 */
 export interface ConversationDto {
@@ -22,5 +22,7 @@ export interface ConversationMessageDto {
   text: string
   /** 该轮的 agent trace，老数据没有 */
   steps?: ChatTraceStepDto[] | null
+  /** 该轮的模型用量，老数据没有 */
+  usage?: ChatUsage | null
   createdAt: string
 }

@@ -15,6 +15,12 @@ public class ConversationItem : IConversationItem
     public string ContentJson { get; protected set; } = "{}";
     public DateTime CreatedAt { get; protected set; }
 
+    // 本轮模型用量（assistant 条目才有），null 表示老数据或端点没回 usage
+    public int? InputTokens { get; protected set; }
+    public int? OutputTokens { get; protected set; }
+    public int? CachedInputTokens { get; protected set; }
+    public int? ReasoningTokens { get; protected set; }
+
     public IReadOnlyCollection<IEvent> DomainEvents => [];
 
     protected ConversationItem()

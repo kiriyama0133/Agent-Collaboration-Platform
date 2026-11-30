@@ -12,4 +12,8 @@ public interface IConversationItem : IAggregateRoot<Guid>
     string Role { get; }
     string ContentJson { get; }
     DateTime CreatedAt { get; }
+    int? InputTokens { get; }
+    int? OutputTokens { get; }
+    int? CachedInputTokens { get; }
+    int? ReasoningTokens { get; }
 }

@@ -19,4 +19,8 @@ public sealed record ConversationItemReadModel(
     int Sequence,
     string Role,
     string ContentJson,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    int? InputTokens,
+    int? OutputTokens,
+    int? CachedInputTokens,
+    int? ReasoningTokens);

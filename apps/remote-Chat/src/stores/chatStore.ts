@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { ChatStreamEvent, ChatTraceStepDto } from '@agent/api-client'
+import type { ChatStreamEvent, ChatTraceStepDto, ChatUsage } from '@agent/api-client'
 
 export type ChatMessageStatus = 'pending' | 'streaming' | 'done' | 'failed'
 
@@ -31,8 +31,18 @@ export interface ChatMessage {
   steps: AgentStep[]
   startedAt: number
   durationMs?: number
+  /** 本轮累计用量，按模型请求逐轮累加 */
+  usage?: ChatUsage
+  /** 发请求前的上下文预算快照，用来解释「为什么历史被裁了」 */
+  context?: ChatContextSnapshot
   /** 仅 failed 时有值：可直接展示的友好错误说明 */
   error?: string
+}
+
+export interface ChatContextSnapshot {
+  estimatedInputTokens: number
+  budgetTokens: number
+  droppedMessages: number
 }
 
 export interface ConversationSummary {
@@ -185,6 +195,23 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
         message.status = 'streaming'
         message.phase = 'generating'
         break
+
+      case 'usage': {
+        // 一轮对话可能调 1~4 次模型，每轮推一次，这里累加成整轮
+        const usage = message.usage ?? {
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedInputTokens: 0,
+          reasoningTokens: 0,
+        }
+
+        usage.inputTokens += event.inputTokens ?? 0
+        usage.outputTokens += event.outputTokens ?? 0
+        usage.cachedInputTokens += event.cachedInputTokens ?? 0
+        usage.reasoningTokens += event.reasoningTokens ?? 0
+        message.usage = usage
+        break
+      }
 
       case 'tool_call':
         closeRunningSteps(message)

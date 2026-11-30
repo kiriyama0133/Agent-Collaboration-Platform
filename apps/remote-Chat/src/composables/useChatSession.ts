@@ -71,6 +71,7 @@ export function useChatSession() {
           status: 'done',
           phase: 'finished',
           steps: toAgentSteps(message.steps),
+          usage: message.usage ?? undefined,
           startedAt: Date.parse(message.createdAt) || Date.now(),
         }))
       )

@@ -20,6 +20,7 @@ public static class ApplicationExtensions
     {
         services.AddSingleton<IAPIProviderFactory, AIProviderFactory>();
         services.AddSingleton<IDynamicChatClient, DynamicOpenAIChatClient>();
+        services.AddSingleton<IChatProviderAdapterResolver, ChatProviderAdapterResolver>();
 
         // 一轮对话的写入都走这里，trace 步骤一并落库
         services.AddSingleton<IConversationTurnWriter, ConversationTurnWriter>();

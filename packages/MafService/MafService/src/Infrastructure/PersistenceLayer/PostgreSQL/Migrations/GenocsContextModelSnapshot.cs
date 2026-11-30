@@ -99,6 +99,9 @@ namespace MafService.Infrastructure.PersistenceLayer.PostgreSQL.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("CachedInputTokens")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ContentJson")
                         .IsRequired()
                         .HasColumnType("jsonb");
@@ -108,6 +111,15 @@ namespace MafService.Infrastructure.PersistenceLayer.PostgreSQL.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("InputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("OutputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ReasoningTokens")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Role")
                         .IsRequired()

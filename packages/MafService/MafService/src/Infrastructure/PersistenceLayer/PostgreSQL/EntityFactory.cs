@@ -35,6 +35,7 @@ public sealed class EntityFactory : IEntityFactory
         int sequence,
         string role,
         string contentJson,
+        TokenUsage? usage = null,
         Guid? id = null)
-        => new ConversationItem(conversationId, sequence, role, contentJson, id);
+        => new ConversationItem(conversationId, sequence, role, contentJson, usage, id);
 }

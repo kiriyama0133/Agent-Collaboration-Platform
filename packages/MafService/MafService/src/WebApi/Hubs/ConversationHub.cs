@@ -5,6 +5,7 @@ using MafService.Application.Boundaries.Conversations;
 using MafService.Application.Interfaces;
 using MafService.Application.Repositories;
 using MafService.Application.Services;
+using MafService.Domain.Conversations;
 using MafService.WebApi.Errors;
 using MassTransit.Mediator;
 using Microsoft.AspNetCore.SignalR;
@@ -96,6 +97,7 @@ public sealed class ConversationHub(
                     item.Role,
                     ConversationContent.ExtractText(item.ContentJson),
                     ConversationContent.ExtractSteps(item.ContentJson),
+                    ToUsage(item),
                     item.CreatedAt))
                 .ToList();
         }
@@ -198,6 +200,16 @@ public sealed class ConversationHub(
             throw ChatErrorTranslator.ToHubException(exception);
         }
     }
+
+    // 老数据四个列都是 null，序列化成一个全 0 的对象只会误导前端
+    private static TokenUsage? ToUsage(ConversationItemReadModel item)
+        => item.InputTokens is null && item.OutputTokens is null
+            ? null
+            : new TokenUsage(
+                item.InputTokens ?? 0,
+                item.OutputTokens ?? 0,
+                item.CachedInputTokens ?? 0,
+                item.ReasoningTokens ?? 0);
 
     private bool IsClientAbort(Exception exception)
         => exception is OperationCanceledException && Context.ConnectionAborted.IsCancellationRequested;
