@@ -24,15 +24,10 @@ const tabItems = computed<TabItem[]>(() => [
       <ArkDialog.Content
         class="relative flex max-h-[min(90vh,680px)] w-[min(94vw,760px)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground outline-none"
       >
-        <div class="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
-          <div class="space-y-1.5">
-            <ArkDialog.Title class="text-base font-medium text-foreground">
-              {{ t('settings.title') }}
-            </ArkDialog.Title>
-            <ArkDialog.Description class="text-xs leading-relaxed text-muted-foreground">
-              {{ t('settings.description') }}
-            </ArkDialog.Description>
-          </div>
+        <div class="flex items-center justify-between gap-4 px-6 pt-5 pb-4">
+          <ArkDialog.Title class="text-base font-medium text-foreground">
+            {{ t('settings.title') }}
+          </ArkDialog.Title>
           <ArkDialog.CloseTrigger
             class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
           >

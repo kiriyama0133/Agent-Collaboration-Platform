@@ -3,15 +3,11 @@ using Genocs.Logging;
 using Genocs.Telemetry;
 using Genocs.WebApi;
 using Genocs.WebApi.OpenApi;
-using MafService.Application.Services;
 using MafService.Infrastructure.HealthChecks;
 using MafService.WebApi.Extensions;
 using MafService.WebApi.Extensions.MassTransitSB;
 using MafService.WebApi.Extensions.PostgreSQL;
 using MafService.WebApi.Hubs;
-using Microsoft.Agents.AI.DevUI;
-using Microsoft.Agents.AI.Hosting;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Serilog;
 
@@ -69,15 +65,6 @@ services.AddCrossProcessMassTransit(builder.Configuration);
 services.AddUseCases();
 services.AddPresenters();
 
-// Register Microsoft Agent Framework (MAF) Dynamic IChatClient, Agent, and DevUI
-services.AddChatClient(sp => sp.GetRequiredService<IDynamicChatClient>());
-builder.AddAIAgent(
-    "maf-assistant",
-    "You are the MafService AI development assistant. Help developers test and debug agent workflows and tools.");
-builder.AddOpenAIResponses();
-builder.AddOpenAIConversations();
-builder.AddDevUI(options => options.AllowRemoteAccess = true);
-
 var app = builder.Build();
 
 // Apply PostgreSQL Migrations
@@ -103,14 +90,6 @@ app.UseAuthorization();
 Microsoft.Extensions.Hosting.Extensions.MapDefaultEndpoints(app);
 app.MapHub<ConversationHub>("/hubs/conversations");
 app.MapHub<AiProviderHub>("/hubs/ai");
-
-// Map MAF OpenAI Responses/Conversations & DevUI endpoints (/devui) on MafService.WebApi
-app.MapOpenAIResponses();
-app.MapOpenAIConversations();
-if (app.Environment.IsDevelopment())
-{
-    app.MapDevUI();
-}
 
 StartupHealthCheck.MarkStartupComplete();
 

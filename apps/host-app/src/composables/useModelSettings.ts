@@ -6,6 +6,7 @@ import {
   configureAiProvider,
   createSettingsConnection,
   fetchAiProviderConfig,
+  parseServerError,
   startHubConnection,
   type AiProviderConfigDto,
   type HubConnection,
@@ -25,7 +26,7 @@ function normalizeEndpoint(endpoint: string): string {
  * ApiKey 只停留在内存，既不入 localStorage 也不从后端取回。
  */
 export function useModelSettings() {
-  const { t } = useI18n()
+  const { t, te } = useI18n()
 
   const providerId = ref<ModelProviderId>('openai')
   const endpoint = ref('')
@@ -47,8 +48,12 @@ export function useModelSettings() {
   )
 
   function describe(error: unknown): string | undefined {
+    if (!error) return undefined
     if (error instanceof HubConnectionTimeoutError) return t('settings.model.timeout')
-    return error instanceof Error ? error.message : undefined
+
+    const { code, message } = parseServerError(error)
+    const key = code ? `errorCodes.${code}` : ''
+    return key && te(key) ? t(key) : message
   }
 
   async function ensureConnection(): Promise<HubConnection> {

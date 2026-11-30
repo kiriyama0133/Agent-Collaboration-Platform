@@ -19,9 +19,6 @@ export default defineConfig(({ mode }) => {
       federation({
         name: 'host_app',
         filename: 'remoteEntry.js',
-        exposes: {
-          './globalStore': './src/stores/globalStore.ts',
-        },
         remotes: {
           remote_chat: {
             type: 'module',
@@ -42,6 +39,9 @@ export default defineConfig(({ mode }) => {
             singleton: true,
           },
           '@agent/locales': {
+            singleton: true,
+          },
+          '@agent/app-state': {
             singleton: true,
           },
         },

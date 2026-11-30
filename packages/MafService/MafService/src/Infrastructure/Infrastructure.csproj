@@ -11,7 +11,7 @@
     <ItemGroup>
         <PackageReference Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" Version="13.5.3" />
         <PackageReference Include="Dapper" Version="2.1.66" />
-        <PackageReference Include="Microsoft.Agents.AI.OpenAI" Version="1.28.0" />
+        <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.0" />
         <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.8" />
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
         <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.8">

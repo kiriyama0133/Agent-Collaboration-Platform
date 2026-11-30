@@ -25,7 +25,6 @@
     "**/@mf-types/**",
     "**/coverage/**",
     "packages/MafService/**",
-    "packages/DevUI/**",
     "AppHost/**"
   ],
   "rules": {

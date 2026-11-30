@@ -1,10 +1,5 @@
 import { computed, watch } from 'vue'
-import {
-  globalStore,
-  type FontSize,
-  type LocaleCode,
-  type ThemeMode,
-} from '../stores/globalStore'
+import { globalStore, type FontSize, type LocaleCode, type ThemeMode } from '@agent/app-state'
 
 const STORAGE_KEY = 'agent.preferences'
 

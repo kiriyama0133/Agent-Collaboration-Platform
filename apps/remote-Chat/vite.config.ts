@@ -8,7 +8,6 @@ const envDir = '../host-app'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, envDir)
-  const hostAppOrigin = env.VITE_HOST_APP_URL || 'http://localhost:3000'
   const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
 
   return {
@@ -24,15 +23,6 @@ export default defineConfig(({ mode }) => {
           './ChatSidebar': './src/components/ChatSidebar.vue',
           './App': './src/App.vue',
         },
-        remotes: {
-          host_app: {
-            type: 'module',
-            name: 'host_app',
-            entry: `${hostAppOrigin}/remoteEntry.js`,
-            entryGlobalName: 'host_app',
-            shareScope: 'default',
-          },
-        },
         shared: {
           vue: {
             singleton: true,
@@ -44,6 +34,9 @@ export default defineConfig(({ mode }) => {
             singleton: true,
           },
           '@agent/locales': {
+            singleton: true,
+          },
+          '@agent/app-state': {
             singleton: true,
           },
         },

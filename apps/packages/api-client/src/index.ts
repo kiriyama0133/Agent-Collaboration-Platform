@@ -1,4 +1,5 @@
 export { apiConfig, resolveUrl } from './config'
+export { parseServerError, type ServerErrorDescription } from './errors'
 export { ApiError, request, type RequestOptions } from './http/client'
 export {
   buildHubConnection,
@@ -17,6 +18,11 @@ export {
   streamChat,
 } from './chat/api/conversations'
 export type { ConversationDto, ConversationMessageDto } from './chat/model/conversation'
+export type {
+  ChatStreamEvent,
+  ChatStreamEventName,
+  ChatTraceStepDto,
+} from './chat/model/chatStreamEvent'
 export { createSettingsConnection, fetchAiProviderConfig, configureAiProvider } from './settings/api/aiProviders'
 export type { AiProviderConfigDto, AiProviderConfigInput } from './settings/model/aiProvider'
 export type { HubConnection } from '@microsoft/signalr'

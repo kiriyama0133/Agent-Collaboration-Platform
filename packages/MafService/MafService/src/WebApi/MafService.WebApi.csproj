@@ -15,11 +15,6 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.23.0" />
         <PackageReference Include="Asp.Versioning.Mvc.ApiExplorer" Version="8.1.1" />
-        <PackageReference Include="Microsoft.Agents.AI" Version="1.28.0" />
-        <PackageReference Include="Microsoft.Agents.AI.OpenAI" Version="1.28.0" />
-        <PackageReference Include="Microsoft.Agents.AI.DevUI" Version="1.28.0-preview.261106.1" />
-        <PackageReference Include="Microsoft.Agents.AI.Hosting" Version="1.28.0-preview.261106.1" />
-        <PackageReference Include="Microsoft.Agents.AI.Hosting.OpenAI" Version="1.28.0-alpha.261106.1" />
     </ItemGroup>
 
     <ItemGroup>

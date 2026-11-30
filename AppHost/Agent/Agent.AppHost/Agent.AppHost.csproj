@@ -15,7 +15,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\packages\DevUI\DevUI.csproj" />
     <ProjectReference Include="..\..\..\packages\MafService\MafService\src\WebApi\MafService.WebApi.csproj" />
     <ProjectReference Include="..\..\..\packages\MafService\MafService\src\Worker\MafService.Worker.csproj" />
   </ItemGroup>

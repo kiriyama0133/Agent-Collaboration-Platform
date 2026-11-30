@@ -24,10 +24,4 @@ var mafWorker = builder.AddProject<Projects.MafService_Worker>("maf-worker")
     .WaitFor(mafDb)
     .WaitFor(rabbitmq);
 
-// Microsoft Agent Framework DevUI (Razor Pages + MapDevUI)
-var devUi = builder.AddProject<Projects.DevUI>("devui")
-    .WithReference(mafApi)
-    .WaitFor(mafApi)
-    .WithExternalHttpEndpoints();
-
 builder.Build().Run();

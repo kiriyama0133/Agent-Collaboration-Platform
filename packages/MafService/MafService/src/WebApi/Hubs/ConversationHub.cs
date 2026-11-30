@@ -1,26 +1,27 @@
-using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
+using MafService.Application.Agent;
 using MafService.Application.Boundaries.Conversations;
 using MafService.Application.Interfaces;
 using MafService.Application.Repositories;
 using MafService.Application.Services;
+using MafService.WebApi.Errors;
 using MassTransit.Mediator;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.Extensions.AI;
 
 namespace MafService.WebApi.Hubs;
 
 /// <summary>
 /// SignalR adapter for conversations. Reads go straight to the Dapper read model,
 /// writes are dispatched to Application use cases through <see cref="IScopedMediator"/>,
-/// and the assistant reply is streamed back with a server-to-client stream.
+/// and the assistant reply is streamed back as a structured event stream.
 /// </summary>
 // Hub 方法名即 SignalR 协议契约，不能加 Async 后缀
 [SuppressMessage("Roslynator", "RCS1046:Add suffix 'Async' to asynchronous method name", Justification = "SignalR hub method names are the wire protocol contract.")]
 public sealed class ConversationHub(
     IScopedMediator mediator,
     IConversationReadRepository conversationReadRepository,
+    IChatTurnRunner turnRunner,
     IDynamicChatClient chatClient,
     ConversationHubPresenter presenter,
     ILogger<ConversationHub> logger) : Hub
@@ -30,6 +31,7 @@ public sealed class ConversationHub(
 
     private readonly IScopedMediator _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
     private readonly IConversationReadRepository _conversationReadRepository = conversationReadRepository ?? throw new ArgumentNullException(nameof(conversationReadRepository));
+    private readonly IChatTurnRunner _turnRunner = turnRunner ?? throw new ArgumentNullException(nameof(turnRunner));
     private readonly IDynamicChatClient _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
     private readonly ConversationHubPresenter _presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
     private readonly ILogger<ConversationHub> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -71,7 +73,7 @@ public sealed class ConversationHub(
         catch (Exception exception) when (!IsClientAbort(exception))
         {
             _logger.LogError(exception, "Failed to list conversations");
-            throw new HubException($"读取会话列表失败：{Describe(exception)}");
+            throw ChatErrorTranslator.ToHubException(exception);
         }
     }
 
@@ -93,13 +95,14 @@ public sealed class ConversationHub(
                     item.Sequence,
                     item.Role,
                     ConversationContent.ExtractText(item.ContentJson),
+                    ConversationContent.ExtractSteps(item.ContentJson),
                     item.CreatedAt))
                 .ToList();
         }
         catch (Exception exception) when (!IsClientAbort(exception))
         {
             _logger.LogError(exception, "Failed to load messages of conversation {ConversationId}", conversationId);
-            throw new HubException($"读取会话消息失败：{Describe(exception)}");
+            throw ChatErrorTranslator.ToHubException(exception);
         }
     }
 
@@ -125,11 +128,11 @@ public sealed class ConversationHub(
         return _presenter.Deleted is not null;
     }
 
-    // 服务端到客户端流：ChannelReader<string> 会被 SignalR 拆成 StreamItem 逐个下发，结束时发 StreamCompletion
-    public ChannelReader<string> StreamChat(Guid conversationId, string prompt)
+    // 服务端到客户端流：ChannelReader<ChatStreamEvent> 会被 SignalR 拆成 StreamItem 逐个下发
+    public ChannelReader<ChatStreamEvent> StreamChat(Guid conversationId, string prompt)
     {
         // 有界小容量：模型产出快于网络时反压上游，避免整段回复堆在内存里
-        var channel = Channel.CreateBounded<string>(new BoundedChannelOptions(64)
+        var channel = Channel.CreateBounded<ChatStreamEvent>(new BoundedChannelOptions(64)
         {
             SingleReader = true,
             SingleWriter = true,
@@ -142,7 +145,7 @@ public sealed class ConversationHub(
     }
 
     private async Task ProduceChatStreamAsync(
-        ChannelWriter<string> writer,
+        ChannelWriter<ChatStreamEvent> writer,
         Guid conversationId,
         string prompt,
         CancellationToken cancellationToken)
@@ -152,23 +155,14 @@ public sealed class ConversationHub(
             await _mediator.Send(new StartChatTurnInput(conversationId, prompt, HistoryWindow), cancellationToken);
             var turn = _presenter.ChatTurn ?? throw new HubException(_presenter.ErrorMessage ?? "无法准备本轮对话");
 
-            var messages = turn.Messages
-                .Select(message => new ChatMessage(
-                    string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase)
-                        ? ChatRole.Assistant
-                        : ChatRole.User,
-                    message.Text))
-                .ToList();
-
-            // 自动落库按 ChatOptions.ConversationId 归属，user / assistant 两条 item 会写进同一个会话
-            var options = new ChatOptions { ConversationId = conversationId.ToString() };
-
-            await foreach (var update in _chatClient.GetStreamingResponseAsync(messages, options, cancellationToken))
+            await foreach (var streamEvent in _turnRunner.RunAsync(
+                turn.ConversationId,
+                turn.ModelId,
+                _chatClient.CurrentConfig.Endpoint,
+                turn.Messages,
+                cancellationToken))
             {
-                if (!string.IsNullOrEmpty(update.Text))
-                {
-                    await writer.WriteAsync(update.Text, cancellationToken);
-                }
+                await writer.WriteAsync(streamEvent, cancellationToken);
             }
 
             writer.TryComplete();
@@ -183,7 +177,11 @@ public sealed class ConversationHub(
         catch (Exception exception)
         {
             _logger.LogError(exception, "Chat stream failed for conversation {ConversationId}", conversationId);
-            writer.TryComplete(new HubException($"生成回复失败：{exception.Message}"));
+
+            // 错误也走事件流：前端把它当成 trace 的一步渲染，不必依赖 SignalR 的异常通道
+            var payload = ChatErrorTranslator.Translate(exception);
+            writer.TryWrite(ChatStreamEvents.Error(payload.Code, payload.Message));
+            writer.TryComplete();
         }
     }
 
@@ -197,17 +195,10 @@ public sealed class ConversationHub(
         catch (Exception exception) when (!IsClientAbort(exception))
         {
             _logger.LogError(exception, "Use case {Input} failed", typeof(TInput).Name);
-            throw new HubException(Describe(exception));
+            throw ChatErrorTranslator.ToHubException(exception);
         }
     }
 
     private bool IsClientAbort(Exception exception)
         => exception is OperationCanceledException && Context.ConnectionAborted.IsCancellationRequested;
-
-    private static string Describe(Exception exception) => exception switch
-    {
-        DbException => $"数据库不可用，请确认 PostgreSQL 已启动并已应用迁移（{exception.Message}）",
-        OperationCanceledException => "数据库响应超时",
-        _ => exception.Message
-    };
 }

@@ -1,8 +1,8 @@
 import { createApp } from 'vue'
 import { i18n } from '@agent/locales'
+import { pinia } from '@agent/app-state'
 import './style.css'
 import App from './App.vue'
-import { pinia } from './stores/pinia'
 import { initPreferences } from './composables/usePreferences'
 
 // 回填主题/字号/语言偏好，必须在 mount 前完成以避免首屏闪烁

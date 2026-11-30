@@ -1,13 +1,38 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import type { ChatStreamEvent, ChatTraceStepDto } from '@agent/api-client'
 
-export type ChatMessageStatus = 'pending' | 'streaming' | 'done'
+export type ChatMessageStatus = 'pending' | 'streaming' | 'done' | 'failed'
+
+/** Agent 生命周期，驱动 trace 组件的状态图标与文案 */
+export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error'
+export type AgentStepKind = 'thought' | 'tool'
+export type AgentStepStatus = 'running' | 'completed' | 'failed'
+
+export interface AgentStep {
+  id: string
+  kind: AgentStepKind
+  status: AgentStepStatus
+  /** thought 的推理文本，tool 步骤留空 */
+  content: string
+  toolName?: string
+  toolCallId?: string
+  args?: unknown
+  result?: string
+  durationMs?: number
+}
 
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
   status: ChatMessageStatus
+  phase: AgentPhase
+  steps: AgentStep[]
+  startedAt: number
+  durationMs?: number
+  /** 仅 failed 时有值：可直接展示的友好错误说明 */
+  error?: string
 }
 
 export interface ConversationSummary {
@@ -17,9 +42,25 @@ export interface ConversationSummary {
   updatedAt: string
 }
 
+/** 历史消息里的 trace 是完成态，直接映射成步骤，不走状态机 */
+export function toAgentSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
+  return (steps ?? []).map((step) => ({
+    id: crypto.randomUUID(),
+    kind: step.kind,
+    status: step.failed ? 'failed' : 'completed',
+    content: step.content ?? '',
+    toolName: step.toolName ?? undefined,
+    args: step.args,
+    result: step.result ?? undefined,
+    durationMs: step.durationMs,
+  }))
+}
+
 export const useChatStore = defineStore('remote-chat-internal', () => {
   const messages = ref<ChatMessage[]>([])
   const isSending = ref(false)
+  /** 切换会话拉取历史期间为 true，内容区用骨架屏占位 */
+  const isLoadingMessages = ref(false)
   const conversations = ref<ConversationSummary[]>([])
   const activeConversationId = ref<string | null>(null)
 
@@ -66,33 +107,146 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
       role: 'user',
       content,
       status: 'done',
+      phase: 'finished',
+      steps: [],
+      startedAt: Date.now(),
     }
     messages.value.push(message)
     return message.id
   }
 
-  /** 先插入一条 pending 气泡，首字到达前显示「思考中」 */
+  /** 先插入一条 pending 气泡，首个事件到达前先显示「思考中」 */
   function beginAssistantMessage(): string {
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'assistant',
       content: '',
       status: 'pending',
+      phase: 'thinking',
+      steps: [],
+      startedAt: Date.now(),
     }
     messages.value.push(message)
     return message.id
   }
 
-  function appendAssistantDelta(messageId: string, delta: string) {
-    const message = messages.value.find((item) => item.id === messageId)
+  function findMessage(messageId: string) {
+    return messages.value.find((item) => item.id === messageId)
+  }
+
+  function closeRunningSteps(message: ChatMessage, kind?: AgentStepKind) {
+    for (const step of message.steps) {
+      if (step.status !== 'running') continue
+      if (kind && step.kind !== kind) continue
+      step.status = 'completed'
+    }
+  }
+
+  function lastStepOf(message: ChatMessage, kind: AgentStepKind) {
+    for (let index = message.steps.length - 1; index >= 0; index -= 1) {
+      if (message.steps[index].kind === kind) return message.steps[index]
+    }
+    return undefined
+  }
+
+  /**
+   * 事件流 → 状态机。phase 的迁移只在这里发生，组件只读不判断，
+   * 实时流与历史回放共用同一份字段。
+   */
+  function applyChatEvent(messageId: string, event: ChatStreamEvent) {
+    const message = findMessage(messageId)
     if (!message) return
-    message.content += delta
-    message.status = 'streaming'
+
+    switch (event.event) {
+      case 'turn_started':
+        message.phase = 'thinking'
+        break
+
+      case 'thought_start':
+        closeRunningSteps(message)
+        message.steps.push({
+          id: crypto.randomUUID(),
+          kind: 'thought',
+          status: 'running',
+          content: event.content ?? '',
+        })
+        message.phase = 'thinking'
+        break
+
+      case 'thought_delta': {
+        const thought = lastStepOf(message, 'thought')
+        if (thought) thought.content += event.content ?? ''
+        break
+      }
+
+      case 'message_delta':
+        closeRunningSteps(message, 'thought')
+        message.content += event.content ?? ''
+        message.status = 'streaming'
+        message.phase = 'generating'
+        break
+
+      case 'tool_call':
+        closeRunningSteps(message)
+        message.steps.push({
+          id: crypto.randomUUID(),
+          kind: 'tool',
+          status: 'running',
+          content: '',
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          args: event.args,
+        })
+        message.phase = 'tool_running'
+        break
+
+      case 'tool_result': {
+        const step =
+          message.steps.find(
+            (item) => item.kind === 'tool' && !!event.toolCallId && item.toolCallId === event.toolCallId
+          ) ?? lastStepOf(message, 'tool')
+
+        if (step) {
+          step.status = event.failed ? 'failed' : 'completed'
+          step.result = event.result
+          step.durationMs = event.durationMs
+        }
+
+        // 结果喂回模型，接下来又是一轮思考
+        message.phase = message.content ? 'generating' : 'thinking'
+        break
+      }
+
+      case 'turn_finished':
+        closeRunningSteps(message)
+        message.phase = 'finished'
+        message.durationMs = event.durationMs
+        break
+
+      case 'error':
+        closeRunningSteps(message)
+        message.phase = 'error'
+        break
+    }
   }
 
   function endAssistantMessage(messageId: string) {
-    const message = messages.value.find((item) => item.id === messageId)
-    if (message) message.status = 'done'
+    const message = findMessage(messageId)
+    // 已标记失败的气泡保持失败态，别被收尾覆盖成 done
+    if (!message || message.status === 'failed') return
+    closeRunningSteps(message)
+    message.status = 'done'
+    message.phase = 'finished'
+  }
+
+  /** 失败也保留气泡，把原因贴在原地 —— toast 会自动消失，原地提示才能回看 */
+  function failAssistantMessage(messageId: string, error: string) {
+    const message = findMessage(messageId)
+    if (!message) return
+    closeRunningSteps(message)
+    message.status = 'failed'
+    message.phase = 'error'
+    message.error = error
   }
 
   function removeMessage(messageId: string) {
@@ -102,6 +256,7 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
   return {
     messages,
     isSending,
+    isLoadingMessages,
     conversations,
     activeConversationId,
     activeConversation,
@@ -112,8 +267,9 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
     setMessages,
     appendUserMessage,
     beginAssistantMessage,
-    appendAssistantDelta,
+    applyChatEvent,
     endAssistantMessage,
+    failAssistantMessage,
     removeMessage,
   }
 })

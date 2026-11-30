@@ -1,48 +1,85 @@
 import { computed, ref } from 'vue'
-import { globalStore } from 'host_app/globalStore'
+import { storeToRefs } from 'pinia'
+import { globalStore } from '@agent/app-state'
 import {
   createConversation as createConversationApi,
   deleteConversation as deleteConversationApi,
   fetchMessages,
   streamChat,
+  type ChatStreamEvent,
 } from '@agent/api-client'
 import { useI18n } from '@agent/locales'
-import { useChatStore, type ChatMessage } from '../stores/chatStore'
-import { ensureConnection, getConnection } from '../services/chatHub'
-import { notifyError } from '../services/notify'
+import { toAgentSteps, useChatStore, type ChatMessage } from '../stores/chatStore'
+import { ensureConnection } from '../services/chatHub'
+import { describeServerError, notifyError } from '../services/notify'
+
+/** 骨架屏最短展示时长，避免命中本地缓存时一闪而过 */
+const MIN_LOADING_MS = 200
+
+/** 会话切换的请求序号，用来丢弃过期响应 */
+let loadToken = 0
 
 /**
  * 聊天会话 Composable
- * 全局状态（登录用户、主题、语言）直接读取宿主暴露的 `host_app/globalStore` 单例；
+ * 全局状态（登录用户、主题、语言）来自 `@agent/app-state` 单例；
  * 会话与消息属于本应用内部状态，走 `useChatStore()`。
  */
 export function useChatSession() {
   const chatStore = useChatStore()
-  const { t } = useI18n()
+  // storeToRefs 而不是取 store.xxx 的值：setMessages 会整体替换数组，
+  // 提前取到的旧引用从此不再更新，视图就会「发送了但没反应」。
+  const storeRefs = storeToRefs(chatStore)
+  const { t, te } = useI18n()
   const inputPrompt = ref('')
 
   const currentUser = computed(() => globalStore.user)
   const currentTheme = computed(() => globalStore.theme)
   const currentLocale = computed(() => globalStore.locale)
 
-  async function openConversation(conversationId: string) {
-    chatStore.selectConversation(conversationId)
+  /** 服务端给的 code 优先走本地化，没收录才用后端兜底文案 */
+  function resolveErrorText(event: ChatStreamEvent): string {
+    if (event.code) {
+      const key = `errorCodes.${event.code}`
+      if (te(key)) return t(key)
+    }
 
-    const connection = getConnection()
-    if (!connection) return
+    return event.message ?? t('chat.sendFailed')
+  }
+
+  /**
+   * 切换会话：立刻清空旧内容并进入骨架屏，再拉历史。
+   * `loadToken` 用来丢弃过期响应——快速连点时后到的旧结果不能覆盖当前会话。
+   */
+  async function openConversation(conversationId: string) {
+    const token = ++loadToken
+    chatStore.selectConversation(conversationId)
+    chatStore.setMessages([])
+    chatStore.isLoadingMessages = true
+
+    const startedAt = performance.now()
 
     try {
+      const connection = await ensureConnection()
       const history = await fetchMessages(connection, conversationId)
+      if (token !== loadToken) return
+
       chatStore.setMessages(
         history.map<ChatMessage>((message) => ({
           id: message.id,
           role: message.role === 'assistant' ? 'assistant' : 'user',
           content: message.text,
           status: 'done',
+          phase: 'finished',
+          steps: toAgentSteps(message.steps),
+          startedAt: Date.parse(message.createdAt) || Date.now(),
         }))
       )
     } catch (error) {
-      notifyError(t('chat.loadMessagesFailed'), error)
+      if (token === loadToken) notifyError(t('chat.loadMessagesFailed'), error)
+    } finally {
+      const remaining = MIN_LOADING_MS - (performance.now() - startedAt)
+      if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
+      if (token === loadToken) chatStore.isLoadingMessages = false
     }
   }
 
@@ -103,12 +140,18 @@ export function useChatSession() {
         return
       }
 
-      for await (const delta of streamChat(connection, conversationId, text)) {
-        chatStore.appendAssistantDelta(assistantId, delta)
+      // 事件流驱动状态机：思考 → 生成 → 工具 → 收尾，前端不再解析纯文本
+      for await (const event of streamChat(connection, conversationId, text)) {
+        if (event.event === 'error') {
+          chatStore.failAssistantMessage(assistantId, resolveErrorText(event))
+          return
+        }
+
+        chatStore.applyChatEvent(assistantId, event)
       }
     } catch (error) {
-      chatStore.removeMessage(assistantId)
-      notifyError(t('chat.sendFailed'), error)
+      // 连接中断这类传输层失败不会走 error 事件，仍需兜底
+      chatStore.failAssistantMessage(assistantId, describeServerError(error) ?? t('chat.sendFailed'))
     } finally {
       chatStore.endAssistantMessage(assistantId)
       chatStore.isSending = false
@@ -116,11 +159,7 @@ export function useChatSession() {
   }
 
   return {
-    messages: chatStore.messages,
-    isSending: computed(() => chatStore.isSending),
-    conversations: chatStore.conversations,
-    activeConversationId: computed(() => chatStore.activeConversationId),
-    activeConversation: computed(() => chatStore.activeConversation),
+    ...storeRefs,
     inputPrompt,
     currentUser,
     currentTheme,

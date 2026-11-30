@@ -1,12 +1,16 @@
 using FluentValidation;
+using MafService.Application.Agent;
 using MafService.Application.Boundaries.ConfigureAIProvider;
 using MafService.Application.Boundaries.Conversations;
 using MafService.Application.Boundaries.GetCustomerDetails;
 using MafService.Application.Boundaries.Registers;
 using MafService.Application.Interfaces;
+using MafService.Application.Repositories;
 using MafService.Application.Services;
 using MafService.Application.UseCases;
+using MafService.Infrastructure.Agent;
 using MafService.Infrastructure.OpenAI;
+using MafService.Infrastructure.PersistenceLayer;
 
 namespace MafService.WebApi.Extensions;
 
@@ -16,6 +20,11 @@ public static class ApplicationExtensions
     {
         services.AddSingleton<IAPIProviderFactory, AIProviderFactory>();
         services.AddSingleton<IDynamicChatClient, DynamicOpenAIChatClient>();
+
+        // 一轮对话的写入都走这里，trace 步骤一并落库
+        services.AddSingleton<IConversationTurnWriter, ConversationTurnWriter>();
+        services.AddSingleton<IChatTool, GetCurrentTimeTool>();
+        services.AddScoped<IChatTurnRunner, ChatTurnRunner>();
 
         services.AddScoped<IUseCase<GetCustomerDetailsInput>, GetCustomerDetails>();
         services.AddScoped<IUseCase<RegisterInput>, Register>();

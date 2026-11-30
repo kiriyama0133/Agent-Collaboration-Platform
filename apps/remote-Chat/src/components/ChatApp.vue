@@ -1,16 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import MarkdownRender from 'markstream-vue'
-import 'markstream-vue/index.css'
-import { Button, Toaster } from '@agent/design-system'
+import { Button, Skeleton, Toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { LoaderCircle, MessageSquare, Send } from 'lucide-vue-next'
-import { globalStore } from 'host_app/globalStore'
+import { AlertCircle, MessageSquare, Send } from 'lucide-vue-next'
+import { globalStore } from '@agent/app-state'
+import '../services/markdown'
 import { useChatSession } from '../composables/useChatSession'
 import { useConversationSync } from '../composables/useConversationSync'
+import AgentTrace from './trace/AgentTrace.vue'
 
 const { t } = useI18n()
-const { messages, inputPrompt, isSending, activeConversation, sendMessage } = useChatSession()
+const {
+  messages,
+  inputPrompt,
+  isSending,
+  isLoadingMessages,
+  activeConversation,
+  sendMessage,
+} = useChatSession()
 
 useConversationSync()
 
@@ -19,19 +27,21 @@ const scrollContainer = ref<HTMLElement | null>(null)
 // 用户往上翻看历史时不抢滚动位置
 const stickToBottom = ref(true)
 
+// 提到 setup 里做成稳定引用：模板内联对象会在每个 delta 上重建，白白重配一次代码块主题
+const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
+
 function onScroll() {
   const element = scrollContainer.value
   if (!element) return
   stickToBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight < 80
 }
 
-function statusText(status: 'pending' | 'streaming' | 'done') {
-  return status === 'pending' ? t('chat.thinking') : t('chat.streaming')
-}
-
 // 只依赖「长度」：流式追加时能触发，且不必 deep watch 整棵消息树
 watch(
-  () => messages.map((message) => `${message.status}:${message.content.length}`).join(','),
+  () =>
+    messages.value
+      .map((message) => `${message.phase}:${message.content.length}:${message.steps.length}`)
+      .join(','),
   async () => {
     if (!stickToBottom.value) return
     await nextTick()
@@ -50,8 +60,31 @@ watch(
     </div>
 
     <div ref="scrollContainer" class="flex-1 overflow-y-auto px-4 py-6" @scroll.passive="onScroll">
+      <!-- 切换会话时先上骨架屏：旧内容不能残留在新会话标题下 -->
       <div
-        v-if="messages.length === 0"
+        v-if="isLoadingMessages"
+        class="mx-auto flex w-full max-w-3xl flex-col gap-6"
+        aria-busy="true"
+      >
+        <div class="flex justify-end">
+          <Skeleton class="h-9 w-40 rounded-2xl" />
+        </div>
+        <div class="space-y-2.5">
+          <Skeleton class="h-3.5 w-11/12" />
+          <Skeleton class="h-3.5 w-4/5" />
+          <Skeleton class="h-3.5 w-2/3" />
+        </div>
+        <div class="flex justify-end">
+          <Skeleton class="h-9 w-28 rounded-2xl" />
+        </div>
+        <div class="space-y-2.5">
+          <Skeleton class="h-3.5 w-full" />
+          <Skeleton class="h-3.5 w-3/4" />
+        </div>
+      </div>
+
+      <div
+        v-else-if="messages.length === 0"
         class="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground"
       >
         <MessageSquare class="size-8 opacity-40" />
@@ -70,25 +103,22 @@ watch(
           </div>
 
           <div v-else class="min-w-0 text-sm leading-relaxed">
-            <div
-              v-if="message.status !== 'done'"
-              class="mb-2 flex items-center gap-2 text-xs text-muted-foreground"
-            >
-              <LoaderCircle v-if="message.status === 'pending'" class="size-3.5 animate-spin" />
-              <span v-else class="relative flex size-1.5">
-                <span class="absolute inline-flex size-full animate-ping rounded-full bg-primary/60" />
-                <span class="relative inline-flex size-1.5 rounded-full bg-primary" />
-              </span>
-              {{ statusText(message.status) }}
-            </div>
+            <!-- Agent trace：思考 / 工具调用 / 结果，状态由事件流驱动 -->
+            <AgentTrace
+              :steps="message.steps"
+              :phase="message.phase"
+              :started-at="message.startedAt"
+              :duration-ms="message.durationMs"
+            />
 
             <MarkdownRender
               v-if="message.content"
               mode="chat"
               :content="message.content"
-              :final="message.status === 'done'"
+              :final="message.status === 'done' || message.status === 'failed'"
               :is-dark="isDark"
               :typewriter="message.status === 'streaming'"
+              :code-block-props="codeBlockProps"
               smooth-streaming="auto"
               :max-live-nodes="0"
               :batch-rendering="true"
@@ -97,6 +127,15 @@ watch(
               :render-batch-budget-ms="4"
               :fade="false"
             />
+
+            <!-- 失败留在原地：toast 会消失，这里可以回看原因 -->
+            <div
+              v-if="message.status === 'failed'"
+              class="mt-2 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-destructive"
+            >
+              <AlertCircle class="mt-0.5 size-4 shrink-0" />
+              <span class="min-w-0">{{ message.error }}</span>
+            </div>
           </div>
         </template>
       </div>

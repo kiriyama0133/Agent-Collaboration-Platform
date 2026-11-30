@@ -1,6 +1,7 @@
 import type { HubConnection, IStreamResult } from '@microsoft/signalr'
 import { apiConfig } from '../../config'
 import { buildHubConnection } from '../../signalr/hub'
+import type { ChatStreamEvent } from '../model/chatStreamEvent'
 import type { ConversationDto, ConversationMessageDto } from '../model/conversation'
 
 /** 与 MafService.WebApi.Hubs.ConversationHub 的方法名保持一致 */
@@ -65,13 +66,13 @@ export function onConversationsChanged(
   return () => connection.off(HubEvents.conversationsChanged, handler)
 }
 
-/** 把 SignalR 的回调式流包装成 async iterator，便于 for-await 消费 */
+/** 服务端推的是结构化事件流（thought / message_delta / tool_call ...），不是纯文本 */
 export async function* streamChat(
   connection: HubConnection,
   conversationId: string,
   prompt: string
-): AsyncGenerator<string> {
-  const stream = connection.stream<string>(HubMethods.streamChat, conversationId, prompt)
+): AsyncGenerator<ChatStreamEvent> {
+  const stream = connection.stream<ChatStreamEvent>(HubMethods.streamChat, conversationId, prompt)
   yield* fromStreamResult(stream)
 }
 

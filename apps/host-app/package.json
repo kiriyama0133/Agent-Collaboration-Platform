@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@agent/api-client": "workspace:*",
+    "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
     "@agent/locales": "workspace:*",
     "@ark-ui/vue": "^5.10.0",

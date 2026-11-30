@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { type Component, defineAsyncComponent, defineComponent, h, ref } from 'vue'
-import { Avatar, Button, Toaster } from '@agent/design-system'
+import { Avatar, Button, Skeleton, Toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import {
   MessageSquare,
@@ -11,9 +11,9 @@ import {
   PanelLeftOpen,
   Settings,
 } from 'lucide-vue-next'
+import { globalStore } from '@agent/app-state'
 import { useSidebarLayout } from './composables/useSidebarLayout'
 import { hostConfig } from './config'
-import { globalStore } from './stores/globalStore'
 import SettingsPanel from './components/SettingsPanel.vue'
 import SidebarOutlet from './components/SidebarOutlet.vue'
 
@@ -54,18 +54,35 @@ function navItemClass(active: boolean) {
   ]
 }
 
+const skeletonBar = (width: string) => h(Skeleton, { class: `h-4 ${width}` })
+
+// 远端 chunk 还没到时的预渲染骨架：形状对齐 ChatApp，切换时不会先白一下再变
 const RemoteLoadingState = defineComponent({
   name: 'RemoteLoadingState',
   setup() {
     return () =>
-      h(
-        'div',
-        {
-          class:
-            'flex h-full w-full items-center justify-center rounded-xl border border-border bg-card text-sm text-muted-foreground',
-        },
-        t('chat.loadingRemote')
-      )
+      h('div', { class: 'flex h-full w-full flex-col bg-background' }, [
+        h('div', { class: 'flex h-12 shrink-0 items-center border-b border-border px-4' }, skeletonBar('w-40')),
+        h('div', { class: 'flex-1 px-4 py-6' }, [
+          h('div', { class: 'mx-auto flex max-w-3xl flex-col gap-6' }, [
+            h('div', { class: 'flex justify-end' }, [
+              h(Skeleton, { class: 'h-9 w-40 rounded-2xl' }),
+            ]),
+            h('div', { class: 'space-y-2.5' }, [
+              skeletonBar('w-11/12'),
+              skeletonBar('w-4/5'),
+              skeletonBar('w-2/3'),
+            ]),
+            h('div', { class: 'flex justify-end' }, [
+              h(Skeleton, { class: 'h-9 w-28 rounded-2xl' }),
+            ]),
+            h('div', { class: 'space-y-2.5' }, [skeletonBar('w-full'), skeletonBar('w-3/4')]),
+          ]),
+        ]),
+        h('div', { class: 'shrink-0 border-t border-border p-3' }, [
+          h(Skeleton, { class: 'mx-auto h-10 w-full max-w-3xl rounded-xl' }),
+        ]),
+      ])
   },
 })
 

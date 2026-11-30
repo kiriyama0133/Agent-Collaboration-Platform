@@ -18,10 +18,7 @@ export interface GlobalUserProfile {
   avatarUrl?: string
 }
 
-/**
- * 字号通过 CSS 变量落到 <html> 上，由 design-system 的
- * `html { font-size: var(--app-font-size, 16px) }` 消费，Tailwind 的 rem 尺寸随之等比缩放。
- */
+/** 字号写进 CSS 变量，design-system 的 html 规则消费它，Tailwind 的 rem 尺寸随之等比缩放 */
 export const FONT_SIZE_PX: Record<FontSize, string> = {
   sm: '14px',
   md: '16px',
@@ -40,7 +37,7 @@ function applyFontSizeToDocument(nextFontSize: FontSize) {
   }
 }
 
-const useHostGlobalStore = defineStore('host-global', () => {
+const useGlobalStoreDefinition = defineStore('host-global', () => {
   const user = ref<GlobalUserProfile | null>(null)
   const theme = ref<ThemeMode>('light')
   const fontSize = ref<FontSize>('md')
@@ -90,7 +87,5 @@ const useHostGlobalStore = defineStore('host-global', () => {
   }
 })
 
-export const globalStore = useHostGlobalStore(pinia)
+export const globalStore = useGlobalStoreDefinition(pinia)
 export type GlobalStoreInstance = typeof globalStore
-
-export default globalStore

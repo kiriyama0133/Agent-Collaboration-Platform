@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using MafService.Application.Boundaries.ConfigureAIProvider;
-using MafService.Application.Exceptions;
 using MafService.Application.Services;
+using MafService.WebApi.Errors;
 using MassTransit.Mediator;
 using Microsoft.AspNetCore.SignalR;
 
@@ -39,14 +39,10 @@ public sealed class AiProviderHub(
                 new ConfigureAIProviderInput(endpoint, apiKey, modelId, timeout),
                 Context.ConnectionAborted);
         }
-        catch (InputValidationException exception)
-        {
-            throw new HubException(exception.Message);
-        }
         catch (Exception exception) when (!IsClientAbort(exception))
         {
             logger.LogError(exception, "Failed to configure AI provider {Endpoint} / {ModelId}", endpoint, modelId);
-            throw new HubException($"模型配置失败：{exception.Message}");
+            throw ChatErrorTranslator.ToHubException(exception);
         }
 
         return presenter.Result

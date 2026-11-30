@@ -5,9 +5,6 @@
   <Folder Name="/packages/">
     <Project Path="AppHost/Agent/Agent.ServiceDefaults/Agent.ServiceDefaults.csproj" />
   </Folder>
-  <Folder Name="/packages/DevUI/">
-    <Project Path="packages/DevUI/DevUI.csproj" />
-  </Folder>
   <Folder Name="/packages/MafService/" />
   <Folder Name="/packages/MafService/MafService/" />
   <Folder Name="/packages/MafService/MafService/src/">

@@ -1,3 +1,5 @@
+import type { ChatTraceStepDto } from './chatStreamEvent'
+
 /** 与 MafService.Application.Boundaries.Conversations.ConversationReadModel 对应 */
 export interface ConversationDto {
   id: string
@@ -18,5 +20,7 @@ export interface ConversationMessageDto {
   sequence: number
   role: string
   text: string
+  /** 该轮的 agent trace，老数据没有 */
+  steps?: ChatTraceStepDto[] | null
   createdAt: string
 }

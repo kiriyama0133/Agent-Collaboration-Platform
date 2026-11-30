@@ -8,7 +8,7 @@ namespace MafService.Application.UseCases;
 
 /// <summary>
 /// UseCase for dynamically configuring the OpenAI-compatible client (BaseUrl, ApiKey, ModelId)
-/// via <see cref="IAPIProviderFactory"/> for Microsoft Agent Framework DevUI sessions.
+/// via <see cref="IAPIProviderFactory"/>. Changes apply to every subsequent chat turn.
 /// Dispatched in-process via <see cref="MassTransit.Mediator.IScopedMediator"/>.
 /// </summary>
 public sealed class ConfigureAIProvider(

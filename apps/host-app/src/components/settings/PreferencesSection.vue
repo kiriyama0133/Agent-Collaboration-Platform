@@ -3,7 +3,7 @@ import { computed, type Component } from 'vue'
 import { useI18n } from '@agent/locales'
 import { Check, Languages, Moon, Sun, Type } from 'lucide-vue-next'
 import { usePreferences } from '../../composables/usePreferences'
-import type { FontSize, LocaleCode, ThemeMode } from '../../stores/globalStore'
+import type { FontSize, LocaleCode, ThemeMode } from '@agent/app-state'
 
 interface Option<T> {
   value: T
