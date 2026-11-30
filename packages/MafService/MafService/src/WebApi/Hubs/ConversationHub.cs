@@ -4,7 +4,6 @@ using MafService.Application.Agent;
 using MafService.Application.Boundaries.Conversations;
 using MafService.Application.Interfaces;
 using MafService.Application.Repositories;
-using MafService.Application.Services;
 using MafService.Domain.Conversations;
 using MafService.WebApi.Errors;
 using MassTransit.Mediator;
@@ -23,7 +22,6 @@ public sealed class ConversationHub(
     IScopedMediator mediator,
     IConversationReadRepository conversationReadRepository,
     IChatTurnRunner turnRunner,
-    IDynamicChatClient chatClient,
     ConversationHubPresenter presenter,
     ILogger<ConversationHub> logger) : Hub
 {
@@ -33,7 +31,6 @@ public sealed class ConversationHub(
     private readonly IScopedMediator _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
     private readonly IConversationReadRepository _conversationReadRepository = conversationReadRepository ?? throw new ArgumentNullException(nameof(conversationReadRepository));
     private readonly IChatTurnRunner _turnRunner = turnRunner ?? throw new ArgumentNullException(nameof(turnRunner));
-    private readonly IDynamicChatClient _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
     private readonly ConversationHubPresenter _presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
     private readonly ILogger<ConversationHub> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
@@ -160,7 +157,6 @@ public sealed class ConversationHub(
             await foreach (var streamEvent in _turnRunner.RunAsync(
                 turn.ConversationId,
                 turn.ModelId,
-                _chatClient.CurrentConfig.Endpoint,
                 turn.Messages,
                 cancellationToken))
             {

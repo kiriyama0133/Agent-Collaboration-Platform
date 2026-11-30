@@ -2,7 +2,7 @@
 import { computed, type HTMLAttributes } from 'vue'
 import { cn } from '@agent/design-system'
 import { Plug } from 'lucide-vue-next'
-import { lobeIconUrl } from '../../constants/modelProviders'
+import { lobeIconUrl } from '../../constants/lobeIcons'
 
 interface Props {
   icon?: string

@@ -1,4 +1,4 @@
-import type { ChatStreamEvent, ChatTraceStepDto } from '@agent/api-client';
+import type { ChatStreamEvent, ChatTraceStepDto, ChatUsage } from '@agent/api-client';
 export type ChatMessageStatus = 'pending' | 'streaming' | 'done' | 'failed';
 /** Agent 生命周期，驱动 trace 组件的状态图标与文案 */
 export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error';
@@ -25,8 +25,17 @@ export interface ChatMessage {
     steps: AgentStep[];
     startedAt: number;
     durationMs?: number;
+    /** 本轮累计用量，按模型请求逐轮累加 */
+    usage?: ChatUsage;
+    /** 发请求前的上下文预算快照，用来解释「为什么历史被裁了」 */
+    context?: ChatContextSnapshot;
     /** 仅 failed 时有值：可直接展示的友好错误说明 */
     error?: string;
+}
+export interface ChatContextSnapshot {
+    estimatedInputTokens: number;
+    budgetTokens: number;
+    droppedMessages: number;
 }
 export interface ConversationSummary {
     id: string;
@@ -56,8 +65,19 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
         }[];
         startedAt: number;
         durationMs?: number
-        /** 仅 failed 时有值：可直接展示的友好错误说明 */
+        /** 本轮累计用量，按模型请求逐轮累加 */
          | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[], ChatMessage[] | {
         id: string;
@@ -78,8 +98,19 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
         }[];
         startedAt: number;
         durationMs?: number
-        /** 仅 failed 时有值：可直接展示的友好错误说明 */
+        /** 本轮累计用量，按模型请求逐轮累加 */
          | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[]>;
     isSending: import("vue").Ref<boolean, boolean>;
@@ -133,8 +164,19 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
         }[];
         startedAt: number;
         durationMs?: number
-        /** 仅 failed 时有值：可直接展示的友好错误说明 */
+        /** 本轮累计用量，按模型请求逐轮累加 */
          | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[], ChatMessage[] | {
         id: string;
@@ -155,8 +197,19 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
         }[];
         startedAt: number;
         durationMs?: number
-        /** 仅 failed 时有值：可直接展示的友好错误说明 */
+        /** 本轮累计用量，按模型请求逐轮累加 */
          | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[]>;
     isSending: import("vue").Ref<boolean, boolean>;
@@ -210,8 +263,19 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
         }[];
         startedAt: number;
         durationMs?: number
-        /** 仅 failed 时有值：可直接展示的友好错误说明 */
+        /** 本轮累计用量，按模型请求逐轮累加 */
          | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[], ChatMessage[] | {
         id: string;
@@ -232,8 +296,19 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
         }[];
         startedAt: number;
         durationMs?: number
-        /** 仅 failed 时有值：可直接展示的友好错误说明 */
+        /** 本轮累计用量，按模型请求逐轮累加 */
          | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[]>;
     isSending: import("vue").Ref<boolean, boolean>;

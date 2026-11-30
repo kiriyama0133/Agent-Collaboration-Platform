@@ -11,7 +11,6 @@ public interface IChatTurnRunner
     IAsyncEnumerable<ChatStreamEvent> RunAsync(
         Guid conversationId,
         string modelId,
-        string endpoint,
         IReadOnlyList<ChatTurnMessage> messages,
         CancellationToken cancellationToken = default);
 }

@@ -2,9 +2,10 @@
 import { computed } from 'vue'
 import { ArkDialog, Tabs, type TabItem } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { Cpu, SlidersHorizontal, X } from 'lucide-vue-next'
+import { Cpu, Search, SlidersHorizontal, X } from 'lucide-vue-next'
 import PreferencesSection from './settings/PreferencesSection.vue'
 import ModelSection from './settings/ModelSection.vue'
+import SearchSection from './settings/SearchSection.vue'
 
 const open = defineModel<boolean>('open', { required: true })
 const { t } = useI18n()
@@ -14,6 +15,7 @@ const activeTab = defineModel<string>('tab', { default: 'preferences' })
 const tabItems = computed<TabItem[]>(() => [
   { value: 'preferences', label: t('settings.tabs.preferences'), icon: SlidersHorizontal },
   { value: 'model', label: t('settings.tabs.model'), icon: Cpu },
+  { value: 'search', label: t('settings.tabs.search'), icon: Search },
 ])
 </script>
 
@@ -47,6 +49,9 @@ const tabItems = computed<TabItem[]>(() => [
           </template>
           <template #model>
             <ModelSection />
+          </template>
+          <template #search>
+            <SearchSection />
           </template>
         </Tabs>
       </ArkDialog.Content>

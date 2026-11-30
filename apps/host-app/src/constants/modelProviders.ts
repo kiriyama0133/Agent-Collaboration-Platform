@@ -16,17 +16,11 @@ export interface ModelProvider {
   id: ModelProviderId
   /** 品牌名不需要翻译，只有 custom 用 i18n 文案 */
   name: string
-  /** Lobe Icons 的图标名；带 -color 的是彩色版，其余为 currentColor 单色 */
+  /** Lobe Icons 的图标名 */
   icon?: string
   mono?: boolean
   endpoint: string
   modelId: string
-}
-
-const LOBE_ICON_BASE = 'https://unpkg.com/@lobehub/icons-static-svg@1.106.0/icons'
-
-export function lobeIconUrl(icon: string): string {
-  return `${LOBE_ICON_BASE}/${icon}.svg`
 }
 
 /** 所有服务商都走 OpenAI 兼容协议，endpoint / modelId 只是推荐值，可随时改 */

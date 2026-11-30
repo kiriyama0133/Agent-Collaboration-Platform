@@ -69,6 +69,7 @@ function onChange(details: TabsValueChangeDetails) {
       v-for="item in props.items"
       :key="item.value"
       :value="item.value"
+      lazy-mount
       :class="cn('outline-none', props.contentClass)"
     >
       <slot :name="item.value" />

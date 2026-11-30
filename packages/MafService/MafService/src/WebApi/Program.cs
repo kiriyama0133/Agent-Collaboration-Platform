@@ -61,7 +61,7 @@ services.AddSignalR(options => options.EnableDetailedErrors = builder.Environmen
 // Setup Cross-Process Communication (MassTransit v8 + RabbitMQ + PostgreSQL EF Core Outbox)
 services.AddCrossProcessMassTransit(builder.Configuration);
 
-// Setup UseCases & Presenters (including IAPIProviderFactory & IDynamicChatClient)
+// Setup UseCases & Presenters (including IAPIProviderFactory & IAiProviderSettings)
 services.AddUseCases();
 services.AddPresenters();
 

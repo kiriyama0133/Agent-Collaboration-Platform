@@ -19,6 +19,9 @@ public static class PresenterExtensions
         services.AddScoped<AiProviderHubPresenter>();
         services.AddScoped<Application.Boundaries.ConfigureAIProvider.IOutputPort>(x => x.GetRequiredService<AiProviderHubPresenter>());
 
+        services.AddScoped<SearchProviderHubPresenter>();
+        services.AddScoped<Application.Boundaries.ConfigureSearchProvider.IOutputPort>(x => x.GetRequiredService<SearchProviderHubPresenter>());
+
         // 模板自带的客户示例用例仍在 AddUseCases / MassTransit 扫描范围内，缺了结果出口整个 DI 校验就会失败
         services.AddScoped<GetCustomerDetailsPresenter>();
         services.AddScoped<Application.Boundaries.GetCustomerDetails.IOutputPort>(x => x.GetRequiredService<GetCustomerDetailsPresenter>());

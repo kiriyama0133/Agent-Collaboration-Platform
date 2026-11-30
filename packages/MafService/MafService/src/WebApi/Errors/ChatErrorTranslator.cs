@@ -31,6 +31,11 @@ public static partial class ChatErrorTranslator
         var text = ex.Message;
         var status = StatusOf(ex, text);
 
+        if (ex is AiProviderNotConfiguredException notConfigured)
+        {
+            return new("ai_not_configured", notConfigured.Message);
+        }
+
         // 402 / insufficient_balance 优先于其它分支：OpenAI 兼容服务把它也算作 invalid_request_error
         if (ContainsAny(text, "insufficient_balance", "insufficient balance", "insufficient_quota", "exceeded your current quota") || status == 402)
         {

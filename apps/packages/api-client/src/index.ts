@@ -26,4 +26,6 @@ export type {
 } from './chat/model/chatStreamEvent'
 export { createSettingsConnection, fetchAiProviderConfig, configureAiProvider } from './settings/api/aiProviders'
 export type { AiProviderConfigDto, AiProviderConfigInput } from './settings/model/aiProvider'
+export { fetchSearchProviderConfig, configureSearchProvider } from './settings/api/searchProviders'
+export type { SearchProviderConfigDto, SearchProviderConfigInput } from './settings/model/searchProvider'
 export type { HubConnection } from '@microsoft/signalr'

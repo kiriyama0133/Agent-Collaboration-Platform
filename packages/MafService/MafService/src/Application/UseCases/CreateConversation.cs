@@ -15,14 +15,14 @@ public sealed class CreateConversation(
     IEntityFactory entityFactory,
     IConversationRepository conversationRepository,
     IUnitOfWork unitOfWork,
-    IDynamicChatClient chatClient,
+    IAiProviderSettings providerSettings,
     ICreateConversationOutputPort outputHandler)
     : IUseCase<CreateConversationInput>, IConsumer<CreateConversationInput>
 {
     private readonly IEntityFactory _entityFactory = entityFactory ?? throw new ArgumentNullException(nameof(entityFactory));
     private readonly IConversationRepository _conversationRepository = conversationRepository ?? throw new ArgumentNullException(nameof(conversationRepository));
     private readonly IUnitOfWork _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
-    private readonly IDynamicChatClient _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
+    private readonly IAiProviderSettings _providerSettings = providerSettings ?? throw new ArgumentNullException(nameof(providerSettings));
     private readonly ICreateConversationOutputPort _outputHandler = outputHandler ?? throw new ArgumentNullException(nameof(outputHandler));
 
     public Task Consume(ConsumeContext<CreateConversationInput> context)
@@ -39,7 +39,7 @@ public sealed class CreateConversation(
         var conversation = _entityFactory.NewConversation(
             input.Title,
             input.AgentId,
-            input.ModelId ?? _chatClient.CurrentConfig.ModelId,
+            input.ModelId ?? _providerSettings.Current.ModelId,
             input.UserId,
             input.TenantId);
 

@@ -1,44 +1,41 @@
 ﻿using System.ClientModel;
+using System.ClientModel.Primitives;
 using MafService.Application.Interfaces;
 using MafService.Contracts.OpenAI;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Configuration;
 using OpenAI;
 
 namespace MafService.Infrastructure.OpenAI;
 
-public class AIProviderFactory(IConfiguration configuration) : IAPIProviderFactory
+public class AIProviderFactory : IAPIProviderFactory
 {
-    private readonly IConfiguration _configuration = configuration;
-
-    public IChatClient CreateClient(string providerName, string modelId)
+    // 客户端按轮现建，连接池必须共用：否则每轮一条新 handler，连接很快耗光
+    private static readonly HttpClient SharedHttpClient = new(new SocketsHttpHandler
     {
-        return providerName.ToLowerInvariant() switch
-        {
-            "openai" => new OpenAIClient(_configuration["AI:OpenAI:ApiKey"] ?? string.Empty)
-                .GetChatClient(modelId)
-                .AsIChatClient(),
-
-            _ => throw new NotSupportedException($"Provider '{providerName}' is not supported.")
-        };
-    }
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+    })
+    {
+        // 超时统一交给 OpenAIClientOptions.NetworkTimeout，别让两条超时规则互相抢先
+        Timeout = Timeout.InfiniteTimeSpan
+    };
 
     public IChatClient CreateCustomOpenAICompatibleClient(CustomOpenAIConfig config)
     {
-        var opt = new OpenAIClientOptions
+        AiProviderConfigGuard.EnsureUsable(config);
+
+        var options = new OpenAIClientOptions
         {
-            Endpoint = new Uri(config.Endpoint)
+            Endpoint = new Uri(config.Endpoint),
+            Transport = new HttpClientPipelineTransport(SharedHttpClient)
         };
 
         if (config.NetworkTimeout.HasValue)
         {
-            opt.NetworkTimeout = config.NetworkTimeout.Value;
+            options.NetworkTimeout = config.NetworkTimeout.Value;
         }
 
-        var openAiClient = new OpenAIClient(
-            new ApiKeyCredential(config.ApiKey),
-            opt);
-
-        return openAiClient.GetChatClient(config.ModelId).AsIChatClient();
+        return new OpenAIClient(new ApiKeyCredential(config.ApiKey), options)
+            .GetChatClient(config.ModelId)
+            .AsIChatClient();
     }
 }

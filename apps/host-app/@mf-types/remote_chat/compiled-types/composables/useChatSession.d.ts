@@ -40,6 +40,17 @@ export declare function useChatSession(): {
         }[];
         startedAt: number;
         durationMs?: number | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[], ChatMessage[] | {
         id: string;
@@ -60,6 +71,17 @@ export declare function useChatSession(): {
         }[];
         startedAt: number;
         durationMs?: number | undefined;
+        usage?: {
+            inputTokens: number;
+            outputTokens: number;
+            cachedInputTokens: number;
+            reasoningTokens: number;
+        } | undefined;
+        context?: {
+            estimatedInputTokens: number;
+            budgetTokens: number;
+            droppedMessages: number;
+        } | undefined;
         error?: string | undefined;
     }[]>;
     isSending: import("vue").Ref<boolean, boolean>;

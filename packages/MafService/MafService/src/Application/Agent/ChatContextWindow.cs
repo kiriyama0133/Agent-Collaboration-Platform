@@ -2,7 +2,7 @@ using Microsoft.Extensions.AI;
 
 namespace MafService.Application.Agent;
 
-public sealed record TrimmedContext(List<ChatMessage> Messages, int DroppedMessages);
+public sealed record TrimmedContext(List<ChatMessage> Messages, int DroppedMessages, int EstimatedTokens);
 
 /// <summary>
 /// 按 token 预算裁剪历史。切「组」而不是单条丢：tool 消息脱离它的 function call 之后端点会直接 400.
@@ -11,17 +11,17 @@ public static class ChatContextWindow
 {
     public static TrimmedContext Trim(List<ChatMessage> messages, int budgetTokens)
     {
-        if (TokenEstimator.Estimate(messages) <= budgetTokens)
+        var total = TokenEstimator.Estimate(messages);
+        if (total <= budgetTokens)
         {
-            return new TrimmedContext(messages, 0);
+            return new TrimmedContext(messages, 0, total);
         }
 
         var groups = Group(messages);
-        var total = groups.Sum(group => group.Tokens);
         var start = 0;
 
         // 永远留下最后一组：那是本轮提问连同它的工具往返，丢了就没得答了。
-        // 单组本身就超预算（用户贴了一整篇长文）时不做牺牲，交给端点判定并在 error 事件里说明.
+        // 单组本身就超预算（用户贴了一整篇长文）时不做牺牲，由调用方拒绝这一轮.
         while (total > budgetTokens && start < groups.Count - 1)
         {
             total -= groups[start].Tokens;
@@ -30,11 +30,11 @@ public static class ChatContextWindow
 
         if (start == 0)
         {
-            return new TrimmedContext(messages, 0);
+            return new TrimmedContext(messages, 0, total);
         }
 
         var kept = groups.Skip(start).SelectMany(group => group.Messages).ToList();
-        return new TrimmedContext(kept, messages.Count - kept.Count);
+        return new TrimmedContext(kept, messages.Count - kept.Count, total);
     }
 
     private static List<MessageGroup> Group(List<ChatMessage> messages)
