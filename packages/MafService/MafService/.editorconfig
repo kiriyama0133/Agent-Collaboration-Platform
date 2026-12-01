@@ -34,6 +34,10 @@ csharp_new_line_before_members_in_anonymous_types = true:warning
 # SA1623: Property summary documentation should match accessors
 dotnet_diagnostic.SA1623.severity = none
 
+# SA1629: Documentation text should end with a period
+# 注释用中文写，结尾是「。」而不是「.」
+dotnet_diagnostic.SA1629.severity = none
+
 # SA1101: Prefix local calls with this
 dotnet_diagnostic.SA1101.severity = none
 

@@ -15,11 +15,13 @@ public interface IConversation : IAggregateRoot<Guid>
     int LastSequence { get; }
     string MetadataJson { get; }
     ConversationStatus Status { get; }
+    bool IsPinned { get; }
     DateTime CreatedAt { get; }
     DateTime UpdatedAt { get; }
 
     int NextSequence();
     void UpdateTitle(string title);
+    void SetPinned(bool pinned);
     void SwitchModel(string modelId);
     void UpdateMetadata(string metadataJson);
     void Archive();

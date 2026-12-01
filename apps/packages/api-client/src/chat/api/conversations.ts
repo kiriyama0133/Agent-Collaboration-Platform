@@ -10,8 +10,11 @@ const HubMethods = {
   getMessages: 'GetMessages',
   createConversation: 'CreateConversation',
   renameConversation: 'RenameConversation',
+  setConversationPinned: 'SetConversationPinned',
   deleteConversation: 'DeleteConversation',
   streamChat: 'StreamChat',
+  registerClientTools: 'RegisterClientTools',
+  submitToolResult: 'SubmitToolResult',
 } as const
 
 const HubEvents = {
@@ -22,12 +25,26 @@ export function createConversationConnection(): HubConnection {
   return buildHubConnection(`${apiConfig.baseUrl}${apiConfig.conversationHubPath}`)
 }
 
-/** SignalR 按参数位置绑定，三个占位参数分别对应 agentId / userId / limit */
+/**
+ * 后端 CreateConversationInput 的默认 AgentId。
+ * Chat 侧的会话都归它，agent 工作区用项目 id，两边列表才不会互相串。
+ */
+export const DEFAULT_AGENT_ID = 'maf-assistant'
+
+export interface FetchConversationsOptions {
+  /** 只取某个 agent 的会话；null = 不限（后端参数按位置传，不能省略） */
+  agentId?: string | null
+  limit?: number
+}
+
+/** SignalR 按参数位置绑定，三个实参分别对应 agentId / userId / limit */
 export function fetchConversations(
   connection: HubConnection,
-  limit = 50
+  options: FetchConversationsOptions = {}
 ): Promise<ConversationDto[]> {
-  return connection.invoke<ConversationDto[]>(HubMethods.getConversations, null, null, limit)
+  const { agentId = null, limit = 50 } = options
+
+  return connection.invoke<ConversationDto[]>(HubMethods.getConversations, agentId, null, limit)
 }
 
 export function fetchMessages(
@@ -38,8 +55,13 @@ export function fetchMessages(
   return connection.invoke<ConversationMessageDto[]>(HubMethods.getMessages, conversationId, limit)
 }
 
-export function createConversation(connection: HubConnection, title: string): Promise<string> {
-  return connection.invoke<string>(HubMethods.createConversation, title)
+/** agentId 是会话归属：agent 工作区传项目 id，Chat 传 null 走默认 agent */
+export function createConversation(
+  connection: HubConnection,
+  title: string,
+  agentId: string | null = null
+): Promise<string> {
+  return connection.invoke<string>(HubMethods.createConversation, title, agentId)
 }
 
 export function renameConversation(
@@ -48,6 +70,15 @@ export function renameConversation(
   title: string
 ): Promise<string> {
   return connection.invoke<string>(HubMethods.renameConversation, conversationId, title)
+}
+
+/** 返回落库后的状态，前端用它回填而不是自己猜 */
+export function setConversationPinned(
+  connection: HubConnection,
+  conversationId: string,
+  pinned: boolean
+): Promise<boolean> {
+  return connection.invoke<boolean>(HubMethods.setConversationPinned, conversationId, pinned)
 }
 
 export function deleteConversation(
@@ -64,6 +95,40 @@ export function onConversationsChanged(
 ): () => void {
   connection.on(HubEvents.conversationsChanged, handler)
   return () => connection.off(HubEvents.conversationsChanged, handler)
+}
+
+/** 前端上报的工具声明：只有形状，没有实现——实现在持有文件系统的那一端 */
+export interface ClientToolDeclarationDto {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+/**
+ * 连接建立后同步本端可用的工具，整表替换。
+ * 重连必须重报一次，否则断线重连之后模型那边就看不到这些工具了。
+ * agentId 是工具归属：服务端只把与会话 AgentId 相同的声明交给模型，Chat 不注册也就拿不到。
+ */
+export function registerClientTools(
+  connection: HubConnection,
+  agentId: string,
+  declarations: readonly ClientToolDeclarationDto[]
+): Promise<void> {
+  return connection.invoke<void>(HubMethods.registerClientTools, agentId, declarations)
+}
+
+/**
+ * 回填一次前端工具的执行结果。callId 必须用流里 tool_call 事件给的那个，
+ * 换一个后端就配不上对，下一轮会直接 400。
+ * 返回 false 表示服务端已经不认这次调用（重连换了连接、turn 被取消或超时），结果被丢弃。
+ */
+export function submitToolResult(
+  connection: HubConnection,
+  callId: string,
+  result: string,
+  failed = false
+): Promise<boolean> {
+  return connection.invoke<boolean>(HubMethods.submitToolResult, callId, result, failed)
 }
 
 /** 服务端推的是结构化事件流（thought / message_delta / tool_call ...），不是纯文本 */

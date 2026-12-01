@@ -30,6 +30,7 @@ public sealed class DapperConversationReadRepository(GenocsContext context) : IC
                 : new ConversationReadModel(
                     c.Id,
                     c.Title,
+                    c.IsPinned,
                     c.AgentId,
                     c.UserId,
                     c.TenantId,
@@ -45,6 +46,7 @@ public sealed class DapperConversationReadRepository(GenocsContext context) : IC
             SELECT
                 "Id",
                 "Title",
+                "IsPinned",
                 "AgentId",
                 "UserId",
                 "TenantId",
@@ -89,11 +91,13 @@ public sealed class DapperConversationReadRepository(GenocsContext context) : IC
             }
 
             return await query
-                .OrderByDescending(x => x.UpdatedAt)
+                .OrderByDescending(x => x.IsPinned)
+                .ThenByDescending(x => x.UpdatedAt)
                 .Take(limit)
                 .Select(c => new ConversationReadModel(
                     c.Id,
                     c.Title,
+                    c.IsPinned,
                     c.AgentId,
                     c.UserId,
                     c.TenantId,
@@ -110,6 +114,7 @@ public sealed class DapperConversationReadRepository(GenocsContext context) : IC
             SELECT
                 "Id",
                 "Title",
+                "IsPinned",
                 "AgentId",
                 "UserId",
                 "TenantId",
@@ -123,7 +128,7 @@ public sealed class DapperConversationReadRepository(GenocsContext context) : IC
             WHERE (@AgentId IS NULL OR "AgentId" = @AgentId)
               AND (@UserId IS NULL OR "UserId" = @UserId)
               AND "Status" <> 2
-            ORDER BY "UpdatedAt" DESC
+            ORDER BY "IsPinned" DESC, "UpdatedAt" DESC
             LIMIT @Limit;
             """;
 

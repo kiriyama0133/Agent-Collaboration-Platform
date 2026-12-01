@@ -1,0 +1,339 @@
+import type { ConversationDto } from '@agent/api-client';
+import type { AgentFileChange } from '@agent/fs/tools';
+import { type AgentPrompt, type AgentTurnContext } from '../services/agentTurn';
+export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error';
+export type AgentStepKind = 'thought' | 'tool';
+export type AgentStepStatus = 'running' | 'completed' | 'failed';
+export type AgentMessageStatus = 'streaming' | 'done' | 'failed';
+export interface AgentStep {
+    id: string;
+    kind: AgentStepKind;
+    status: AgentStepStatus;
+    /** thought 的推理文本，tool 步骤留空 */
+    content: string;
+    toolName?: string;
+    /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+    callId?: string;
+    args?: unknown;
+    result?: string;
+    /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+    change?: AgentFileChange;
+    durationMs?: number;
+}
+export interface AgentMessage {
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    status: AgentMessageStatus;
+    phase: AgentPhase;
+    steps: AgentStep[];
+    startedAt: number;
+    durationMs?: number;
+    error?: string;
+    /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+    references?: string[];
+}
+export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-agent-chat", Pick<{
+    messages: import("vue").Ref<{
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        status: AgentMessageStatus;
+        phase: AgentPhase;
+        steps: {
+            id: string;
+            kind: AgentStepKind;
+            status: AgentStepStatus;
+            content: string;
+            toolName?: string
+            /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+             | undefined;
+            callId?: string | undefined;
+            args?: unknown;
+            result?: string
+            /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+             | undefined;
+            change?: {
+                path: string;
+                before: string;
+                after: string;
+            } | undefined;
+            durationMs?: number | undefined;
+        }[];
+        startedAt: number;
+        durationMs?: number | undefined;
+        error?: string
+        /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+         | undefined;
+        references?: string[] | undefined;
+    }[], AgentMessage[] | {
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        status: AgentMessageStatus;
+        phase: AgentPhase;
+        steps: {
+            id: string;
+            kind: AgentStepKind;
+            status: AgentStepStatus;
+            content: string;
+            toolName?: string
+            /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+             | undefined;
+            callId?: string | undefined;
+            args?: unknown;
+            result?: string
+            /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+             | undefined;
+            change?: {
+                path: string;
+                before: string;
+                after: string;
+            } | undefined;
+            durationMs?: number | undefined;
+        }[];
+        startedAt: number;
+        durationMs?: number | undefined;
+        error?: string
+        /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+         | undefined;
+        references?: string[] | undefined;
+    }[]>;
+    isRunning: import("vue").Ref<boolean, boolean>;
+    conversations: import("vue").Ref<{
+        id: string;
+        title: string;
+        isPinned: boolean;
+        agentId: string;
+        userId: string | null;
+        tenantId: string | null;
+        modelId: string;
+        lastSequence: number;
+        status: number;
+        createdAt: string;
+        updatedAt: string;
+    }[], ConversationDto[] | {
+        id: string;
+        title: string;
+        isPinned: boolean;
+        agentId: string;
+        userId: string | null;
+        tenantId: string | null;
+        modelId: string;
+        lastSequence: number;
+        status: number;
+        createdAt: string;
+        updatedAt: string;
+    }[]>;
+    activeId: import("vue").Ref<string | undefined, string | undefined>;
+    loadingHistory: import("vue").Ref<boolean, boolean>;
+    historyError: import("vue").Ref<string | undefined, string | undefined>;
+    send: (prompt: AgentPrompt, context: Omit<AgentTurnContext, "prompt" | "conversationId" | "references">, onFileChange?: (change: AgentFileChange) => void) => Promise<void>;
+    open: (id: string) => Promise<void>;
+    restore: () => Promise<void>;
+    startNew: () => void;
+    reset: () => void;
+    refreshConversations: () => Promise<ConversationDto[]>;
+}, "messages" | "isRunning" | "conversations" | "activeId" | "loadingHistory" | "historyError">, Pick<{
+    messages: import("vue").Ref<{
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        status: AgentMessageStatus;
+        phase: AgentPhase;
+        steps: {
+            id: string;
+            kind: AgentStepKind;
+            status: AgentStepStatus;
+            content: string;
+            toolName?: string
+            /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+             | undefined;
+            callId?: string | undefined;
+            args?: unknown;
+            result?: string
+            /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+             | undefined;
+            change?: {
+                path: string;
+                before: string;
+                after: string;
+            } | undefined;
+            durationMs?: number | undefined;
+        }[];
+        startedAt: number;
+        durationMs?: number | undefined;
+        error?: string
+        /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+         | undefined;
+        references?: string[] | undefined;
+    }[], AgentMessage[] | {
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        status: AgentMessageStatus;
+        phase: AgentPhase;
+        steps: {
+            id: string;
+            kind: AgentStepKind;
+            status: AgentStepStatus;
+            content: string;
+            toolName?: string
+            /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+             | undefined;
+            callId?: string | undefined;
+            args?: unknown;
+            result?: string
+            /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+             | undefined;
+            change?: {
+                path: string;
+                before: string;
+                after: string;
+            } | undefined;
+            durationMs?: number | undefined;
+        }[];
+        startedAt: number;
+        durationMs?: number | undefined;
+        error?: string
+        /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+         | undefined;
+        references?: string[] | undefined;
+    }[]>;
+    isRunning: import("vue").Ref<boolean, boolean>;
+    conversations: import("vue").Ref<{
+        id: string;
+        title: string;
+        isPinned: boolean;
+        agentId: string;
+        userId: string | null;
+        tenantId: string | null;
+        modelId: string;
+        lastSequence: number;
+        status: number;
+        createdAt: string;
+        updatedAt: string;
+    }[], ConversationDto[] | {
+        id: string;
+        title: string;
+        isPinned: boolean;
+        agentId: string;
+        userId: string | null;
+        tenantId: string | null;
+        modelId: string;
+        lastSequence: number;
+        status: number;
+        createdAt: string;
+        updatedAt: string;
+    }[]>;
+    activeId: import("vue").Ref<string | undefined, string | undefined>;
+    loadingHistory: import("vue").Ref<boolean, boolean>;
+    historyError: import("vue").Ref<string | undefined, string | undefined>;
+    send: (prompt: AgentPrompt, context: Omit<AgentTurnContext, "prompt" | "conversationId" | "references">, onFileChange?: (change: AgentFileChange) => void) => Promise<void>;
+    open: (id: string) => Promise<void>;
+    restore: () => Promise<void>;
+    startNew: () => void;
+    reset: () => void;
+    refreshConversations: () => Promise<ConversationDto[]>;
+}, never>, Pick<{
+    messages: import("vue").Ref<{
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        status: AgentMessageStatus;
+        phase: AgentPhase;
+        steps: {
+            id: string;
+            kind: AgentStepKind;
+            status: AgentStepStatus;
+            content: string;
+            toolName?: string
+            /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+             | undefined;
+            callId?: string | undefined;
+            args?: unknown;
+            result?: string
+            /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+             | undefined;
+            change?: {
+                path: string;
+                before: string;
+                after: string;
+            } | undefined;
+            durationMs?: number | undefined;
+        }[];
+        startedAt: number;
+        durationMs?: number | undefined;
+        error?: string
+        /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+         | undefined;
+        references?: string[] | undefined;
+    }[], AgentMessage[] | {
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        status: AgentMessageStatus;
+        phase: AgentPhase;
+        steps: {
+            id: string;
+            kind: AgentStepKind;
+            status: AgentStepStatus;
+            content: string;
+            toolName?: string
+            /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+             | undefined;
+            callId?: string | undefined;
+            args?: unknown;
+            result?: string
+            /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+             | undefined;
+            change?: {
+                path: string;
+                before: string;
+                after: string;
+            } | undefined;
+            durationMs?: number | undefined;
+        }[];
+        startedAt: number;
+        durationMs?: number | undefined;
+        error?: string
+        /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+         | undefined;
+        references?: string[] | undefined;
+    }[]>;
+    isRunning: import("vue").Ref<boolean, boolean>;
+    conversations: import("vue").Ref<{
+        id: string;
+        title: string;
+        isPinned: boolean;
+        agentId: string;
+        userId: string | null;
+        tenantId: string | null;
+        modelId: string;
+        lastSequence: number;
+        status: number;
+        createdAt: string;
+        updatedAt: string;
+    }[], ConversationDto[] | {
+        id: string;
+        title: string;
+        isPinned: boolean;
+        agentId: string;
+        userId: string | null;
+        tenantId: string | null;
+        modelId: string;
+        lastSequence: number;
+        status: number;
+        createdAt: string;
+        updatedAt: string;
+    }[]>;
+    activeId: import("vue").Ref<string | undefined, string | undefined>;
+    loadingHistory: import("vue").Ref<boolean, boolean>;
+    historyError: import("vue").Ref<string | undefined, string | undefined>;
+    send: (prompt: AgentPrompt, context: Omit<AgentTurnContext, "prompt" | "conversationId" | "references">, onFileChange?: (change: AgentFileChange) => void) => Promise<void>;
+    open: (id: string) => Promise<void>;
+    restore: () => Promise<void>;
+    startNew: () => void;
+    reset: () => void;
+    refreshConversations: () => Promise<ConversationDto[]>;
+}, "send" | "open" | "restore" | "startNew" | "reset" | "refreshConversations">>;

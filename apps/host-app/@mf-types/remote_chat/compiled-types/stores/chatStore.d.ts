@@ -40,6 +40,7 @@ export interface ChatContextSnapshot {
 export interface ConversationSummary {
     id: string;
     title: string;
+    isPinned: boolean;
     lastSequence: number;
     updatedAt: string;
 }
@@ -118,11 +119,13 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
     conversations: import("vue").Ref<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[], ConversationSummary[] | {
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[]>;
@@ -130,12 +133,14 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
     activeConversation: import("vue").ComputedRef<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     } | null>;
     selectConversation: (conversationId: string | null) => void;
     setConversations: (list: ConversationSummary[]) => void;
     upsertConversation: (conversation: ConversationSummary) => void;
+    patchConversation: (conversationId: string, patch: Partial<ConversationSummary>) => void;
     removeConversation: (conversationId: string) => void;
     setMessages: (list: ChatMessage[]) => void;
     appendUserMessage: (content: string) => string;
@@ -217,11 +222,13 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
     conversations: import("vue").Ref<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[], ConversationSummary[] | {
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[]>;
@@ -229,12 +236,14 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
     activeConversation: import("vue").ComputedRef<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     } | null>;
     selectConversation: (conversationId: string | null) => void;
     setConversations: (list: ConversationSummary[]) => void;
     upsertConversation: (conversation: ConversationSummary) => void;
+    patchConversation: (conversationId: string, patch: Partial<ConversationSummary>) => void;
     removeConversation: (conversationId: string) => void;
     setMessages: (list: ChatMessage[]) => void;
     appendUserMessage: (content: string) => string;
@@ -316,11 +325,13 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
     conversations: import("vue").Ref<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[], ConversationSummary[] | {
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[]>;
@@ -328,12 +339,14 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
     activeConversation: import("vue").ComputedRef<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     } | null>;
     selectConversation: (conversationId: string | null) => void;
     setConversations: (list: ConversationSummary[]) => void;
     upsertConversation: (conversation: ConversationSummary) => void;
+    patchConversation: (conversationId: string, patch: Partial<ConversationSummary>) => void;
     removeConversation: (conversationId: string) => void;
     setMessages: (list: ChatMessage[]) => void;
     appendUserMessage: (content: string) => string;
@@ -342,4 +355,4 @@ export declare const useChatStore: import("pinia").StoreDefinition<"remote-chat-
     endAssistantMessage: (messageId: string) => void;
     failAssistantMessage: (messageId: string, error: string) => void;
     removeMessage: (messageId: string) => void;
-}, "selectConversation" | "setConversations" | "upsertConversation" | "removeConversation" | "setMessages" | "appendUserMessage" | "beginAssistantMessage" | "applyChatEvent" | "endAssistantMessage" | "failAssistantMessage" | "removeMessage">>;
+}, "selectConversation" | "setConversations" | "upsertConversation" | "patchConversation" | "removeConversation" | "setMessages" | "appendUserMessage" | "beginAssistantMessage" | "applyChatEvent" | "endAssistantMessage" | "failAssistantMessage" | "removeMessage">>;

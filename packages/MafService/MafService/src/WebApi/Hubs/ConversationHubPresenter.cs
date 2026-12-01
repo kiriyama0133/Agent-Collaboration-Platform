@@ -6,11 +6,13 @@ namespace MafService.WebApi.Hubs;
 public sealed class ConversationHubPresenter :
     ICreateConversationOutputPort,
     IRenameConversationOutputPort,
+    IPinConversationOutputPort,
     IDeleteConversationOutputPort,
     IStartChatTurnOutputPort
 {
     public CreateConversationOutput? Created { get; private set; }
     public RenameConversationOutput? Renamed { get; private set; }
+    public PinConversationOutput? Pinned { get; private set; }
     public DeleteConversationOutput? Deleted { get; private set; }
     public StartChatTurnOutput? ChatTurn { get; private set; }
     public string? ErrorMessage { get; private set; }
@@ -18,6 +20,8 @@ public sealed class ConversationHubPresenter :
     public void Standard(CreateConversationOutput output) => Created = output;
 
     public void Standard(RenameConversationOutput output) => Renamed = output;
+
+    public void Standard(PinConversationOutput output) => Pinned = output;
 
     public void Standard(DeleteConversationOutput output) => Deleted = output;
 

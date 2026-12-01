@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Text;
-using System.Text.Json;
 using MafService.Application.Boundaries.Conversations;
 using MafService.Application.Interfaces;
 using MafService.Application.Repositories;
@@ -13,40 +11,216 @@ using Microsoft.Extensions.Logging;
 
 namespace MafService.Application.Agent;
 
+/// <summary>
+/// 一个回合的编排：装配模型与工具 → 跑回合循环 → 收尾事件 → 落库。
+/// 具体机制都在 Turns/ 下：策略(<see cref="TurnPolicy"/>)、单轮流(<see cref="TurnStreamReader"/>)、
+/// 工具执行(<see cref="ToolCallExecutor"/>)、状态(<see cref="TurnTranscript"/>)。
+/// </summary>
 public sealed class ChatTurnRunner(
     IAPIProviderFactory providerFactory,
     IAiProviderSettings providerSettings,
     IConversationTurnWriter turnWriter,
     IChatProviderAdapterResolver adapterResolver,
     IEnumerable<IChatTool> tools,
+    IClientToolBroker clientToolBroker,
     ILogger<ChatTurnRunner> logger) : IChatTurnRunner
 {
-    // 工具回合上限：模型连续要工具时防止无限循环
-    private const int MaxRounds = 4;
-
-    // 工具输出上限：一次 rg / curl 就能吐出几十万字符，不截断会把上下文和账单一起打爆
-    private const int MaxToolResultChars = 8_000;
-
-    private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
-
     private readonly IAPIProviderFactory _providerFactory = providerFactory ?? throw new ArgumentNullException(nameof(providerFactory));
     private readonly IAiProviderSettings _providerSettings = providerSettings ?? throw new ArgumentNullException(nameof(providerSettings));
     private readonly IConversationTurnWriter _turnWriter = turnWriter ?? throw new ArgumentNullException(nameof(turnWriter));
     private readonly IChatProviderAdapterResolver _adapterResolver = adapterResolver ?? throw new ArgumentNullException(nameof(adapterResolver));
-    private readonly IReadOnlyList<IChatTool> _tools = tools?.ToList() ?? throw new ArgumentNullException(nameof(tools));
+    private readonly IReadOnlyList<IChatTool> _serverTools = tools?.ToList() ?? throw new ArgumentNullException(nameof(tools));
+    private readonly IClientToolBroker _clientTools = clientToolBroker ?? throw new ArgumentNullException(nameof(clientToolBroker));
     private readonly ILogger<ChatTurnRunner> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
     public async IAsyncEnumerable<ChatStreamEvent> RunAsync(
         Guid conversationId,
+        string agentId,
         string modelId,
         IReadOnlyList<ChatTurnMessage> messages,
+        string connectionId,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var policy = TurnPolicy.For(agentId);
+        var setup = Prepare(conversationId, agentId, modelId, messages, connectionId, policy);
+
+        yield return ChatStreamEvents.TurnStarted(
+            setup.Model,
+            setup.EstimatedTokens,
+            setup.Adapter.InputTokenBudget,
+            setup.DroppedMessages);
+
+        var stopwatch = Stopwatch.StartNew();
+
+        await foreach (var streamEvent in RunRoundsAsync(setup, policy, conversationId, cancellationToken))
+        {
+            yield return streamEvent;
+        }
+
+        stopwatch.Stop();
+        yield return ChatStreamEvents.TurnFinished(stopwatch.ElapsedMilliseconds);
+
+        await PersistAsync(conversationId, setup, messages, cancellationToken);
+    }
+
+    /// <summary>装配：模型、客户端、adapter、本轮可见的工具、预算裁剪后的首轮上下文。</summary>
+    private TurnSetup Prepare(
+        Guid conversationId,
+        string agentId,
+        string modelId,
+        IReadOnlyList<ChatTurnMessage> messages,
+        string connectionId,
+        TurnPolicy policy)
     {
         var config = _providerSettings.Current;
         var model = string.IsNullOrWhiteSpace(modelId) ? config.ModelId : modelId;
 
         // 每轮现建客户端：配置改了下一条消息就生效，也没有「热替换踩到正在跑的流」这种事；连接池全进程共用一条，客户端本身没有独占资源
-        var client = _providerFactory.CreateCustomOpenAICompatibleClient(new CustomOpenAIConfig
+        var client = CreateClient(config, model);
+        var adapter = _adapterResolver.Resolve(config.Endpoint, model);
+        var tools = ResolveTools(connectionId, agentId, policy.AllowClientTools);
+        var options = BuildOptions(adapter, tools);
+        var trimmed = TrimToBudget(BuildMessages(messages), adapter.InputTokenBudget, conversationId, "history");
+
+        return new TurnSetup(
+            model,
+            config,
+            client,
+            adapter,
+            tools,
+            options,
+            new TurnTranscript(trimmed.Messages),
+            trimmed.EstimatedTokens,
+            trimmed.DroppedMessages);
+    }
+
+    /// <summary>回合循环：每轮一次模型请求，模型要工具就跑一轮工具再回到模型，直到它给出答案或触到上限。</summary>
+    private async IAsyncEnumerable<ChatStreamEvent> RunRoundsAsync(
+        TurnSetup setup,
+        TurnPolicy policy,
+        Guid conversationId,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var transcript = setup.Transcript;
+
+        for (var round = 0; round < policy.MaxRounds; round++)
+        {
+            var estimatedTokens = TokenEstimator.Estimate(transcript.Messages);
+
+            // 预算是硬闸：宁可这一轮什么都不发，也不能把超额的上下文送出去计费
+            if (estimatedTokens > setup.Adapter.InputTokenBudget)
+            {
+                yield return ChatStreamEvents.Error(
+                    "context_budget_exceeded",
+                    $"本轮上下文约 {estimatedTokens} token，超出 {setup.Adapter.InputTokenBudget} 的预算上限");
+                yield break;
+            }
+
+            await foreach (var streamEvent in TurnStreamReader.ReadAsync(
+                setup.Client, transcript, setup.Options, round, cancellationToken))
+            {
+                yield return streamEvent;
+            }
+
+            if (transcript.Calls.Count == 0)
+            {
+                yield break;
+            }
+
+            await foreach (var streamEvent in RunToolPhaseAsync(
+                transcript, setup, conversationId, round, policy.MaxRounds, cancellationToken))
+            {
+                yield return streamEvent;
+            }
+
+            // 「一轮全是失败」才算空转：同轮里只要有一个工具成功，模型就拿到了新信息，值得继续
+            transcript.IdleRounds = transcript.FailedCalls > 0 && transcript.SucceededCalls == 0
+                ? transcript.IdleRounds + 1
+                : 0;
+
+            if (policy.MaxIdleRounds > 0 && transcript.IdleRounds >= policy.MaxIdleRounds)
+            {
+                _logger.LogWarning(
+                    "Conversation {ConversationId} aborted after {IdleRounds} consecutive rounds without a successful tool call",
+                    conversationId,
+                    transcript.IdleRounds);
+
+                yield return ChatStreamEvents.Error(
+                    "tool_stuck",
+                    $"连续 {policy.MaxIdleRounds} 轮工具全部失败，本轮中止。可以换个说法重试，或把任务拆小一点");
+                yield break;
+            }
+        }
+
+        // 轮数用完模型还在要工具：不告知的话前端会把半截答案当成说完了
+        _logger.LogWarning(
+            "Conversation {ConversationId} hit the {MaxRounds}-round tool limit",
+            conversationId,
+            policy.MaxRounds);
+
+        yield return ChatStreamEvents.Error(
+            "tool_round_limit_reached",
+            $"工具调用已达 {policy.MaxRounds} 轮上限，本轮中止。可以让模型换个做法，或把任务拆小一点");
+    }
+
+    /// <summary>工具回合：回填模型的请求、执行、把结果收进上下文，再按预算收一次历史。</summary>
+    private async IAsyncEnumerable<ChatStreamEvent> RunToolPhaseAsync(
+        TurnTranscript transcript,
+        TurnSetup setup,
+        Guid conversationId,
+        int round,
+        int maxRounds,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        // 模型的工具请求必须回填进上下文，否则下一轮它不知道自己在等哪些结果
+        transcript.Messages.Add(new ChatMessage(ChatRole.Assistant, BuildAssistantEcho(transcript, setup.Adapter)));
+
+        await foreach (var streamEvent in ToolCallExecutor.ExecuteAsync(
+            transcript, setup.Tools, _logger, cancellationToken))
+        {
+            yield return streamEvent;
+        }
+
+        // 工具结果把上下文撑起来了，下一轮发请求前再按预算收一次（最后一组永远保留，配对不会断）
+        var next = TrimToBudget(
+            transcript.Messages,
+            setup.Adapter.InputTokenBudget,
+            conversationId,
+            $"round {round + 1}/{maxRounds}");
+
+        transcript.Replace(next.Messages);
+    }
+
+    private async Task PersistAsync(
+        Guid conversationId,
+        TurnSetup setup,
+        IReadOnlyList<ChatTurnMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        // 端点在流里不回 usage 时这四项全是 0，靠这行就能判断「追踪不生效」是没数据还是没接上
+        _logger.LogInformation(
+            "Chat turn finished for {ConversationId}: input={InputTokens} output={OutputTokens} cached={CachedInputTokens} reasoning={ReasoningTokens}",
+            conversationId,
+            setup.Transcript.Usage.InputTokens,
+            setup.Transcript.Usage.OutputTokens,
+            setup.Transcript.Usage.CachedInputTokens,
+            setup.Transcript.Usage.ReasoningTokens);
+
+        await _turnWriter.PersistTurnAsync(
+            new ChatTurnRecord(
+                conversationId,
+                setup.Model,
+                setup.Config.Endpoint,
+                "chat",
+                messages.LastOrDefault(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text ?? string.Empty,
+                setup.Transcript.Answer.ToString(),
+                setup.Transcript.Steps,
+                setup.Transcript.Usage.IsEmpty ? null : setup.Transcript.Usage),
+            cancellationToken);
+    }
+
+    private IChatClient CreateClient(CustomOpenAIConfig config, string model)
+        => _providerFactory.CreateCustomOpenAICompatibleClient(new CustomOpenAIConfig
         {
             Endpoint = config.Endpoint,
             ApiKey = config.ApiKey,
@@ -54,180 +228,39 @@ public sealed class ChatTurnRunner(
             NetworkTimeout = config.NetworkTimeout
         });
 
-        var adapter = _adapterResolver.Resolve(config.Endpoint, model);
+    /// <summary>本轮可见工具：服务端工具按可用性过滤，前端工具必须同时满足「连接上报过」和「归属一致」。</summary>
+    private IReadOnlyList<IChatTool> ResolveTools(string connectionId, string agentId, bool allowClientTools)
+    {
+        var clientTools = allowClientTools ? _clientTools.Resolve(connectionId, agentId) : [];
 
-        var trimmed = ChatContextWindow.Trim(BuildMessages(messages), adapter.InputTokenBudget);
-        var chatMessages = trimmed.Messages;
-        var droppedMessages = trimmed.DroppedMessages;
+        return _serverTools
+            .Where(tool => tool.IsAvailable)
+            .Concat(clientTools)
+            .ToList();
+    }
 
-        if (droppedMessages > 0)
+    private static ChatOptions BuildOptions(IChatProviderAdapter adapter, IReadOnlyList<IChatTool> tools)
+        => new()
+        {
+            MaxOutputTokens = adapter.MaxOutputTokens,
+            Tools = tools.Count > 0 ? tools.Select(tool => tool.Definition).ToList() : null
+        };
+
+    /// <summary>按预算裁一次上下文，顺带记一条日志——裁掉了多少是排查「模型突然忘事」的第一手信息。</summary>
+    private TrimmedContext TrimToBudget(List<ChatMessage> messages, int budgetTokens, Guid conversationId, string stage)
+    {
+        var trimmed = ChatContextWindow.Trim(messages, budgetTokens);
+
+        if (trimmed.DroppedMessages > 0)
         {
             _logger.LogInformation(
-                "Trimmed {Dropped} history messages to fit {Budget} token budget for conversation {ConversationId}",
-                droppedMessages,
-                adapter.InputTokenBudget,
+                "Trimmed {Dropped} messages ({Stage}) for conversation {ConversationId}",
+                trimmed.DroppedMessages,
+                stage,
                 conversationId);
         }
 
-        var tools = _tools.Where(tool => tool.IsAvailable).ToList();
-        var definitions = tools.Select(tool => (AITool)tool.Definition).ToList();
-        var options = new ChatOptions
-        {
-            MaxOutputTokens = adapter.MaxOutputTokens,
-            Tools = definitions.Count > 0 ? definitions : null
-        };
-
-        var steps = new List<ChatTraceStep>();
-        var answer = new StringBuilder();
-        var totalUsage = TokenUsage.Zero;
-        var stopwatch = Stopwatch.StartNew();
-
-        yield return ChatStreamEvents.TurnStarted(
-            model,
-            trimmed.EstimatedTokens,
-            adapter.InputTokenBudget,
-            droppedMessages);
-
-        for (var round = 0; round < MaxRounds; round++)
-        {
-            var estimatedInput = TokenEstimator.Estimate(chatMessages);
-
-            // 预算是硬闸：宁可这一轮什么都不发，也不能把超额的上下文送出去计费
-            if (estimatedInput > adapter.InputTokenBudget)
-            {
-                yield return ChatStreamEvents.Error(
-                    "context_budget_exceeded",
-                    $"本轮上下文约 {estimatedInput} token，超出 {adapter.InputTokenBudget} 的预算上限");
-                yield break;
-            }
-
-            var calls = new List<FunctionCallContent>();
-            var reasoning = new List<AIContent>();
-            var thought = new StringBuilder();
-            var thoughtStarted = false;
-            TokenUsage? roundUsage = null;
-
-            await foreach (var update in client.GetStreamingResponseAsync(chatMessages, options, cancellationToken))
-            {
-                foreach (var part in update.Contents)
-                {
-                    // 推理模型的思考过程（DeepSeek-R1 之类的 reasoning_content）单独成条，不混进正文
-                    if (part is TextReasoningContent reasoningPart && !string.IsNullOrEmpty(reasoningPart.Text))
-                    {
-                        reasoning.Add(reasoningPart);
-                        thought.Append(reasoningPart.Text);
-                        yield return thoughtStarted
-                            ? ChatStreamEvents.ThoughtDelta(reasoningPart.Text)
-                            : ChatStreamEvents.ThoughtStart(reasoningPart.Text);
-                        thoughtStarted = true;
-                    }
-                    else if (part is FunctionCallContent call)
-                    {
-                        calls.Add(call);
-                    }
-
-                    // 用量只在最后一个 chunk 里出现，也可能整条流都没有（兼容实现不认 stream_options）
-                    else if (part is UsageContent { Details: { } details })
-                    {
-                        roundUsage = new TokenUsage(
-                            (int)(details.InputTokenCount ?? 0),
-                            (int)(details.OutputTokenCount ?? 0),
-                            (int)(details.CachedInputTokenCount ?? 0),
-                            (int)(details.ReasoningTokenCount ?? 0));
-                    }
-                }
-
-                if (!string.IsNullOrEmpty(update.Text))
-                {
-                    answer.Append(update.Text);
-                    yield return ChatStreamEvents.MessageDelta(update.Text);
-                }
-            }
-
-            if (thought.Length > 0)
-            {
-                steps.Add(new ChatTraceStep("thought", thought.ToString(), null, null, null, 0, false));
-            }
-
-            if (roundUsage is not null)
-            {
-                totalUsage = totalUsage.Add(roundUsage);
-                yield return ChatStreamEvents.Usage(round, roundUsage);
-            }
-
-            if (calls.Count == 0)
-            {
-                break;
-            }
-
-            // 模型的工具请求必须回填进上下文，否则下一轮它不知道自己在等哪些结果
-            chatMessages.Add(new ChatMessage(ChatRole.Assistant, BuildAssistantEcho(calls, reasoning, adapter)));
-
-            foreach (var call in calls)
-            {
-                var args = ToJson(call.Arguments);
-                yield return ChatStreamEvents.ToolCall(call.CallId, call.Name, args);
-
-                var elapsed = Stopwatch.StartNew();
-                var failed = false;
-                string result;
-
-                try
-                {
-                    result = await InvokeAsync(call, tools, cancellationToken);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    failed = true;
-                    result = exception.Message;
-                    _logger.LogWarning(exception, "Tool {ToolName} failed", call.Name);
-                }
-
-                elapsed.Stop();
-                result = ClipToolResult(result);
-
-                yield return ChatStreamEvents.ToolResult(call.CallId, call.Name, result, elapsed.ElapsedMilliseconds, failed);
-                steps.Add(new ChatTraceStep("tool", null, call.Name, args, result, elapsed.ElapsedMilliseconds, failed));
-
-                chatMessages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, result)]));
-            }
-
-            // 工具结果把上下文撑起来了，下一轮发请求前再按预算收一次（最后一组永远保留，配对不会断）
-            var next = ChatContextWindow.Trim(chatMessages, adapter.InputTokenBudget);
-            if (next.DroppedMessages > 0)
-            {
-                _logger.LogInformation(
-                    "Trimmed {Dropped} in-turn messages before round {Round}",
-                    next.DroppedMessages,
-                    round + 1);
-            }
-
-            chatMessages = next.Messages;
-        }
-
-        stopwatch.Stop();
-        yield return ChatStreamEvents.TurnFinished(stopwatch.ElapsedMilliseconds);
-
-        // 端点在流里不回 usage 时这三项全是 0，靠这行就能判断「追踪不生效」是没数据还是没接上
-        _logger.LogInformation(
-            "Chat turn finished for {ConversationId}: input={InputTokens} output={OutputTokens} cached={CachedInputTokens} reasoning={ReasoningTokens}",
-            conversationId,
-            totalUsage.InputTokens,
-            totalUsage.OutputTokens,
-            totalUsage.CachedInputTokens,
-            totalUsage.ReasoningTokens);
-
-        await _turnWriter.PersistTurnAsync(
-            new ChatTurnRecord(
-                conversationId,
-                model,
-                config.Endpoint,
-                "chat",
-                messages.LastOrDefault(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text ?? string.Empty,
-                answer.ToString(),
-                steps,
-                totalUsage.IsEmpty ? null : totalUsage),
-            cancellationToken);
+        return trimmed;
     }
 
     private static List<ChatMessage> BuildMessages(IReadOnlyList<ChatTurnMessage> messages)
@@ -243,55 +276,28 @@ public sealed class ChatTurnRunner(
     /// 思考块要不要回填由 provider 决定。要回填时必须用原始对象——它带着 provider 生成的签名，
     /// 重新拼一个 <see cref="TextReasoningContent"/> 会丢掉 ProtectedData，下一轮直接 400.
     /// </summary>
-    private static List<AIContent> BuildAssistantEcho(
-        List<FunctionCallContent> calls,
-        List<AIContent> reasoning,
-        IChatProviderAdapter adapter)
+    private static List<AIContent> BuildAssistantEcho(TurnTranscript transcript, IChatProviderAdapter adapter)
     {
-        var contents = new List<AIContent>(calls.Count + reasoning.Count);
+        var contents = new List<AIContent>(transcript.Calls.Count + transcript.Reasoning.Count);
 
         if (adapter.RequiresReasoningEcho)
         {
-            contents.AddRange(reasoning);
+            contents.AddRange(transcript.Reasoning);
         }
 
-        contents.AddRange(calls);
+        contents.AddRange(transcript.Calls);
         return contents;
     }
 
-    private static string ClipToolResult(string result)
-    {
-        if (result.Length <= MaxToolResultChars)
-        {
-            return result;
-        }
-
-        var removed = result.Length - MaxToolResultChars;
-        return $"{result[..MaxToolResultChars]}\n…[truncated {removed} chars]";
-    }
-
-    private static async Task<string> InvokeAsync(
-        FunctionCallContent call,
-        IReadOnlyList<IChatTool> tools,
-        CancellationToken cancellationToken)
-    {
-        var tool = tools.FirstOrDefault(candidate =>
-            string.Equals(candidate.Definition.Name, call.Name, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"模型请求了本轮未启用的工具 {call.Name}");
-
-        var arguments = new AIFunctionArguments(call.Arguments ?? new Dictionary<string, object?>());
-        var result = await tool.Definition.InvokeAsync(arguments, cancellationToken);
-
-        return result switch
-        {
-            null => string.Empty,
-            string text => text,
-            _ => JsonSerializer.Serialize(result, WireOptions)
-        };
-    }
-
-    private static JsonElement? ToJson(IDictionary<string, object?>? arguments)
-        => arguments is null || arguments.Count == 0
-            ? null
-            : JsonSerializer.SerializeToElement(arguments, WireOptions);
+    /// <summary>一次回合装配出来的东西，只在 <see cref="RunAsync"/> 内部流转。</summary>
+    private sealed record TurnSetup(
+        string Model,
+        CustomOpenAIConfig Config,
+        IChatClient Client,
+        IChatProviderAdapter Adapter,
+        IReadOnlyList<IChatTool> Tools,
+        ChatOptions Options,
+        TurnTranscript Transcript,
+        int EstimatedTokens,
+        int DroppedMessages);
 }

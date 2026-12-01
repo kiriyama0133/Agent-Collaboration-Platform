@@ -50,6 +50,9 @@ namespace MafService.Infrastructure.PersistenceLayer.PostgreSQL.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsPinned")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("LastSequence")
                         .HasColumnType("integer");
 
@@ -89,6 +92,9 @@ namespace MafService.Infrastructure.PersistenceLayer.PostgreSQL.Migrations
 
                     b.HasIndex("UserId")
                         .HasDatabaseName("IX_Conversations_UserId");
+
+                    b.HasIndex("IsPinned", "UpdatedAt")
+                        .HasDatabaseName("IX_Conversations_Pinned_UpdatedAt");
 
                     b.ToTable("Conversations", (string)null);
                 });

@@ -3,6 +3,7 @@ namespace MafService.Application.Boundaries.Conversations;
 public sealed record ConversationReadModel(
     Guid Id,
     string Title,
+    bool IsPinned,
     string AgentId,
     Guid? UserId,
     Guid? TenantId,

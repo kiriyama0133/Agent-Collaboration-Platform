@@ -1,0 +1,138 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, ref } from 'vue'
+import { useI18n } from '@agent/locales'
+import { countLineChanges } from '@agent/design-system'
+import { Brain, ChevronDown, LoaderCircle, Wrench, X } from 'lucide-vue-next'
+import type { AgentStep } from '../../stores/agentChatStore'
+
+// 高亮语法表接近一百 KB，只有真出现文件变更才值得付这笔钱
+const DiffView = defineAsyncComponent(() =>
+  import('@agent/design-system/diff-view').then((module) => module.DiffView)
+)
+
+const props = defineProps<{ step: AgentStep; theme?: 'light' | 'dark' }>()
+
+const { t } = useI18n()
+
+const expanded = ref(false)
+// 工具改了文件时 diff 默认摊开：这是用户点开 trace 最想看的那一块
+const diffOpen = ref(true)
+
+const title = computed(() =>
+  props.step.kind === 'tool' ? (props.step.toolName ?? t('chat.trace.tool')) : t('chat.trace.thought')
+)
+
+const duration = computed(() => {
+  if (props.step.durationMs === undefined) return ''
+  return props.step.durationMs < 1000 ? `${props.step.durationMs}ms` : `${(props.step.durationMs / 1000).toFixed(1)}s`
+})
+
+const change = computed(() => props.step.change)
+const fileName = computed(() => change.value?.path.slice(change.value.path.lastIndexOf('/') + 1) ?? '')
+const stat = computed(() => (change.value ? countLineChanges(change.value.before, change.value.after) : undefined))
+
+const argsText = computed(() => {
+  if (props.step.args == null) return ''
+  const args = props.step.args as Record<string, unknown>
+  if (!change.value) return JSON.stringify(args, null, 2)
+
+  // 写工具的参数里塞着整份文件内容，和下面的 diff 完全重复，删掉只看路径这类元信息
+  const rest = { ...args }
+  delete rest.content
+  delete rest.old_string
+  delete rest.new_string
+  return Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : ''
+})
+
+// 推理文本可能很长，超过三行才折叠
+const clippable = computed(
+  () => props.step.content.length > 180 || props.step.content.split('\n').length > 3
+)
+
+const dotClass = computed(() => {
+  if (props.step.status === 'failed') return 'border-destructive/40 bg-destructive/10 text-destructive'
+  if (props.step.status === 'running') return 'border-primary/40 bg-primary/10 text-primary'
+  return 'border-border bg-background text-muted-foreground'
+})
+</script>
+
+<template>
+  <!-- 竖线由伪元素画：从当前圆点连到下一个圆点，最后一项不画 -->
+  <li
+    class="relative pl-5 before:absolute before:left-[6.5px] before:top-4 before:-bottom-3 before:w-px before:bg-border last:before:hidden"
+  >
+    <span
+      class="absolute left-0 top-0.5 flex size-3.5 items-center justify-center rounded-full border"
+      :class="dotClass"
+    >
+      <LoaderCircle v-if="step.status === 'running'" class="size-2.5 animate-spin" />
+      <X v-else-if="step.status === 'failed'" class="size-2.5" />
+      <Wrench v-else-if="step.kind === 'tool'" class="size-2.5" />
+      <Brain v-else class="size-2.5" />
+    </span>
+
+    <div class="flex items-baseline gap-2">
+      <span class="truncate text-xs font-medium text-foreground">{{ title }}</span>
+      <span v-if="duration" class="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+        {{ duration }}
+      </span>
+    </div>
+
+    <p
+      v-if="step.kind === 'thought' && step.content"
+      class="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-muted-foreground"
+      :class="[clippable && !expanded ? 'line-clamp-3' : '', clippable ? 'cursor-pointer' : '']"
+      @click="expanded = !expanded"
+    >
+      {{ step.content }}
+    </p>
+
+    <template v-if="argsText">
+      <div class="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
+        {{ t('chat.trace.args') }}
+      </div>
+      <pre
+        class="mt-0.5 max-h-24 overflow-auto rounded-md bg-background/80 p-2 font-mono text-[11px] leading-relaxed text-foreground/80"
+      >{{ argsText }}</pre>
+    </template>
+
+    <template v-if="change && stat">
+      <button
+        type="button"
+        class="mt-1.5 flex w-full cursor-pointer items-center gap-2 rounded-md border border-border bg-background/80 px-2 py-1 text-left text-[11px] transition-colors hover:bg-muted/70"
+        :aria-expanded="diffOpen"
+        @click="diffOpen = !diffOpen"
+      >
+        <span class="min-w-0 flex-1 truncate font-mono text-foreground/80">{{ fileName }}</span>
+        <span v-if="stat.added" class="shrink-0 font-mono tabular-nums text-emerald-600">+{{ stat.added }}</span>
+        <span v-if="stat.removed" class="shrink-0 font-mono tabular-nums text-rose-600">−{{ stat.removed }}</span>
+        <span v-if="!stat.added && !stat.removed" class="shrink-0 text-muted-foreground">
+          {{ t('chat.trace.noChanges') }}
+        </span>
+        <ChevronDown
+          class="size-3 shrink-0 text-muted-foreground transition-transform duration-200"
+          :class="diffOpen ? 'rotate-180' : ''"
+        />
+      </button>
+
+      <DiffView
+        v-if="diffOpen"
+        class="mt-1"
+        :before="change.before"
+        :after="change.after"
+        :path="change.path"
+        :theme="theme ?? 'light'"
+        :max-height="240"
+      />
+    </template>
+
+    <template v-if="step.result">
+      <div class="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
+        {{ t('chat.trace.result') }}
+      </div>
+      <pre
+        class="mt-0.5 max-h-24 overflow-auto rounded-md bg-background/80 p-2 font-mono text-[11px] leading-relaxed text-foreground/80"
+      >{{ step.result }}</pre>
+    </template>
+  </li>
+</template>

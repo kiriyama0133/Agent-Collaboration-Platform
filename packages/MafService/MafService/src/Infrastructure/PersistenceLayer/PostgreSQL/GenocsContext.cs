@@ -66,12 +66,17 @@ public sealed class GenocsContext(DbContextOptions<GenocsContext> options) : DbC
             entity.Property(e => e.LastSequence).IsRequired();
             entity.Property(e => e.MetadataJson).HasColumnType("jsonb").IsRequired();
             entity.Property(e => e.Status).HasConversion<int>().IsRequired();
+            entity.Property(e => e.IsPinned).IsRequired();
             entity.Property(e => e.CreatedAt).IsRequired();
             entity.Property(e => e.UpdatedAt).IsRequired();
 
             entity.HasIndex(e => e.AgentId).HasDatabaseName("IX_Conversations_AgentId");
             entity.HasIndex(e => e.UserId).HasDatabaseName("IX_Conversations_UserId");
             entity.HasIndex(e => e.TenantId).HasDatabaseName("IX_Conversations_TenantId");
+
+            // 列表固定按「置顶优先、再按最后活动时间」；索引建升序即可，PG 反向扫描同样走它
+            entity.HasIndex(e => new { e.IsPinned, e.UpdatedAt })
+                .HasDatabaseName("IX_Conversations_Pinned_UpdatedAt");
         });
 
         // 2. ConversationItem Aggregate Root ("ConversationItems": Relational columns + JSONB)

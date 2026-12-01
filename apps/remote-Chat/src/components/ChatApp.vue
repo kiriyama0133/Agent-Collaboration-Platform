@@ -1,55 +1,28 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed } from 'vue'
 import MarkdownRender from 'markstream-vue'
-import { Button, Skeleton, Toaster } from '@agent/design-system'
+import { Button, Skeleton, Toaster, VirtualList } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { AlertCircle, MessageSquare, Send } from 'lucide-vue-next'
 import { globalStore } from '@agent/app-state'
 import '../services/markdown'
+import type { ChatMessage } from '../stores/chatStore'
 import { useChatSession } from '../composables/useChatSession'
 import { useConversationSync } from '../composables/useConversationSync'
 import AgentTrace from './trace/AgentTrace.vue'
 import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
-const {
-  messages,
-  inputPrompt,
-  isSending,
-  isLoadingMessages,
-  activeConversation,
-  sendMessage,
-} = useChatSession()
+const { messages, inputPrompt, isSending, isLoadingMessages, activeConversation, sendMessage } = useChatSession()
 
 useConversationSync()
 
 const isDark = computed(() => globalStore.theme === 'dark')
-const scrollContainer = ref<HTMLElement | null>(null)
-// 用户往上翻看历史时不抢滚动位置
-const stickToBottom = ref(true)
 
 // 提到 setup 里做成稳定引用：模板内联对象会在每个 delta 上重建，白白重配一次代码块主题
 const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
 
-function onScroll() {
-  const element = scrollContainer.value
-  if (!element) return
-  stickToBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-}
-
-// 只依赖「长度」：流式追加时能触发，且不必 deep watch 整棵消息树
-watch(
-  () =>
-    messages.value
-      .map((message) => `${message.phase}:${message.content.length}:${message.steps.length}`)
-      .join(','),
-  async () => {
-    if (!stickToBottom.value) return
-    await nextTick()
-    const element = scrollContainer.value
-    element?.scrollTo({ top: element.scrollHeight })
-  }
-)
+const keyOfMessage = (message: ChatMessage) => message.id
 </script>
 
 <template>
@@ -60,40 +33,47 @@ watch(
       </h2>
     </div>
 
-    <div ref="scrollContainer" class="flex-1 overflow-y-auto px-4 py-6" @scroll.passive="onScroll">
-      <!-- 切换会话时先上骨架屏：旧内容不能残留在新会话标题下 -->
-      <div
-        v-if="isLoadingMessages"
-        class="mx-auto flex w-full max-w-3xl flex-col gap-6"
-        aria-busy="true"
-      >
-        <div class="flex justify-end">
-          <Skeleton class="h-9 w-40 rounded-2xl" />
-        </div>
-        <div class="space-y-2.5">
-          <Skeleton class="h-3.5 w-11/12" />
-          <Skeleton class="h-3.5 w-4/5" />
-          <Skeleton class="h-3.5 w-2/3" />
-        </div>
-        <div class="flex justify-end">
-          <Skeleton class="h-9 w-28 rounded-2xl" />
-        </div>
-        <div class="space-y-2.5">
-          <Skeleton class="h-3.5 w-full" />
-          <Skeleton class="h-3.5 w-3/4" />
-        </div>
+    <!-- 切换会话时先上骨架屏：旧内容不能残留在新会话标题下 -->
+    <div
+      v-if="isLoadingMessages"
+      class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 overflow-y-auto px-4 py-6"
+      aria-busy="true"
+    >
+      <div class="flex justify-end">
+        <Skeleton class="h-9 w-40 rounded-2xl" />
       </div>
-
-      <div
-        v-else-if="messages.length === 0"
-        class="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground"
-      >
-        <MessageSquare class="size-8 opacity-40" />
-        <p class="text-sm">{{ t('chat.emptyHint') }}</p>
+      <div class="space-y-2.5">
+        <Skeleton class="h-3.5 w-11/12" />
+        <Skeleton class="h-3.5 w-4/5" />
+        <Skeleton class="h-3.5 w-2/3" />
       </div>
+      <div class="flex justify-end">
+        <Skeleton class="h-9 w-28 rounded-2xl" />
+      </div>
+      <div class="space-y-2.5">
+        <Skeleton class="h-3.5 w-full" />
+        <Skeleton class="h-3.5 w-3/4" />
+      </div>
+    </div>
 
-      <div v-else class="mx-auto flex max-w-3xl flex-col gap-6">
-        <template v-for="message in messages" :key="message.id">
+    <div
+      v-else-if="messages.length === 0"
+      class="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground"
+    >
+      <MessageSquare class="size-8 opacity-40" />
+      <p class="text-sm">{{ t('chat.emptyHint') }}</p>
+    </div>
+
+    <VirtualList
+      v-else
+      :items="messages"
+      :item-key="keyOfMessage"
+      :estimate-size="220"
+      follow-latest
+      class="flex-1"
+    >
+      <template #default="{ item: message, index }">
+        <div class="mx-auto w-full max-w-3xl px-4 pb-6" :class="index === 0 ? 'pt-6' : ''">
           <!-- 用户消息只做纯文本气泡，不参与 Markdown 流式渲染 -->
           <div v-if="message.role === 'user'" class="flex justify-end">
             <div
@@ -141,9 +121,9 @@ watch(
             <!-- token 用量：每次模型请求结束就更新，历史会话从库里读回来 -->
             <UsageBar :usage="message.usage" :context="message.context" />
           </div>
-        </template>
-      </div>
-    </div>
+        </div>
+      </template>
+    </VirtualList>
 
     <form class="shrink-0 border-t border-border p-3" @submit.prevent="sendMessage">
       <div class="mx-auto flex max-w-3xl items-end gap-2">

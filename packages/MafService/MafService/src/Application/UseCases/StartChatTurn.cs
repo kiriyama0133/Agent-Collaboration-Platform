@@ -65,6 +65,7 @@ public sealed class StartChatTurn(
         _outputHandler.Standard(new StartChatTurnOutput(
             conversation.Id,
             conversation.Title,
+            conversation.AgentId,
             conversation.ModelId,
             messages));
     }

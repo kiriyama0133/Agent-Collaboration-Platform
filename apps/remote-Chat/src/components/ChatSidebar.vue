@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { Plus } from 'lucide-vue-next'
 import { useI18n } from '@agent/locales'
 import { useChatSession } from '../composables/useChatSession'
@@ -10,12 +10,20 @@ const {
   activeConversationId,
   openConversation,
   createConversation,
+  renameConversation,
+  setPinned,
   deleteConversation,
 } = useChatSession()
 
 function onAction({ id, action }: { id: string; action: string }) {
   if (action === 'delete') {
     void deleteConversation(id)
+    return
+  }
+
+  if (action === 'pin') {
+    const item = conversations.value.find((entry) => entry.id === id)
+    if (item) void setPinned(id, !item.isPinned)
   }
 }
 </script>
@@ -45,6 +53,7 @@ function onAction({ id, action }: { id: string; action: string }) {
           :active="conversation.id === activeConversationId"
           @select="openConversation"
           @action="onAction"
+          @rename="({ id, title }) => renameConversation(id, title)"
         />
       </li>
     </ul>

@@ -1,0 +1,279 @@
+import { ref } from 'vue'
+import { defineStore } from 'pinia'
+import type { ConversationDto, ConversationMessageDto, ChatTraceStepDto } from '@agent/api-client'
+import type { AgentFileChange } from '@agent/fs/tools'
+import { streamAgentTurn, type AgentPrompt, type AgentTurnContext, type AgentTurnHandlers } from '../services/agentTurn'
+import * as session from '../services/agentSession'
+
+export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error'
+export type AgentStepKind = 'thought' | 'tool'
+export type AgentStepStatus = 'running' | 'completed' | 'failed'
+export type AgentMessageStatus = 'streaming' | 'done' | 'failed'
+
+export interface AgentStep {
+  id: string
+  kind: AgentStepKind
+  status: AgentStepStatus
+  /** thought 的推理文本，tool 步骤留空 */
+  content: string
+  toolName?: string
+  /** 模型给的调用 id：同轮多个工具时靠它把结果对回正确的步骤 */
+  callId?: string
+  args?: unknown
+  result?: string
+  /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
+  change?: AgentFileChange
+  durationMs?: number
+}
+
+export interface AgentMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  status: AgentMessageStatus
+  phase: AgentPhase
+  steps: AgentStep[]
+  startedAt: number
+  durationMs?: number
+  error?: string
+  /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
+  references?: string[]
+}
+
+/** 历史里的步骤已经结束，不存在「进行中」；失败态照实保留，便于回看当时哪步炸了 */
+function toSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
+  return (steps ?? []).map((step) => ({
+    id: crypto.randomUUID(),
+    kind: step.kind,
+    status: step.failed ? 'failed' : 'completed',
+    content: step.content ?? '',
+    toolName: step.toolName ?? undefined,
+    args: step.args,
+    result: step.result ?? undefined,
+    durationMs: step.durationMs,
+  }))
+}
+
+function toMessage(message: ConversationMessageDto): AgentMessage {
+  return {
+    id: message.id,
+    role: message.role === 'assistant' ? 'assistant' : 'user',
+    content: message.text,
+    status: 'done',
+    phase: 'finished',
+    steps: toSteps(message.steps),
+    startedAt: Date.parse(message.createdAt) || Date.now(),
+  }
+}
+
+export const useAgentChatStore = defineStore('remote-agent-chat', () => {
+  const messages = ref<AgentMessage[]>([])
+  const isRunning = ref(false)
+
+  /** 当前项目的会话列表，后端已按置顶/更新时间排好 */
+  const conversations = ref<ConversationDto[]>([])
+  const activeId = ref<string>()
+  const loadingHistory = ref(false)
+  const historyError = ref<string>()
+
+  function closeRunningSteps(message: AgentMessage, kind?: AgentStepKind) {
+    for (const step of message.steps) {
+      if (step.status === 'running' && (!kind || step.kind === kind)) step.status = 'completed'
+    }
+  }
+
+  function lastRunningStep(message: AgentMessage, kind: AgentStepKind) {
+    for (let index = message.steps.length - 1; index >= 0; index -= 1) {
+      const step = message.steps[index]
+      if (step.kind === kind && step.status === 'running') return step
+    }
+    return undefined
+  }
+
+  async function refreshConversations(): Promise<ConversationDto[]> {
+    const list = await session.listConversations()
+    conversations.value = list
+    return list
+  }
+
+  /**
+   * 换项目：会话列表、当前会话、消息全部作废。
+   * 只清对话不动列表的是 startNew——两个动作语义不同，不能合成一个。
+   */
+  function reset() {
+    messages.value = []
+    isRunning.value = false
+    conversations.value = []
+    activeId.value = undefined
+    historyError.value = undefined
+    session.resetConversation()
+  }
+
+  /** 新对话：列表留着，只是不再指向任何一条已落库的会话 */
+  function startNew() {
+    messages.value = []
+    activeId.value = undefined
+    historyError.value = undefined
+    session.resetConversation()
+  }
+
+  /** 打开历史会话；本轮正在跑时不允许切，否则流会写进另一条会话 */
+  async function open(id: string) {
+    if (isRunning.value || id === activeId.value) return
+
+    loadingHistory.value = true
+    historyError.value = undefined
+
+    try {
+      const history = await session.openConversation(id)
+      activeId.value = id
+      messages.value = history.map(toMessage)
+    } catch (error) {
+      historyError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      loadingHistory.value = false
+    }
+  }
+
+  /** 进入项目时恢复最近一条会话：刷新页面后对话应当还在 */
+  async function restore() {
+    // 已有消息就不再从后端覆盖一遍（宿主重建组件、重复进入同一项目都会走这里）
+    if (isRunning.value || messages.value.length > 0) return
+
+    loadingHistory.value = true
+    historyError.value = undefined
+
+    try {
+      const list = await refreshConversations()
+      const latest = list[0]
+      if (!latest) return
+
+      const history = await session.openConversation(latest.id)
+      activeId.value = latest.id
+      messages.value = history.map(toMessage)
+    } catch (error) {
+      historyError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      loadingHistory.value = false
+    }
+  }
+
+  async function send(
+    prompt: AgentPrompt,
+    context: Omit<AgentTurnContext, 'prompt' | 'conversationId' | 'references'>,
+    onFileChange?: (change: AgentFileChange) => void
+  ) {
+    if (isRunning.value) return
+    isRunning.value = true
+
+    messages.value.push({
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: prompt.text,
+      status: 'done',
+      phase: 'finished',
+      steps: [],
+      startedAt: Date.now(),
+      references: prompt.references,
+    })
+    messages.value.push({
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      content: '',
+      status: 'streaming',
+      phase: 'thinking',
+      steps: [],
+      startedAt: Date.now(),
+    })
+
+    // 必须拿数组里的代理对象：直接改 push 进去的原始对象不会触发更新
+    const reply = messages.value[messages.value.length - 1]
+
+    const handlers: AgentTurnHandlers = {
+      thoughtStart(thought) {
+        closeRunningSteps(reply, 'thought')
+        reply.steps.push({ id: crypto.randomUUID(), kind: 'thought', status: 'running', content: thought })
+        reply.phase = 'thinking'
+      },
+      thoughtDelta(thought) {
+        const step = lastRunningStep(reply, 'thought')
+        if (step) step.content += thought
+        else reply.steps.push({ id: crypto.randomUUID(), kind: 'thought', status: 'running', content: thought })
+      },
+      toolStart(callId, name, args) {
+        closeRunningSteps(reply)
+        reply.steps.push({
+          id: crypto.randomUUID(),
+          kind: 'tool',
+          status: 'running',
+          content: '',
+          toolName: name,
+          callId,
+          args,
+        })
+        reply.phase = 'tool_running'
+      },
+      toolResult(callId, result, failed, change) {
+        const step =
+          reply.steps.find((candidate) => candidate.kind === 'tool' && candidate.callId === callId) ??
+          lastRunningStep(reply, 'tool')
+
+        if (step) {
+          step.status = failed ? 'failed' : 'completed'
+          step.result = result
+          if (change) step.change = change
+        }
+        reply.phase = 'thinking'
+      },
+      fileChanged(change) {
+        onFileChange?.(change)
+      },
+      delta(delta) {
+        closeRunningSteps(reply, 'thought')
+        reply.content += delta
+        reply.phase = 'generating'
+      },
+    }
+
+    try {
+      // 新建还是续写由会话服务决定：有当前会话就沿用，没有就按首句建一条
+      const conversationId = await session.ensureConversation(prompt.text)
+      activeId.value = conversationId
+
+      await streamAgentTurn(
+        { ...context, conversationId, prompt: prompt.text, references: prompt.references },
+        handlers
+      )
+      closeRunningSteps(reply)
+      reply.status = 'done'
+      reply.phase = 'finished'
+      reply.durationMs = Date.now() - reply.startedAt
+    } catch (error) {
+      closeRunningSteps(reply)
+      reply.status = 'failed'
+      reply.phase = 'error'
+      reply.error = error instanceof Error ? error.message : String(error)
+      reply.durationMs = Date.now() - reply.startedAt
+    } finally {
+      isRunning.value = false
+
+      // 落库后标题（首句）和排序都会变，列表要跟着刷
+      void refreshConversations().catch(() => undefined)
+    }
+  }
+
+  return {
+    messages,
+    isRunning,
+    conversations,
+    activeId,
+    loadingHistory,
+    historyError,
+    send,
+    open,
+    restore,
+    startNew,
+    reset,
+    refreshConversations,
+  }
+})

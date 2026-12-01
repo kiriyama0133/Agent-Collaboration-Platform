@@ -31,6 +31,9 @@ public static class ApplicationExtensions
         services.AddSingleton<IConversationTurnWriter, ConversationTurnWriter>();
         services.AddSingleton<IChatTool, GetCurrentTimeTool>();
         services.AddSingleton<IChatTool, WebSearchTool>();
+
+        // 单例：前端工具声明按连接存活，跟 Hub 实例的生命周期无关
+        services.AddSingleton<IClientToolBroker, ClientToolBroker>();
         services.AddScoped<IChatTurnRunner, ChatTurnRunner>();
 
         services.AddScoped<IUseCase<GetCustomerDetailsInput>, GetCustomerDetails>();
@@ -39,6 +42,7 @@ public static class ApplicationExtensions
         services.AddScoped<IUseCase<ConfigureSearchProviderInput>, ConfigureSearchProvider>();
         services.AddScoped<IUseCase<CreateConversationInput>, CreateConversation>();
         services.AddScoped<IUseCase<RenameConversationInput>, RenameConversation>();
+        services.AddScoped<IUseCase<PinConversationInput>, PinConversation>();
         services.AddScoped<IUseCase<DeleteConversationInput>, DeleteConversation>();
         services.AddScoped<IUseCase<StartChatTurnInput>, StartChatTurn>();
 

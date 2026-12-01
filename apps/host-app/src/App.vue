@@ -16,8 +16,9 @@ import { useSidebarLayout } from './composables/useSidebarLayout'
 import { hostConfig } from './config'
 import SettingsPanel from './components/SettingsPanel.vue'
 import SidebarOutlet from './components/SidebarOutlet.vue'
+import RemoteBoundary from './components/RemoteBoundary.vue'
 
-type MicroAppKey = 'chat' | 'studio' | 'workflow' | 'knowledge'
+type MicroAppKey = 'chat' | 'agent' | 'workflow' | 'knowledge'
 
 interface NavItem {
   key: MicroAppKey
@@ -29,7 +30,7 @@ const { t } = useI18n()
 
 const navItems: NavItem[] = [
   { key: 'chat', labelKey: 'nav.chat', icon: MessageSquare },
-  { key: 'studio', labelKey: 'nav.studio', icon: Bot },
+  { key: 'agent', labelKey: 'nav.agent', icon: Bot },
   { key: 'workflow', labelKey: 'nav.workflow', icon: Workflow },
   { key: 'knowledge', labelKey: 'nav.knowledge', icon: BookOpen },
 ]
@@ -42,6 +43,7 @@ const { isCollapsed, toggleSidebar } = useSidebarLayout()
 /** 各微应用向侧栏容器注入的内容组件；未注册的应用侧栏留空 */
 const sidebarLoaders: Partial<Record<MicroAppKey, () => Promise<{ default: Component }>>> = {
   chat: () => import('remote_chat/ChatSidebar'),
+  agent: () => import('remote_agent/AgentSidebar'),
 }
 
 function navItemClass(active: boolean) {
@@ -86,10 +88,11 @@ const RemoteLoadingState = defineComponent({
   },
 })
 
-const RemoteErrorState = defineComponent({
-  name: 'RemoteErrorState',
-  setup() {
-    return () =>
+/** 远端加载失败兜底：只有应用名与 origin 不同，骨架和重试按钮共用一份 */
+function createRemoteErrorState(name: string, origin: string) {
+  return defineComponent({
+    name: 'RemoteErrorState',
+    setup: () => () =>
       h(
         'div',
         {
@@ -97,8 +100,8 @@ const RemoteErrorState = defineComponent({
             'flex h-full w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card p-6 text-center',
         },
         [
-          h('p', { class: 'text-sm font-medium text-foreground' }, t('chat.errorTitle', { url: hostConfig.remoteChatOrigin })),
-          h('p', { class: 'text-xs text-muted-foreground' }, t('chat.errorHint')),
+          h('p', { class: 'text-sm font-medium text-foreground' }, t('remote.errorTitle', { name, url: origin })),
+          h('p', { class: 'text-xs text-muted-foreground' }, t('remote.errorHint')),
           h(
             Button,
             {
@@ -108,17 +111,46 @@ const RemoteErrorState = defineComponent({
                 remoteRenderKey.value += 1
               },
             },
-            () => t('chat.retry')
+            () => t('remote.retry')
           ),
         ]
-      )
-  },
+      ),
+  })
+}
+
+// Agent 是左右两栏布局，骨架也照这个形状来，切换时不会先闪一个单栏
+const AgentLoadingState = defineComponent({
+  name: 'AgentLoadingState',
+  setup: () => () =>
+    h('div', { class: 'flex h-full w-full flex-col bg-background' }, [
+      h('div', { class: 'flex h-12 shrink-0 items-center border-b border-border px-4' }, skeletonBar('w-32')),
+      h('div', { class: 'flex min-h-0 flex-1' }, [
+        h(
+          'div',
+          { class: 'w-64 shrink-0 space-y-1.5 border-e border-border p-2' },
+          Array.from({ length: 7 }, (_, index) => skeletonBar(index % 3 === 0 ? 'w-2/3' : 'w-full'))
+        ),
+        h('div', { class: 'flex-1 space-y-2.5 p-4' }, [
+          skeletonBar('w-1/2'),
+          skeletonBar('w-5/6'),
+          skeletonBar('w-2/3'),
+          skeletonBar('w-3/4'),
+        ]),
+      ]),
+    ]),
 })
 
 const RemoteChatApp = defineAsyncComponent({
   loader: () => import('remote_chat/ChatApp'),
   loadingComponent: RemoteLoadingState,
-  errorComponent: RemoteErrorState,
+  errorComponent: createRemoteErrorState(t('nav.chat'), hostConfig.remoteChatOrigin),
+  delay: 100,
+})
+
+const RemoteAgentApp = defineAsyncComponent({
+  loader: () => import('remote_agent/AgentApp'),
+  loadingComponent: AgentLoadingState,
+  errorComponent: createRemoteErrorState(t('nav.agent'), hostConfig.remoteAgentOrigin),
   delay: 100,
 })
 </script>
@@ -197,7 +229,11 @@ const RemoteChatApp = defineAsyncComponent({
 
     <!-- 右侧分栏：微应用内容页，不再留内边距，避免出现一圈异色边框 -->
     <main class="flex flex-1 flex-col overflow-hidden bg-background">
-      <RemoteChatApp v-if="activeApp === 'chat'" :key="remoteRenderKey" class="h-full w-full" />
+      <!-- 按 activeApp 重新挂载边界：切走时把上一个远端的错误状态一起丢掉 -->
+      <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="remoteRenderKey += 1">
+        <RemoteChatApp v-if="activeApp === 'chat'" :key="remoteRenderKey" class="h-full w-full" />
+        <RemoteAgentApp v-else-if="activeApp === 'agent'" :key="remoteRenderKey" class="h-full w-full" />
+      </RemoteBoundary>
     </main>
 
     <SettingsPanel v-model:open="settingsOpen" />

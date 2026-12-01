@@ -13,6 +13,7 @@ public static class PresenterExtensions
         services.AddScoped<ConversationHubPresenter>();
         services.AddScoped<ICreateConversationOutputPort>(x => x.GetRequiredService<ConversationHubPresenter>());
         services.AddScoped<IRenameConversationOutputPort>(x => x.GetRequiredService<ConversationHubPresenter>());
+        services.AddScoped<IPinConversationOutputPort>(x => x.GetRequiredService<ConversationHubPresenter>());
         services.AddScoped<IDeleteConversationOutputPort>(x => x.GetRequiredService<ConversationHubPresenter>());
         services.AddScoped<IStartChatTurnOutputPort>(x => x.GetRequiredService<ConversationHubPresenter>());
 

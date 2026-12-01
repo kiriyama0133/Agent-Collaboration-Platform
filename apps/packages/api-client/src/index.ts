@@ -13,9 +13,15 @@ export {
   fetchMessages,
   createConversation,
   renameConversation,
+  setConversationPinned,
   deleteConversation,
   onConversationsChanged,
   streamChat,
+  registerClientTools,
+  submitToolResult,
+  DEFAULT_AGENT_ID,
+  type ClientToolDeclarationDto,
+  type FetchConversationsOptions,
 } from './chat/api/conversations'
 export type { ConversationDto, ConversationMessageDto } from './chat/model/conversation'
 export type {

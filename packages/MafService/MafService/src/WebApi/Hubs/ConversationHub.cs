@@ -22,6 +22,7 @@ public sealed class ConversationHub(
     IScopedMediator mediator,
     IConversationReadRepository conversationReadRepository,
     IChatTurnRunner turnRunner,
+    IClientToolBroker clientToolBroker,
     ConversationHubPresenter presenter,
     ILogger<ConversationHub> logger) : Hub
 {
@@ -31,6 +32,7 @@ public sealed class ConversationHub(
     private readonly IScopedMediator _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
     private readonly IConversationReadRepository _conversationReadRepository = conversationReadRepository ?? throw new ArgumentNullException(nameof(conversationReadRepository));
     private readonly IChatTurnRunner _turnRunner = turnRunner ?? throw new ArgumentNullException(nameof(turnRunner));
+    private readonly IClientToolBroker _clientToolBroker = clientToolBroker ?? throw new ArgumentNullException(nameof(clientToolBroker));
     private readonly ConversationHubPresenter _presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
     private readonly ILogger<ConversationHub> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
@@ -42,6 +44,9 @@ public sealed class ConversationHub(
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        // 连接没了，该连接上报的前端工具全部作废；正在等结果的调用立刻失败，不必挂到超时
+        _clientToolBroker.Unregister(Context.ConnectionId);
+
         if (exception is not null)
         {
             _logger.LogWarning(exception, "SignalR conversation client aborted: {ConnectionId}", Context.ConnectionId);
@@ -105,9 +110,13 @@ public sealed class ConversationHub(
         }
     }
 
-    public async Task<Guid> CreateConversation(string title)
+    /// <summary>
+    /// agentId 决定这条会话归谁：Chat 传 null 走默认 agent，agent 工作区传项目 id，
+    /// 这样同一个用户的不同前端各看各的会话列表。
+    /// </summary>
+    public async Task<Guid> CreateConversation(string title, string? agentId)
     {
-        await DispatchAsync(new CreateConversationInput(title));
+        await DispatchAsync(new CreateConversationInput(title, agentId));
 
         return _presenter.Created?.ConversationId
             ?? throw new HubException(_presenter.ErrorMessage ?? "新建会话失败");
@@ -118,6 +127,13 @@ public sealed class ConversationHub(
         await DispatchAsync(new RenameConversationInput(conversationId, title));
 
         return (_presenter.Renamed ?? throw new HubException(_presenter.ErrorMessage ?? "重命名会话失败")).Title;
+    }
+
+    public async Task<bool> SetConversationPinned(Guid conversationId, bool pinned)
+    {
+        await DispatchAsync(new PinConversationInput(conversationId, pinned));
+
+        return (_presenter.Pinned ?? throw new HubException(_presenter.ErrorMessage ?? "更新置顶状态失败")).IsPinned;
     }
 
     public async Task<bool> DeleteConversation(Guid conversationId)
@@ -138,15 +154,52 @@ public sealed class ConversationHub(
             FullMode = BoundedChannelFullMode.Wait
         });
 
-        _ = ProduceChatStreamAsync(channel.Writer, conversationId, prompt, Context.ConnectionAborted);
+        // ConnectionId 现在就取出来：Hub 方法返回后实例会被释放，后台任务里再读 Context 不可靠
+        _ = ProduceChatStreamAsync(
+            channel.Writer,
+            conversationId,
+            prompt,
+            Context.ConnectionId,
+            Context.ConnectionAborted);
 
         return channel.Reader;
+    }
+
+    /// <summary>
+    /// 前端连上后上报本端可用的工具声明（名字/描述/Schema）以及它们的归属（agentId）。
+    /// 整表替换，重连、换项目即重新同步。只有归属与会话 AgentId 相同的工具才会进入那一轮——
+    /// Chat 不注册工具，因此永远看不到文件工具。
+    /// </summary>
+    public void RegisterClientTools(string? agentId, IReadOnlyList<ClientToolDeclaration>? declarations)
+        => _clientToolBroker.Register(Context.ConnectionId, agentId, declarations ?? []);
+
+    /// <summary>
+    /// 前端执行完工具后回填结果。callId 必须是模型给的那个，result 无论成败都要回。
+    /// <para>
+    /// 找不到 pending 时返回 <c>false</c> 而不是抛异常：这一轮可能已经因为重连换号、被取消或超时而作废，
+    /// 结果是陈旧回填。抛出去会把一次正常的竞态升级成用户可见的故障，而调用方本来也无事可做。
+    /// </para>
+    /// </summary>
+    public bool SubmitToolResult(string callId, string? result, bool failed)
+    {
+        var accepted = _clientToolBroker.TryComplete(Context.ConnectionId, callId, result ?? string.Empty, failed);
+
+        if (!accepted)
+        {
+            _logger.LogWarning(
+                "Dropped stale tool result {CallId} from {ConnectionId}: no pending call (turn cancelled, timed out, or connection replaced by reconnect)",
+                callId,
+                Context.ConnectionId);
+        }
+
+        return accepted;
     }
 
     private async Task ProduceChatStreamAsync(
         ChannelWriter<ChatStreamEvent> writer,
         Guid conversationId,
         string prompt,
+        string connectionId,
         CancellationToken cancellationToken)
     {
         try
@@ -156,8 +209,10 @@ public sealed class ConversationHub(
 
             await foreach (var streamEvent in _turnRunner.RunAsync(
                 turn.ConversationId,
+                turn.AgentId,
                 turn.ModelId,
                 turn.Messages,
+                connectionId,
                 cancellationToken))
             {
                 await writer.WriteAsync(streamEvent, cancellationToken);

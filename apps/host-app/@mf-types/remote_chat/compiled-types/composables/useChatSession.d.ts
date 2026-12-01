@@ -19,6 +19,8 @@ export declare function useChatSession(): {
     currentLocale: import("vue").ComputedRef<import("@agent/locales").SupportedLocale>;
     openConversation: (conversationId: string) => Promise<void>;
     createConversation: (clearHistory?: boolean) => Promise<string | null>;
+    renameConversation: (conversationId: string, title: string) => Promise<void>;
+    setPinned: (conversationId: string, pinned: boolean) => Promise<void>;
     deleteConversation: (conversationId: string) => Promise<void>;
     sendMessage: () => Promise<void>;
     messages: import("vue").Ref<{
@@ -89,11 +91,13 @@ export declare function useChatSession(): {
     conversations: import("vue").Ref<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[], import("../stores/chatStore").ConversationSummary[] | {
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     }[]>;
@@ -101,6 +105,7 @@ export declare function useChatSession(): {
     activeConversation: import("vue").ComputedRef<{
         id: string;
         title: string;
+        isPinned: boolean;
         lastSequence: number;
         updatedAt: string;
     } | null>;

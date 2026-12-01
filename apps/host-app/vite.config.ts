@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, envDir)
   const hostAppOrigin = env.VITE_HOST_APP_URL || 'http://localhost:3000'
   const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
+  const remoteAgentOrigin = env.VITE_REMOTE_AGENT_URL || 'http://localhost:3002'
 
   return {
     envDir,
@@ -25,6 +26,13 @@ export default defineConfig(({ mode }) => {
             name: 'remote_chat',
             entry: `${remoteChatOrigin}/remoteEntry.js`,
             entryGlobalName: 'remote_chat',
+            shareScope: 'default',
+          },
+          remote_agent: {
+            type: 'module',
+            name: 'remote_agent',
+            entry: `${remoteAgentOrigin}/remoteEntry.js`,
+            entryGlobalName: 'remote_agent',
             shareScope: 'default',
           },
         },
@@ -55,6 +63,11 @@ export default defineConfig(({ mode }) => {
         '@tailwindcss/oxide',
         '@module-federation/vite',
       ],
+      // 默认 target 是 chrome87，降级不了 agent 那一栈依赖里的顶层 await（mafs-core），
+      // esbuild 会直接判语法错误、整次依赖预构建失败。dev 不对依赖做降级
+      esbuildOptions: {
+        target: 'esnext',
+      },
     },
     server: {
       port: Number(new URL(hostAppOrigin).port) || 3000,

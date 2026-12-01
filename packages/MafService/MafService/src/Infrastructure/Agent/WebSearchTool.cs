@@ -31,7 +31,7 @@ public sealed class WebSearchTool : IChatTool
         Definition = AIFunctionFactory.Create(typeof(WebSearchTool).GetMethod(nameof(Search))!, this);
     }
 
-    public AIFunction Definition { get; }
+    public AITool Definition { get; }
 
     public bool IsAvailable => SearchProviderGuard.IsUsable(_settings.Current);
 

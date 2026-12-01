@@ -2,9 +2,12 @@ import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { globalStore } from '@agent/app-state'
 import {
+  DEFAULT_AGENT_ID,
   createConversation as createConversationApi,
   deleteConversation as deleteConversationApi,
   fetchMessages,
+  renameConversation as renameConversationApi,
+  setConversationPinned as setConversationPinnedApi,
   streamChat,
   type ChatStreamEvent,
 } from '@agent/api-client'
@@ -88,10 +91,15 @@ export function useChatSession() {
   async function createConversation(clearHistory = true): Promise<string | null> {
     try {
       const connection = await ensureConnection()
-      const conversationId = await createConversationApi(connection, t('chat.newConversation'))
+      const conversationId = await createConversationApi(
+        connection,
+        t('chat.newConversation'),
+        DEFAULT_AGENT_ID
+      )
       chatStore.upsertConversation({
         id: conversationId,
         title: t('chat.newConversation'),
+        isPinned: false,
         lastSequence: 0,
         updatedAt: new Date().toISOString(),
       })
@@ -117,6 +125,43 @@ export function useChatSession() {
       }
     } catch (error) {
       notifyError(t('chat.deleteFailed'), error)
+    }
+  }
+
+  /**
+   * 先本地回显再落库：列表里的即时反馈比等一次往返重要，失败时滚回原文并提示。
+   */
+  async function renameConversation(conversationId: string, title: string) {
+    const previous = chatStore.conversations.find((item) => item.id === conversationId)?.title
+    if (previous === undefined || previous === title) return
+
+    chatStore.patchConversation(conversationId, { title })
+
+    try {
+      const connection = await ensureConnection()
+      const saved = await renameConversationApi(connection, conversationId, title)
+      chatStore.patchConversation(conversationId, { title: saved })
+    } catch (error) {
+      chatStore.patchConversation(conversationId, { title: previous })
+      notifyError(t('chat.renameFailed'), error)
+    }
+  }
+
+  async function setPinned(conversationId: string, pinned: boolean) {
+    const current = chatStore.conversations.find((item) => item.id === conversationId)
+    if (!current || current.isPinned === pinned) return
+
+    // 先存旧值：patch 改的就是同一个对象，回滚时再读 current 拿到的已经是新状态
+    const previous = current.isPinned
+    chatStore.patchConversation(conversationId, { isPinned: pinned })
+
+    try {
+      const connection = await ensureConnection()
+      const saved = await setConversationPinnedApi(connection, conversationId, pinned)
+      chatStore.patchConversation(conversationId, { isPinned: saved })
+    } catch (error) {
+      chatStore.patchConversation(conversationId, { isPinned: previous })
+      notifyError(t('chat.pinFailed'), error)
     }
   }
 
@@ -167,6 +212,8 @@ export function useChatSession() {
     currentLocale,
     openConversation,
     createConversation,
+    renameConversation,
+    setPinned,
     deleteConversation,
     sendMessage,
   }

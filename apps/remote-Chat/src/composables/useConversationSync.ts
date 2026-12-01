@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 import {
+  DEFAULT_AGENT_ID,
   HubConnectionTimeoutError,
   fetchConversations,
   onConversationsChanged,
@@ -25,10 +26,12 @@ export function useConversationSync() {
     if (!connection) return
 
     try {
-      const list = await fetchConversations(connection)
+      // 只看本 agent 的会话：agent 工作区的会话按项目 id 归属，不该混进聊天列表
+      const list = await fetchConversations(connection, { agentId: DEFAULT_AGENT_ID })
       chatStore.setConversations(list.map<ConversationSummary>((item) => ({
         id: item.id,
         title: item.title,
+        isPinned: item.isPinned,
         lastSequence: item.lastSequence,
         updatedAt: item.updatedAt,
       })))

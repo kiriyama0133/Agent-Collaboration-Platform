@@ -9,11 +9,16 @@ public sealed record ChatTurnMessage(string Role, string Text);
 public sealed class StartChatTurnOutput(
     Guid conversationId,
     string title,
+    string agentId,
     string modelId,
     IReadOnlyList<ChatTurnMessage> messages) : IOutputType
 {
     public Guid ConversationId { get; } = conversationId;
     public string Title { get; } = title;
+
+    /// <summary>会话归属，前端工具按它过滤：不属于这里的前端工具一律不进本轮</summary>
+    public string AgentId { get; } = agentId;
+
     public string ModelId { get; } = modelId;
     public IReadOnlyList<ChatTurnMessage> Messages { get; } = messages ?? throw new ArgumentNullException(nameof(messages));
 }

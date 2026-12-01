@@ -1,0 +1,7 @@
+@import "@agent/design-system/styles.css";
+@source "./**/*.vue";
+
+/* Monaco 的宿主容器必须自己撑满，否则 automaticLayout 会拿到 0 高度 */
+.monaco-host {
+  min-height: 0;
+}

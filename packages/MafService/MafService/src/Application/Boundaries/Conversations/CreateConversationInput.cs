@@ -1,5 +1,6 @@
 using MafService.Application.Exceptions;
 using MafService.Application.Interfaces;
+using MafService.Domain.Conversations;
 
 namespace MafService.Application.Boundaries.Conversations;
 
@@ -24,7 +25,7 @@ public sealed class CreateConversationInput : IInputType
         }
 
         Title = string.IsNullOrWhiteSpace(title) ? "New Conversation" : title.Trim();
-        AgentId = string.IsNullOrWhiteSpace(agentId) ? "maf-assistant" : agentId.Trim();
+        AgentId = string.IsNullOrWhiteSpace(agentId) ? ConversationAgents.Default : agentId.Trim();
         ModelId = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
         UserId = userId;
         TenantId = tenantId;

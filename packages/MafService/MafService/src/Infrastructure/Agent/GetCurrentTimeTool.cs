@@ -15,7 +15,7 @@ public sealed class GetCurrentTimeTool : IChatTool
             this);
     }
 
-    public AIFunction Definition { get; }
+    public AITool Definition { get; }
 
     [Description("Get the current date and time. Call this whenever the answer depends on today's date or the current clock time.")]
     public string GetCurrentTime(

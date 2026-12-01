@@ -48,8 +48,15 @@ export interface ChatContextSnapshot {
 export interface ConversationSummary {
   id: string
   title: string
+  isPinned: boolean
   lastSequence: number
   updatedAt: string
+}
+
+/** 与后端 ORDER BY 保持一致：置顶优先，再按最后活动时间倒序 */
+function compareConversations(left: ConversationSummary, right: ConversationSummary): number {
+  if (left.isPinned !== right.isPinned) return left.isPinned ? -1 : 1
+  return Date.parse(right.updatedAt) - Date.parse(left.updatedAt)
 }
 
 /** 历史消息里的 trace 是完成态，直接映射成步骤，不走状态机 */
@@ -84,9 +91,9 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
 
   /** 会话列表来自 SignalR；当前选中项不在列表内时回退到最新的一条 */
   function setConversations(list: ConversationSummary[]) {
-    conversations.value = list
-    if (!list.some((item) => item.id === activeConversationId.value)) {
-      activeConversationId.value = list[0]?.id ?? null
+    conversations.value = list.toSorted(compareConversations)
+    if (!conversations.value.some((item) => item.id === activeConversationId.value)) {
+      activeConversationId.value = conversations.value[0]?.id ?? null
     }
   }
 
@@ -94,10 +101,19 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
     const index = conversations.value.findIndex((item) => item.id === conversation.id)
     if (index >= 0) {
       conversations.value[index] = conversation
-      return
+    } else {
+      conversations.value.push(conversation)
     }
 
-    conversations.value.unshift(conversation)
+    conversations.value = conversations.value.toSorted(compareConversations)
+  }
+
+  /** 后端不回列表，重命名与置顶都在本地改完再按同一套规则重排 */
+  function patchConversation(conversationId: string, patch: Partial<ConversationSummary>) {
+    const item = conversations.value.find((entry) => entry.id === conversationId)
+    if (!item) return
+    Object.assign(item, patch)
+    conversations.value = conversations.value.toSorted(compareConversations)
   }
 
   function removeConversation(conversationId: string) {
@@ -290,6 +306,7 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
     selectConversation,
     setConversations,
     upsertConversation,
+    patchConversation,
     removeConversation,
     setMessages,
     appendUserMessage,

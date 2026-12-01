@@ -4,6 +4,8 @@ import type { ChatTraceStepDto, ChatUsage } from './chatStreamEvent'
 export interface ConversationDto {
   id: string
   title: string
+  /** 后端已按「置顶优先、再按 updatedAt 倒序」排好，前端不再重排 */
+  isPinned: boolean
   agentId: string
   userId: string | null
   tenantId: string | null
