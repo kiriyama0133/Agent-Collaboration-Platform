@@ -19,11 +19,26 @@ export interface AgentFileChange {
   after: string
 }
 
+/**
+ * 工具产出的图片（截图）。工具结果本身只能是文本，图片要单独回填：
+ * 后端会把它补成一条带 image content 的消息，模型才真的看得见。
+ */
+export interface AgentImage {
+  name: string
+  /** image/png | image/jpeg | image/webp */
+  mediaType: string
+  /** data:image/jpeg;base64,... */
+  dataUrl: string
+  size: number
+}
+
 export interface AgentToolOutcome {
   /** 回填给模型的纯文本 */
   content: string
   /** 有实际内容变化时才带；写同样的内容不算变更 */
   change?: AgentFileChange
+  /** 截图之类的图片产出；只给模型看，不落盘 */
+  images?: AgentImage[]
 }
 
 export interface AgentTool {

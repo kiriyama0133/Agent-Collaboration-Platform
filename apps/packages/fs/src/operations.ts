@@ -60,8 +60,12 @@ export async function removeEntry(fs: FileSystem, path: string): Promise<void> {
   await requireExists(fs, target)
 
   if (await fs.isDir(target)) {
-    const children = await fs.readdir(target)
-    await Promise.all(children.map((name) => removeEntry(fs, joinPath(target, name))))
+    // 一次拿名字+类型，省掉每个子项一次 isDir；删除是显式意图，这里不套忽略规则
+    const entries = await fs.readdirEntries(target)
+    for (const entry of entries) {
+      // eslint-disable-next-line no-await-in-loop -- 删除串行：并行会把整棵子树的 IPC 同时打出去
+      await removeEntry(fs, joinPath(target, entry.name))
+    }
     await fs.rmdir(target)
     return
   }

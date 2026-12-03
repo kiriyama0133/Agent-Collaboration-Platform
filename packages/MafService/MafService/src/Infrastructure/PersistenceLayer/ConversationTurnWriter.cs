@@ -4,6 +4,7 @@ using MafService.Application.Interfaces;
 using MafService.Application.Repositories;
 using MafService.Application.Services;
 using MafService.Domain;
+using MafService.Domain.Conversations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -42,13 +43,16 @@ public sealed class ConversationTurnWriter(
             var conversation = await conversationRepository.GetAsync(turn.ConversationId, cancellationToken);
             if (conversation is null)
             {
+                // 会话行缺失时按本轮的真实归属补建；猜成默认值会让 agent 会话在下一轮被降级成 chat 策略
+                var agentId = string.IsNullOrWhiteSpace(turn.AgentId) ? ConversationAgents.Default : turn.AgentId.Trim();
+
                 conversation = entityFactory.NewConversation(
                     BuildTitle(turn.UserText),
-                    "maf-assistant",
+                    agentId,
                     turn.ModelId,
                     null,
                     null,
-                    JsonSerializer.Serialize(new { endpoint = turn.Endpoint, source = turn.Source }, ContentOptions),
+                    JsonSerializer.Serialize(new { endpoint = turn.Endpoint, agentId }, ContentOptions),
                     turn.ConversationId);
 
                 await conversationRepository.AddAsync(conversation, cancellationToken);
@@ -61,11 +65,27 @@ public sealed class ConversationTurnWriter(
 
             if (!string.IsNullOrWhiteSpace(turn.UserText))
             {
+                // 图片只留元信息：字节进库会让每条历史消息都背着几百 KB 的 base64
+                object userPayload = turn.Attachments is { Count: > 0 }
+                    ? new
+                    {
+                        type = "message",
+                        role = "user",
+                        text = turn.UserText,
+                        attachments = turn.Attachments.Select(attachment => new
+                        {
+                            attachment.Name,
+                            attachment.MediaType,
+                            attachment.Size
+                        })
+                    }
+                    : new { type = "message", role = "user", text = turn.UserText };
+
                 var userItem = entityFactory.NewConversationItem(
                     conversation.Id,
                     conversation.NextSequence(),
                     "user",
-                    JsonSerializer.Serialize(new { type = "message", role = "user", text = turn.UserText }, ContentOptions));
+                    JsonSerializer.Serialize(userPayload, ContentOptions));
 
                 await itemRepository.AddAsync(userItem, cancellationToken);
             }

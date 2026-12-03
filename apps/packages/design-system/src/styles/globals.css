@@ -179,4 +179,32 @@
   body {
     @apply bg-background text-foreground antialiased;
   }
+
+  /* 细滚动条：轨道透明，thumb 靠透明边框内缩，静止时只是一条 4px 的细线。
+     Chrome 121+ 一旦设置标准属性就会忽略 ::-webkit-scrollbar，所以两条分支互斥：
+     认 webkit 伪元素的走伪元素（能做出内缩 + 圆角），Firefox 走标准的 thin。 */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--md-sys-color-outline-variant) transparent;
+    }
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--md-sys-color-outline-variant);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--md-sys-color-outline);
+    border-width: 2px;
+  }
 }

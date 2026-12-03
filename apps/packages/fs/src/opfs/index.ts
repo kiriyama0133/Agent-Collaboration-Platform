@@ -1,5 +1,5 @@
 import { MountMode, OPFSResource, Workspace } from '@cogineai/mafs-browser'
-import type { FileSystem } from '../contract'
+import type { FileEntry, FileSystem } from '../contract'
 import type { FileSystemBackend } from '../provider'
 import { toFileSystemError } from '../errors'
 import { scopeFileSystem } from '../scope'
@@ -38,6 +38,16 @@ export async function createOpfsBackend(): Promise<FileSystemBackend> {
     // 契约要求名字，这里必须裁掉目录部分：上层所有拼路径的代码都拿它当名字用，
     // 不裁就会二次拼接出一个永远不存在的路径，而 isDir 返回 false 会让它看着"能用"
     readdir: (path) => guard(async () => (await fs.readdir(path)).map((entry) => baseName(entry))),
+    // mafs 的 stat 读 OPFS 句柄元数据，没有跨进程开销，逐个问类型比 IPC 便宜得多
+    readdirEntries: (path) =>
+      guard(async () =>
+        Promise.all(
+          (await fs.readdir(path)).map(async (entry): Promise<FileEntry> => {
+            const stat = await fs.stat(entry)
+            return { name: baseName(entry), type: stat.type === 'directory' ? 'directory' : 'file' }
+          })
+        )
+      ),
     isDir: (path) => guard(() => fs.isDir(path)),
     exists: (path) => guard(() => fs.exists(path)),
     readText: (path) => guard(() => fs.readFileText(path)),

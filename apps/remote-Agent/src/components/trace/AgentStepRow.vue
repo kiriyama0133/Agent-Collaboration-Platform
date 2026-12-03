@@ -126,6 +126,21 @@ const dotClass = computed(() => {
       />
     </template>
 
+    <template v-if="step.images?.length">
+      <div class="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
+        {{ t('chat.trace.image') }}
+      </div>
+      <!-- 截图是模型看到的东西，回看时也要能看见，否则只有一句"已截图" -->
+      <img
+        v-for="image in step.images"
+        :key="image.name"
+        :src="image.dataUrl"
+        :alt="image.name"
+        class="mt-1 max-h-48 w-auto rounded-md border border-border"
+        data-snapshot-ignore
+      />
+    </template>
+
     <template v-if="step.result">
       <div class="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
         {{ t('chat.trace.result') }}

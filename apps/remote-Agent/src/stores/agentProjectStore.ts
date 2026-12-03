@@ -1,13 +1,11 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { activateProject, createJsonProjectStore, getAppFileSystem, type AgentProject } from '@agent/fs'
+import { activateProject, getProjectStore, type AgentProject } from '@agent/fs'
 import { setProject } from '../services/agentSession'
 
-/** 清单落在应用根的 projects.json；desktop 换成配置目录时只换这一个实现 */
-const store = createJsonProjectStore(getAppFileSystem)
-
 /**
- * 项目是应用层实体，不是文件目录：清单单独存，每个项目有自己的文件根。
+ * 项目是应用层实体，不是文件目录：清单由 `ProjectStore` 管（web 是 projects.json，desktop 是 sqlite），
+ * 每个项目指向一片自己的文件根。
  * 当前项目同时决定 `activateProject()`——文件树、编辑器、agent 工具看到的都是它的内容。
  */
 export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
@@ -29,7 +27,7 @@ export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
   async function refresh() {
     loading.value = true
     try {
-      projects.value = await store.list()
+      projects.value = await getProjectStore().list()
     } finally {
       loading.value = false
     }
@@ -44,20 +42,23 @@ export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
     ready.value = true
   }
 
+  /** 返回 null 表示用户在目录选择框里取消了，界面不该把它当成失败 */
   async function create(name: string) {
-    const project = await store.create(name)
+    const project = await getProjectStore().create(name)
+    if (!project) return null
+
     await refresh()
     open(project.id)
     return project
   }
 
   async function rename(id: string, name: string) {
-    await store.rename(id, name)
+    await getProjectStore().rename(id, name)
     await refresh()
   }
 
   async function remove(id: string) {
-    await store.remove(id)
+    await getProjectStore().remove(id)
     await refresh()
 
     if (currentId.value !== id) return

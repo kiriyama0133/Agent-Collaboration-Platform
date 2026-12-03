@@ -1,5 +1,11 @@
 import { type ConversationDto, type ConversationMessageDto, type HubConnection } from '@agent/api-client';
 import { type AgentTool } from '@agent/fs/tools';
+import { type AgentLimits } from '@agent/platform';
+/**
+ * 每一轮都现取：设置里改完轮数，下一条消息就该生效，
+ * 而不是等下一次重连或切项目。读的是主进程内存里的那份，不查库。
+ */
+export declare function resolveAgentLimits(): Promise<AgentLimits>;
 export declare function connect(): Promise<HubConnection>;
 export declare function getTool(name: string): AgentTool | undefined;
 /**

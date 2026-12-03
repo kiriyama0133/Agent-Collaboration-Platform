@@ -1,5 +1,6 @@
 import { createDirectory, readTextFile, removeEntry, writeTextFile } from '../operations'
-import { joinPath, normalizePath } from '../paths'
+import { isIgnoredName } from '../ignore'
+import { normalizePath } from '../paths'
 import { getFileSystem } from '../provider'
 import type { AgentTool, AgentToolOutcome } from './contract'
 
@@ -15,7 +16,7 @@ const listDir: AgentTool = {
     name: 'list_dir',
     description:
       'List the direct children of a directory in the user workspace. Directories are suffixed with "/". ' +
-      'Use "/" to list the workspace root.',
+      'Dependency and build folders (node_modules, .git, dist …) are hidden. Use "/" to list the workspace root.',
     parameters: {
       type: 'object',
       properties: {
@@ -30,25 +31,29 @@ const listDir: AgentTool = {
   async execute(args) {
     const fs = await getFileSystem()
     const path = normalizePath(typeof args.path === 'string' ? args.path : '/')
-    const names = await fs.readdir(path)
+    const all = await fs.readdirEntries(path)
+    const visible = all.filter((entry) => !isIgnoredName(entry.name))
 
-    if (names.length === 0) return `${path} is empty.`
+    if (visible.length === 0) return `${path} is empty.`
 
-    const shown = names.slice(0, MaxListedEntries)
-    const entries = await Promise.all(
-      shown.map(async (name) => ((await fs.isDir(joinPath(path, name))) ? `${name}/` : name))
-    )
+    const shown = visible.slice(0, MaxListedEntries)
+    const sorted = shown
+      .map((entry) => (entry.type === 'directory' ? `${entry.name}/` : entry.name))
+      .toSorted((left, right) => {
+        const leftDir = left.endsWith('/')
+        const rightDir = right.endsWith('/')
+        if (leftDir !== rightDir) return leftDir ? -1 : 1
+        return left.localeCompare(right, undefined, { numeric: true })
+      })
 
-    const sorted = entries.toSorted((left, right) => {
-      const leftDir = left.endsWith('/')
-      const rightDir = right.endsWith('/')
-      if (leftDir !== rightDir) return leftDir ? -1 : 1
-      return left.localeCompare(right, undefined, { numeric: true })
-    })
-
-    const header = `${path} (${names.length} ${names.length === 1 ? 'entry' : 'entries'})`
-    const hidden = names.length - shown.length
-    const footer = hidden > 0 ? `\n… ${hidden} more entries not listed` : ''
+    const header = `${path} (${visible.length} ${visible.length === 1 ? 'entry' : 'entries'})`
+    const hidden = visible.length - shown.length
+    // 被规则剪掉的那部分要说一声，否则模型看见 "3 entries" 会以为目录真的就这么多
+    const skipped = all.length - visible.length
+    const footer = [
+      hidden > 0 ? `\n… ${hidden} more entries not listed` : '',
+      skipped > 0 ? `\n… ${skipped} dependency/build entries hidden` : '',
+    ].join('')
 
     return `${header}\n${sorted.join('\n')}${footer}`
   },

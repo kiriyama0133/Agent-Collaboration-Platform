@@ -3,15 +3,18 @@ import { nextTick, onMounted, ref } from 'vue'
 import { FolderClosed, Plus, X } from 'lucide-vue-next'
 import { Skeleton } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
+import { detectRuntime } from '@agent/platform'
 import { useAgentProjectStore } from '../stores/agentProjectStore'
 import '../bootstrap'
 
 /**
  * 宿主「共享容器」里属于 Agent 的那一格：列出 agent 项目。
- * 来源是 projects.json，不是文件系统——工作区里新建的文件夹不是项目，项目也不是文件夹。
+ * 来源是项目清单（web 为 projects.json，desktop 为 sqlite）——工作区里新建的文件夹不是项目，项目也不是文件夹。
  */
 const { t } = useI18n()
 const store = useAgentProjectStore()
+/** 桌面端的项目是磁盘上的真实目录，所以"新建"变成选文件夹——判据是存储能力，不是平台名 */
+const isDesktop = detectRuntime().capabilities.storage === 'native'
 
 const creating = ref(false)
 const draft = ref('')
@@ -22,6 +25,22 @@ onMounted(() => {
 })
 
 function startCreate() {
+  // 桌面端的"新建"就是选文件夹：没有内联输入框这一步
+  if (isDesktop) {
+    if (creating.value) return
+
+    creating.value = true
+    store
+      .create('')
+      .catch((error: unknown) => {
+        console.error('Failed to open the project folder', error)
+      })
+      .finally(() => {
+        creating.value = false
+      })
+    return
+  }
+
   creating.value = true
   draft.value = ''
   void nextTick(() => draftInput.value?.focus())

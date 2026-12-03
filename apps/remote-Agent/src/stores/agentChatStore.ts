@@ -1,8 +1,14 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { ConversationDto, ConversationMessageDto, ChatTraceStepDto } from '@agent/api-client'
-import type { AgentFileChange } from '@agent/fs/tools'
+import type {
+  ChatAttachmentDto,
+  ConversationDto,
+  ConversationMessageDto,
+  ChatTraceStepDto,
+} from '@agent/api-client'
+import type { AgentFileChange, AgentImage } from '@agent/fs/tools'
 import { streamAgentTurn, type AgentPrompt, type AgentTurnContext, type AgentTurnHandlers } from '../services/agentTurn'
+import { COMMAND_TOOL_NAME } from '../services/shellTools'
 import * as session from '../services/agentSession'
 
 export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error'
@@ -23,6 +29,8 @@ export interface AgentStep {
   result?: string
   /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
   change?: AgentFileChange
+  /** 截图工具产出的图片，只给 UI 预览 */
+  images?: AgentImage[]
   durationMs?: number
 }
 
@@ -38,6 +46,8 @@ export interface AgentMessage {
   error?: string
   /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
   references?: string[]
+  /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+  attachments?: ChatAttachmentDto[]
 }
 
 /** 历史里的步骤已经结束，不存在「进行中」；失败态照实保留，便于回看当时哪步炸了 */
@@ -63,6 +73,8 @@ function toMessage(message: ConversationMessageDto): AgentMessage {
     phase: 'finished',
     steps: toSteps(message.steps),
     startedAt: Date.parse(message.createdAt) || Date.now(),
+    // 历史消息只落元信息（字节不进库），所以这里的 dataUrl 是空串，UI 显示占位
+    attachments: message.attachments?.map((item) => ({ ...item, dataUrl: item.dataUrl ?? '' })),
   }
 }
 
@@ -161,7 +173,8 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
   async function send(
     prompt: AgentPrompt,
     context: Omit<AgentTurnContext, 'prompt' | 'conversationId' | 'references'>,
-    onFileChange?: (change: AgentFileChange) => void
+    onFileChange?: (change: AgentFileChange) => void,
+    onWorkspaceChange?: () => void
   ) {
     if (isRunning.value) return
     isRunning.value = true
@@ -175,6 +188,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       steps: [],
       startedAt: Date.now(),
       references: prompt.references,
+      attachments: prompt.attachments,
     })
     messages.value.push({
       id: crypto.randomUUID(),
@@ -213,7 +227,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
         })
         reply.phase = 'tool_running'
       },
-      toolResult(callId, result, failed, change) {
+      toolResult(callId, result, failed, change, images) {
         const step =
           reply.steps.find((candidate) => candidate.kind === 'tool' && candidate.callId === callId) ??
           lastRunningStep(reply, 'tool')
@@ -222,7 +236,12 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
           step.status = failed ? 'failed' : 'completed'
           step.result = result
           if (change) step.change = change
+          if (images?.length) step.images = images
         }
+
+        // 命令不改单一路径，可能建目录、装依赖、跑构建；文件树必须整体重读
+        if (!failed && step?.toolName === COMMAND_TOOL_NAME) onWorkspaceChange?.()
+
         reply.phase = 'thinking'
       },
       fileChanged(change) {
@@ -237,11 +256,17 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
 
     try {
       // 新建还是续写由会话服务决定：有当前会话就沿用，没有就按首句建一条
-      const conversationId = await session.ensureConversation(prompt.text)
+      const conversationId = await session.ensureConversation(prompt.text || '图片')
       activeId.value = conversationId
 
       await streamAgentTurn(
-        { ...context, conversationId, prompt: prompt.text, references: prompt.references },
+        {
+          ...context,
+          conversationId,
+          prompt: prompt.text,
+          references: prompt.references,
+          attachments: prompt.attachments,
+        },
         handlers
       )
       closeRunningSteps(reply)

@@ -1,4 +1,4 @@
-export type { FileSystem } from './contract'
+export type { FileEntry, FileEntryType, FileSystem } from './contract'
 export {
   activeProject,
   activateProject,
@@ -18,6 +18,7 @@ export {
   writeTextFile,
 } from './operations'
 export { baseName, isRootPath, joinPath, normalizePath, parentPath } from './paths'
+export { MANIFEST_PATH, PROJECTS_DIR } from './layout'
 export { FileSystemError, toFileSystemError, type FileSystemErrorCode } from './errors'
 export { scopeFileSystem } from './scope'
-export { createJsonProjectStore, type AgentProject, type ProjectStore } from './projects'
+export { createJsonProjectStore, createBridgeProjectStore, getProjectStore, registerProjectStore, type AgentProject, type ProjectStore } from './projects'

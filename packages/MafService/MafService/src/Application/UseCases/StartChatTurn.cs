@@ -60,7 +60,7 @@ public sealed class StartChatTurn(
             .Select(item => new ChatTurnMessage(item.Role, ConversationContent.ExtractText(item.ContentJson)))
             .ToList();
 
-        messages.Add(new ChatTurnMessage("user", input.Prompt));
+        messages.Add(new ChatTurnMessage("user", input.Prompt, input.Attachments));
 
         _outputHandler.Standard(new StartChatTurnOutput(
             conversation.Id,

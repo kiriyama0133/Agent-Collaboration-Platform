@@ -39,9 +39,10 @@ public sealed class ChatTurnRunner(
         string modelId,
         IReadOnlyList<ChatTurnMessage> messages,
         string connectionId,
+        int? maxRounds = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var policy = TurnPolicy.For(agentId);
+        var policy = TurnPolicy.For(agentId, maxRounds);
         var setup = Prepare(conversationId, agentId, modelId, messages, connectionId, policy);
 
         yield return ChatStreamEvents.TurnStarted(
@@ -60,7 +61,7 @@ public sealed class ChatTurnRunner(
         stopwatch.Stop();
         yield return ChatStreamEvents.TurnFinished(stopwatch.ElapsedMilliseconds);
 
-        await PersistAsync(conversationId, setup, messages, cancellationToken);
+        await PersistAsync(conversationId, agentId, setup, messages, cancellationToken);
     }
 
     /// <summary>装配：模型、客户端、adapter、本轮可见的工具、预算裁剪后的首轮上下文。</summary>
@@ -193,6 +194,7 @@ public sealed class ChatTurnRunner(
 
     private async Task PersistAsync(
         Guid conversationId,
+        string agentId,
         TurnSetup setup,
         IReadOnlyList<ChatTurnMessage> messages,
         CancellationToken cancellationToken)
@@ -206,16 +208,20 @@ public sealed class ChatTurnRunner(
             setup.Transcript.Usage.CachedInputTokens,
             setup.Transcript.Usage.ReasoningTokens);
 
+        var question = messages.LastOrDefault(message =>
+            string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase));
+
         await _turnWriter.PersistTurnAsync(
             new ChatTurnRecord(
                 conversationId,
+                agentId,
                 setup.Model,
                 setup.Config.Endpoint,
-                "chat",
-                messages.LastOrDefault(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text ?? string.Empty,
+                question?.Text ?? string.Empty,
                 setup.Transcript.Answer.ToString(),
                 setup.Transcript.Steps,
-                setup.Transcript.Usage.IsEmpty ? null : setup.Transcript.Usage),
+                setup.Transcript.Usage.IsEmpty ? null : setup.Transcript.Usage,
+                question?.Attachments),
             cancellationToken);
     }
 
@@ -269,8 +275,32 @@ public sealed class ChatTurnRunner(
                 string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase)
                     ? ChatRole.Assistant
                     : ChatRole.User,
-                message.Text))
+                BuildContents(message)))
             .ToList();
+
+    /// <summary>
+    /// 用户消息的正文加图片。data URL 必须先解码成字节再交给 <see cref="DataContent"/>：
+    /// 把字符串整个塞进去，端点只会把它当一段文本，模型看到的就是一堆 base64。
+    /// </summary>
+    private static List<AIContent> BuildContents(ChatTurnMessage message)
+    {
+        var contents = new List<AIContent>(1 + (message.Attachments?.Count ?? 0));
+
+        if (!string.IsNullOrWhiteSpace(message.Text))
+        {
+            contents.Add(new TextContent(message.Text));
+        }
+
+        foreach (var attachment in message.Attachments ?? [])
+        {
+            if (attachment.TryDecode() is { Length: > 0 } bytes)
+            {
+                contents.Add(new DataContent(bytes, attachment.MediaType));
+            }
+        }
+
+        return contents;
+    }
 
     /// <summary>
     /// 思考块要不要回填由 provider 决定。要回填时必须用原始对象——它带着 provider 生成的签名，

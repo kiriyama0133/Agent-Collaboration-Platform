@@ -37,7 +37,32 @@ internal static class ToolCallExecutor
 
             // 无论成功失败都要回填：缺了这条，模型下一轮会以为调用没发生
             transcript.Messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, outcome.Result)]));
+
+            // 工具产出的图片（截图）：tool 消息里只能放文本，image content 必须挂在一条用户消息上，
+            // 否则端点会把它当成一段 base64 字符串，模型"看不到"那张图
+            if (outcome.Attachments is { Count: > 0 })
+            {
+                transcript.Messages.Add(new ChatMessage(ChatRole.User, BuildImageContents(call.Name, outcome.Attachments)));
+            }
         }
+    }
+
+    private static List<AIContent> BuildImageContents(string toolName, IReadOnlyList<ChatAttachment> attachments)
+    {
+        var contents = new List<AIContent>(attachments.Count + 1)
+        {
+            new TextContent($"{toolName} 返回的图片：")
+        };
+
+        foreach (var attachment in attachments.Take(ChatAttachment.MaxPerMessage))
+        {
+            if (attachment.TryDecode() is { Length: > 0 } bytes)
+            {
+                contents.Add(new DataContent(bytes, attachment.MediaType));
+            }
+        }
+
+        return contents;
     }
 
     private static async Task<ToolOutcome> InvokeAsync(
@@ -63,7 +88,11 @@ internal static class ToolCallExecutor
             if (tool is IClientTool clientTool)
             {
                 var result = await clientTool.InvokeAsync(call.CallId, call.Arguments, cancellationToken);
-                return new ToolOutcome(ClipToolResult(result.Result), result.Failed, stopwatch.ElapsedMilliseconds);
+                return new ToolOutcome(
+                    ClipToolResult(result.Result),
+                    result.Failed,
+                    stopwatch.ElapsedMilliseconds,
+                    result.Attachments);
             }
 
             if (tool.Definition is not AIFunction function)
@@ -110,5 +139,9 @@ internal static class ToolCallExecutor
             ? null
             : JsonSerializer.SerializeToElement(arguments, WireOptions);
 
-    private readonly record struct ToolOutcome(string Result, bool Failed, long ElapsedMs);
+    private readonly record struct ToolOutcome(
+        string Result,
+        bool Failed,
+        long ElapsedMs,
+        IReadOnlyList<ChatAttachment>? Attachments = null);
 }

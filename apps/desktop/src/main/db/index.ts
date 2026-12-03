@@ -1,0 +1,47 @@
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { app } from 'electron'
+import { drizzle } from 'drizzle-orm/node-sqlite'
+
+/**
+ * 用 Electron 内置的 `node:sqlite`（Electron 44 → Node 24），不引 better-sqlite3：
+ * 原生模块要为 Electron ABI 重新编译、打包时还要 unpack，换来的只是同一份 SQLite。
+ */
+
+/**
+ * 建表语句与 `schema.ts` 必须同步。这里不用 drizzle-kit 的迁移文件：
+ * 桌面端只有两张表，迁移链带来的路径与打包问题比收益大。
+ */
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`
+
+function createClient() {
+  const sqlite = new DatabaseSync(join(app.getPath('userData'), 'agent.db'))
+
+  // WAL：文件树读取与 agent 写入会并发命中同一份库
+  sqlite.exec('PRAGMA journal_mode = WAL')
+  sqlite.exec(SCHEMA_SQL)
+
+  // 不传 schema：只有一张表，`db.select().from(projects)` 已经拿到完整类型，
+  // 传 schema 只是为了 db.query.* 的关系查询，这里用不到
+  return drizzle({ client: sqlite })
+}
+
+export type AppDatabase = ReturnType<typeof createClient>
+
+export function openDatabase(): AppDatabase {
+  return createClient()
+}

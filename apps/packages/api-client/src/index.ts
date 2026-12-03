@@ -23,6 +23,7 @@ export {
   type ClientToolDeclarationDto,
   type FetchConversationsOptions,
 } from './chat/api/conversations'
+export type { ChatAttachmentDto } from './chat/model/attachment'
 export type { ConversationDto, ConversationMessageDto } from './chat/model/conversation'
 export type {
   ChatStreamEvent,

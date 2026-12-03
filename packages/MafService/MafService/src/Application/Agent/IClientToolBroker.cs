@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MafService.Application.Boundaries.Conversations;
 
 namespace MafService.Application.Agent;
 
@@ -8,8 +9,17 @@ namespace MafService.Application.Agent;
 /// </summary>
 public sealed record ClientToolDeclaration(string Name, string Description, JsonElement Parameters);
 
-/// <summary>前端回填的执行结果。失败也走这里，runner 会把它当成普通 tool result 回给模型。</summary>
-public sealed record ClientToolResult(string Result, bool Failed);
+/// <summary>
+/// 前端回填的执行结果。失败也走这里，runner 会把它当成普通 tool result 回给模型。
+/// <para>
+/// <see cref="Attachments"/> 是工具产出的图片（截图工具）：工具结果本身只能是文本，
+/// 图片得由 runner 补成一条带 image content 的用户消息，模型才真的看得见。
+/// </para>
+/// </summary>
+public sealed record ClientToolResult(
+    string Result,
+    bool Failed,
+    IReadOnlyList<ChatAttachment>? Attachments = null);
 
 /// <summary>
 /// 客户端工具的执行通道。声明与等待都按 SignalR 连接隔离：
@@ -46,5 +56,10 @@ public interface IClientToolBroker
     /// 前端回填结果。返回 false 表示该连接下没有这个 callId 的等待项——
     /// 通常是一次陈旧回填（turn 已取消 / 超时 / 重连换了 ConnectionId），不是协议错误。
     /// </summary>
-    bool TryComplete(string connectionId, string callId, string result, bool failed);
+    bool TryComplete(
+        string connectionId,
+        string callId,
+        string result,
+        bool failed,
+        IReadOnlyList<ChatAttachment>? attachments = null);
 }

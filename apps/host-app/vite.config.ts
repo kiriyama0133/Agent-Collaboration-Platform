@@ -7,10 +7,18 @@ import { federation } from '@module-federation/vite'
 const envDir = '.'
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, envDir)
+  // desktop 打包用的是「生产配置 + 同源 remoteEntry」：三个应用由桌面端本地服务一起提供
+  const env =
+    mode === 'desktop'
+      ? { ...loadEnv('production', envDir), ...loadEnv('desktop', envDir) }
+      : loadEnv(mode, envDir)
+
   const hostAppOrigin = env.VITE_HOST_APP_URL || 'http://localhost:3000'
   const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
   const remoteAgentOrigin = env.VITE_REMOTE_AGENT_URL || 'http://localhost:3002'
+
+  const remoteChatEntry = env.VITE_REMOTE_CHAT_ENTRY || `${remoteChatOrigin}/remoteEntry.js`
+  const remoteAgentEntry = env.VITE_REMOTE_AGENT_ENTRY || `${remoteAgentOrigin}/remoteEntry.js`
 
   return {
     envDir,
@@ -24,14 +32,14 @@ export default defineConfig(({ mode }) => {
           remote_chat: {
             type: 'module',
             name: 'remote_chat',
-            entry: `${remoteChatOrigin}/remoteEntry.js`,
+            entry: remoteChatEntry,
             entryGlobalName: 'remote_chat',
             shareScope: 'default',
           },
           remote_agent: {
             type: 'module',
             name: 'remote_agent',
-            entry: `${remoteAgentOrigin}/remoteEntry.js`,
+            entry: remoteAgentEntry,
             entryGlobalName: 'remote_agent',
             shareScope: 'default',
           },

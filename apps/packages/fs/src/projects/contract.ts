@@ -7,12 +7,13 @@ export interface AgentProject {
 }
 
 /**
- * 项目清单端口。web 用应用根下的 projects.json，desktop 可以用应用配置目录——
+ * 项目清单端口。web 用应用根下的 projects.json，desktop 存 sqlite——
  * 上层拿到的都是同一份列表，不知道清单存在哪里。
  */
 export interface ProjectStore {
   list(): Promise<AgentProject[]>
-  create(name: string): Promise<AgentProject>
+  /** 返回 null 表示用户取消了选择（desktop 新建项目要弹目录选择框） */
+  create(name: string): Promise<AgentProject | null>
   rename(id: string, name: string): Promise<void>
   remove(id: string): Promise<void>
 }

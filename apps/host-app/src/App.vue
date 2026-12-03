@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { type Component, defineAsyncComponent, defineComponent, h, ref } from 'vue'
-import { Avatar, Button, Skeleton, Toaster } from '@agent/design-system'
+import { Avatar, Button, Skeleton, TitleBar, Toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
+import { hasDesktopBridge, type DesktopWindowControls } from '@agent/platform'
 import {
   MessageSquare,
   Bot,
@@ -39,6 +40,14 @@ const activeApp = ref<MicroAppKey>('chat')
 const remoteRenderKey = ref(0)
 const settingsOpen = ref(false)
 const { isCollapsed, toggleSidebar } = useSidebarLayout()
+
+/**
+ * 桌面壳用无边框窗口，标题栏由前端自绘；浏览器里没有这个通道，整条栏不渲染。
+ * 桥的形状在 @agent/fs/bridge 里定义，这里只取 window 这一段。
+ */
+const windowControls: DesktopWindowControls | undefined = hasDesktopBridge()
+  ? (window as { agentBridge?: { window?: DesktopWindowControls } }).agentBridge?.window
+  : undefined
 
 /** 各微应用向侧栏容器注入的内容组件；未注册的应用侧栏留空 */
 const sidebarLoaders: Partial<Record<MicroAppKey, () => Promise<{ default: Component }>>> = {
@@ -156,9 +165,12 @@ const RemoteAgentApp = defineAsyncComponent({
 </script>
 
 <template>
-  <div class="flex h-screen w-screen overflow-hidden bg-background text-foreground">
-    <!-- 左侧分栏：支持手动收缩展开与 768px 响应式断点自动折叠 -->
-    <aside
+  <div class="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+    <TitleBar v-if="windowControls" :controls="windowControls" title="Agent Workspace" />
+
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <!-- 左侧分栏：支持手动收缩展开与 768px 响应式断点自动折叠 -->
+      <aside
       class="flex shrink-0 flex-col border-r border-border bg-card p-3 transition-[width] duration-200 ease-in-out"
       :class="isCollapsed ? 'w-16' : 'w-56'"
     >
@@ -235,6 +247,7 @@ const RemoteAgentApp = defineAsyncComponent({
         <RemoteAgentApp v-else-if="activeApp === 'agent'" :key="remoteRenderKey" class="h-full w-full" />
       </RemoteBoundary>
     </main>
+    </div>
 
     <SettingsPanel v-model:open="settingsOpen" />
 

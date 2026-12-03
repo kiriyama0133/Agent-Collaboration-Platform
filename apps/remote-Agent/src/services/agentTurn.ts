@@ -1,6 +1,6 @@
-import { submitToolResult, streamChat, type ChatStreamEvent, type HubConnection } from '@agent/api-client'
-import { toOutcome, type AgentFileChange } from '@agent/fs/tools'
-import { connect, getTool } from './agentSession'
+import { submitToolResult, streamChat, type ChatAttachmentDto, type ChatStreamEvent, type HubConnection } from '@agent/api-client'
+import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/fs/tools'
+import { connect, getTool, resolveAgentLimits } from './agentSession'
 
 export interface AgentTurnContext {
   /** 会话由 store 先建好：新建和恢复走同一条流，这里不再自己决定写进哪条 */
@@ -8,6 +8,8 @@ export interface AgentTurnContext {
   prompt: string
   /** @ 引用到的文件路径。只给路径不给内容：模型自己用工具读，免得一次提问塞进整份工作区 */
   references?: string[]
+  /** 随这条提问一起发的图片（粘贴 / 截图） */
+  attachments?: ChatAttachmentDto[]
   filePath?: string
   fileName?: string
 }
@@ -16,7 +18,7 @@ export interface AgentTurnHandlers {
   thoughtStart(text: string): void
   thoughtDelta(text: string): void
   toolStart(callId: string, name: string, args: Record<string, unknown>): void
-  toolResult(callId: string, result: string, failed: boolean, change?: AgentFileChange): void
+  toolResult(callId: string, result: string, failed: boolean, change?: AgentFileChange, images?: AgentImage[]): void
   delta(text: string): void
   /** 工具改了文件后立刻回调：编辑器要马上反映，不能等下一条消息 */
   fileChanged(change: AgentFileChange): void
@@ -28,16 +30,24 @@ export interface AgentTurnHandlers {
  */
 export async function streamAgentTurn(context: AgentTurnContext, handlers: AgentTurnHandlers): Promise<void> {
   const connection = await connect()
+  const limits = await resolveAgentLimits()
 
-  for await (const event of streamChat(connection, context.conversationId, buildPrompt(context))) {
+  for await (const event of streamChat(
+    connection,
+    context.conversationId,
+    buildPrompt(context),
+    limits.maxRounds,
+    context.attachments ?? []
+  )) {
     await handleEvent(event, connection, handlers)
   }
 }
 
-/** 一轮要发出去的东西：正文 + @ 引用的文件。输入框和 store 都只认这个形状 */
+/** 一轮要发出去的东西：正文 + @ 引用的文件 + 图片。输入框和 store 都只认这个形状 */
 export interface AgentPrompt {
   text: string
   references: string[]
+  attachments: ChatAttachmentDto[]
 }
 
 /** 模型看不到编辑器状态，把引用与当前文件带上，否则「改这个」它只能靠猜 */
@@ -49,7 +59,10 @@ function buildPrompt(context: AgentTurnContext): string {
   }
   if (context.filePath) notes.push(`[当前打开的文件：${context.filePath}]`)
 
-  return notes.length > 0 ? `${context.prompt}\n\n${notes.join('\n\n')}` : context.prompt
+  // 只发图片不发文字是合法的，但后端不接受空 prompt
+  const body = context.prompt.trim() || ((context.attachments?.length ?? 0) > 0 ? '（见附图）' : '')
+
+  return notes.length > 0 ? `${body}\n\n${notes.join('\n\n')}` : body
 }
 
 async function handleEvent(
@@ -95,6 +108,7 @@ async function runTool(
   const tool = getTool(name)
   let content: string
   let change: AgentFileChange | undefined
+  let images: AgentImage[] | undefined
   let failed = false
 
   if (!tool) {
@@ -106,6 +120,7 @@ async function runTool(
       const outcome = toOutcome(await tool.execute(args))
       content = outcome.content
       change = outcome.change
+      images = outcome.images
     } catch (error) {
       content = error instanceof Error ? error.message : String(error)
       failed = true
@@ -114,10 +129,10 @@ async function runTool(
 
   // 先刷 UI 再回填：文件已经落盘，这一刻用户看到的内容就该是新的，哪怕这一轮随后被取消
   if (change) handlers.fileChanged(change)
-  handlers.toolResult(callId, content, failed, change)
+  handlers.toolResult(callId, content, failed, change, images)
 
   // 不回填后端那一轮会一直等到 90 秒超时；失败也必须回，模型看到失败会换个做法
-  const accepted = await submitToolResult(connection, callId, content, failed)
+  const accepted = await submitToolResult(connection, callId, content, failed, images ?? [])
 
   // 服务端回 false = 这一轮已经不认这个 callId（重连换了连接 / turn 被取消 / 等待超时）。
   // 不抛：结果是陈旧的，用户不需要为此看到一次故障，但排查时要留痕

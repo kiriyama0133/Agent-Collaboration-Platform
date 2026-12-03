@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MafService.Application.Agent;
+using MafService.Application.Boundaries.Conversations;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -16,8 +17,9 @@ public sealed partial class ClientToolBroker(ILogger<ClientToolBroker> logger) :
     private const int MaxTools = 16;
     private const int MaxDescriptionChars = 1024;
 
-    // 前端跑的是本地文件操作，正常都是毫秒级；90 秒还没回来基本就是标签页被挂起了
-    private static readonly TimeSpan InvocationTimeout = TimeSpan.FromSeconds(90);
+    // 前端跑的是本地文件操作，正常都是毫秒级；但命令类工具（run_command / run_ssh）本来就要跑几十秒，
+    // 所以这个等待上限必须高于 fs-node 那边的命令超时（120s），否则命令还在跑就已经被判定失败了
+    private static readonly TimeSpan InvocationTimeout = TimeSpan.FromSeconds(180);
 
     private readonly ConcurrentDictionary<string, ConnectionEntry> _connections = new();
     private readonly ILogger<ClientToolBroker> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -129,7 +131,12 @@ public sealed partial class ClientToolBroker(ILogger<ClientToolBroker> logger) :
         }
     }
 
-    public bool TryComplete(string connectionId, string callId, string result, bool failed)
+    public bool TryComplete(
+        string connectionId,
+        string callId,
+        string result,
+        bool failed,
+        IReadOnlyList<ChatAttachment>? attachments = null)
     {
         if (!_connections.TryGetValue(connectionId, out var entry)
             || !entry.Pending.TryRemove(callId, out var pending))
@@ -137,7 +144,7 @@ public sealed partial class ClientToolBroker(ILogger<ClientToolBroker> logger) :
             return false;
         }
 
-        return pending.TrySetResult(new ClientToolResult(result, failed));
+        return pending.TrySetResult(new ClientToolResult(result, failed, attachments));
     }
 
     // 声明进的是 prompt，等于让客户端往模型上下文里写东西：只收形状合规的，超限的整条丢弃

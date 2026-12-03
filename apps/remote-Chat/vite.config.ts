@@ -7,11 +7,16 @@ import { federation } from '@module-federation/vite'
 const envDir = '../host-app'
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, envDir)
+  // desktop 打包：与生产环境变量合并，产物挂到 /remotes/chat/ 下同源提供
+  const env =
+    mode === 'desktop'
+      ? { ...loadEnv('production', envDir), ...loadEnv('desktop', envDir) }
+      : loadEnv(mode, envDir)
   const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
 
   return {
     envDir,
+    base: mode === 'desktop' ? '/remotes/chat/' : '/',
     plugins: [
       vue(),
       tailwindcss(),

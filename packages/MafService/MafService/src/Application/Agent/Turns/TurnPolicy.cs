@@ -12,11 +12,26 @@ namespace MafService.Application.Agent;
 /// <param name="AllowClientTools">是否接受前端上报的工具。Chat 关掉，属于纵深防御：即使连接上误注册了文件工具也不会进 prompt。</param>
 public sealed record TurnPolicy(int MaxRounds, int MaxIdleRounds, bool AllowClientTools)
 {
+    /// <summary>前端可以调的轮数上限。再高的请求一律夹回来，成本闸不能由调用方拆掉。</summary>
+    public const int MaxRoundsCeiling = 100;
+
     public static readonly TurnPolicy Chat = new(MaxRounds: 4, MaxIdleRounds: 0, AllowClientTools: false);
 
     public static readonly TurnPolicy Agent = new(MaxRounds: 12, MaxIdleRounds: 3, AllowClientTools: true);
 
-    /// <summary>归属决定策略：默认 agent 是 Chat，其余 agentId（项目 id）都是工作区。</summary>
-    public static TurnPolicy For(string agentId)
-        => string.Equals(agentId, ConversationAgents.Default, StringComparison.Ordinal) ? Chat : Agent;
+    /// <summary>
+    /// 归属决定策略：默认 agent 是 Chat，其余 agentId（项目 id）都是工作区。
+    /// <para>
+    /// <paramref name="maxRounds"/> 是前端按本机设置给的轮数，只对 Agent 生效——
+    /// Chat 没有工具循环可放，放开只会让一次闲聊变成账单事故。
+    /// 非正值或缺失都退回策略默认值。
+    /// </para>
+    /// </summary>
+    public static TurnPolicy For(string agentId, int? maxRounds = null)
+    {
+        if (string.Equals(agentId, ConversationAgents.Default, StringComparison.Ordinal)) return Chat;
+        if (maxRounds is not > 0) return Agent;
+
+        return Agent with { MaxRounds = Math.Min(maxRounds.Value, MaxRoundsCeiling) };
+    }
 }

@@ -15,6 +15,7 @@ import {
   type FileSystemErrorCode,
 } from '@agent/fs'
 import type { FileTreeMove } from '@agent/design-system'
+import { detectRuntime } from '@agent/platform'
 import type { AgentFileChange } from '@agent/fs/tools'
 
 const LANGUAGE_BY_EXTENSION: Record<string, string> = {
@@ -76,6 +77,18 @@ export function languageOf(name: string): string {
   return LANGUAGE_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? 'plaintext'
 }
 
+/** 打开着的一个文件。content 与 saved 分开存，标签切走再切回来改动还在 */
+export interface OpenFile {
+  path: string
+  content: string
+  saved: string
+  pinned: boolean
+}
+
+function nameOf(path?: string): string {
+  return path ? path.slice(path.lastIndexOf('/') + 1) : ''
+}
+
 function findNode(nodes: FileNode[], path: string): FileNode | undefined {
   for (const node of nodes) {
     if (node.path === path) return node
@@ -108,16 +121,22 @@ function ancestorsOf(path: string): string[] {
 export function useAgentWorkspace() {
   const nodes = ref<FileNode[]>([])
   const expanded = ref<string[]>([])
+  const tabs = ref<OpenFile[]>([])
   const activePath = ref<string>()
-  const content = ref('')
-  const savedContent = ref('')
   const busy = ref(false)
   const errorKey = ref<string>()
   const errorDetail = ref<string>()
 
-  const dirty = computed(() => content.value !== savedContent.value)
+  const activeTab = computed(() => tabs.value.find((tab) => tab.path === activePath.value))
+  const activeName = computed(() => nameOf(activePath.value))
+  const content = computed({
+    get: () => activeTab.value?.content ?? '',
+    set: (value: string) => {
+      if (activeTab.value) activeTab.value.content = value
+    },
+  })
+  const dirty = computed(() => Boolean(activeTab.value && activeTab.value.content !== activeTab.value.saved))
   const language = computed(() => (activePath.value ? languageOf(activePath.value) : 'plaintext'))
-  const activeName = computed(() => activePath.value?.slice(activePath.value.lastIndexOf('/') + 1) ?? '')
 
   function clearError() {
     errorKey.value = undefined
@@ -146,21 +165,24 @@ export function useAgentWorkspace() {
     }
   }
 
-  /** 切项目时清空视图：旧项目的节点、展开项和打开的文件不能带进新项目 */
+  /** 切项目时清空视图：旧项目的节点、展开项和标签不能带进新项目 */
   function reset() {
     nodes.value = []
     expanded.value = []
+    tabs.value = []
     activePath.value = undefined
-    content.value = ''
-    savedContent.value = ''
     clearError()
   }
 
-  /** 首次进入时放一个说明文件，否则空目录配上空编辑器，看着像坏了 */
+  /**
+   * 首次进入时放一个说明文件，否则空目录配上空编辑器，看着像坏了。
+   * 只在虚拟工作区里这么做：桌面端的目录是用户自己的文件夹，不能往里塞文件。
+   */
   async function initialize() {
     try {
       const fs = await getFileSystem()
-      if ((await fs.readdir('/')).length === 0) {
+      const empty = (await fs.readdirEntries('/')).length === 0
+      if (empty && detectRuntime().capabilities.storage === 'opfs') {
         await fs.writeText(WELCOME_PATH, WELCOME_CONTENT)
       }
     } catch (error) {
@@ -174,10 +196,17 @@ export function useAgentWorkspace() {
   }
 
   async function openFile(path: string) {
+    // 已开着的标签直接切过去：重新读盘会把这标签里没保存的改动冲掉
+    if (tabs.value.some((tab) => tab.path === path)) {
+      activePath.value = path
+      clearError()
+      return
+    }
+
     busy.value = true
     try {
-      content.value = await readTextFile(await getFileSystem(), path)
-      savedContent.value = content.value
+      const text = await readTextFile(await getFileSystem(), path)
+      tabs.value = [...tabs.value, { path, content: text, saved: text, pinned: false }]
       activePath.value = path
       clearError()
     } catch (error) {
@@ -187,13 +216,37 @@ export function useAgentWorkspace() {
     }
   }
 
+  /** 关标签：只丢视图，磁盘一个字节没动。关掉当前标签就落到右邻，没有右邻落到左邻 */
+  function closeFile(path = activePath.value) {
+    if (!path) return
+
+    const index = tabs.value.findIndex((tab) => tab.path === path)
+    if (index < 0) return
+
+    const rest = tabs.value.filter((tab) => tab.path !== path)
+    tabs.value = rest
+    if (activePath.value !== path) return
+
+    // 删掉下标 index 之后，原本的右邻正好占到 index
+    activePath.value = rest[index]?.path ?? rest[index - 1]?.path
+  }
+
+  /** 固定到最左侧。pinned 一律排在数组前面，渲染时按这个顺序分组 */
+  function togglePin(path: string) {
+    const tab = tabs.value.find((item) => item.path === path)
+    if (!tab) return
+
+    tab.pinned = !tab.pinned
+    tabs.value = [...tabs.value.filter((item) => item.pinned), ...tabs.value.filter((item) => !item.pinned)]
+  }
+
   async function saveFile() {
-    const path = activePath.value
-    if (!path) return false
+    const tab = activeTab.value
+    if (!tab) return false
     busy.value = true
     try {
-      await writeTextFile(await getFileSystem(), path, content.value)
-      savedContent.value = content.value
+      await writeTextFile(await getFileSystem(), tab.path, tab.content)
+      tab.saved = tab.content
       clearError()
       return true
     } catch (error) {
@@ -252,7 +305,14 @@ export function useAgentWorkspace() {
 
       await fs.rename(move.source.path, destination)
 
-      // 打开的文件被移走了，路径得跟着改，否则保存会写回旧位置
+      // 打开的标签被移走了，路径得跟着改，否则保存会写回旧位置
+      tabs.value = tabs.value.map((tab) => {
+        if (tab.path === move.source.path) return { ...tab, path: destination }
+        if (tab.path.startsWith(`${move.source.path}/`)) {
+          return { ...tab, path: destination + tab.path.slice(move.source.path.length) }
+        }
+        return tab
+      })
       if (activePath.value === move.source.path) {
         activePath.value = destination
       } else if (activePath.value?.startsWith(`${move.source.path}/`)) {
@@ -269,15 +329,25 @@ export function useAgentWorkspace() {
     }
   }
 
+  /** 删目录会连累一批标签，所以不能复用 closeFile——那条是"关一个"的语义 */
+  function closeFilesUnder(path: string) {
+    const inside = (candidate: string) => candidate === path || candidate.startsWith(`${path}/`)
+
+    const index = tabs.value.findIndex((tab) => inside(tab.path))
+    if (index < 0) return
+
+    const rest = tabs.value.filter((tab) => !inside(tab.path))
+    tabs.value = rest
+    if (activePath.value && !inside(activePath.value)) return
+
+    activePath.value = rest[index]?.path ?? rest[index - 1]?.path
+  }
+
   async function deleteEntry(path: string) {
     busy.value = true
     try {
       await removeEntry(await getFileSystem(), path)
-      if (activePath.value === path || activePath.value?.startsWith(`${path}/`)) {
-        activePath.value = undefined
-        content.value = ''
-        savedContent.value = ''
-      }
+      closeFilesUnder(path)
       await reload()
       clearError()
     } catch (error) {
@@ -298,30 +368,30 @@ export function useAgentWorkspace() {
       expanded.value = [...new Set([...expanded.value, ...ancestorsOf(change.path)])]
     }
 
-    if (activePath.value !== change.path) return
+    // 标签可能没打开也可能不是当前标签，按路径找而不是只看 activePath
+    const tab = tabs.value.find((item) => item.path === change.path)
+    if (!tab) return
 
     if (change.after === '') {
-      // 文件被删了，留在编辑器里会让人以为还能保存
-      activePath.value = undefined
-      content.value = ''
-      savedContent.value = ''
+      // 文件被删了，留在标签栏里会让人以为还能保存
+      closeFile(change.path)
       return
     }
 
     // 有未保存改动就保留用户的版本，但基线要跟着走：
     // 否则 dirty 会一直是 false，保存时反而把 agent 写的内容又盖回去
-    const hadLocalEdits = dirty.value
-    savedContent.value = change.after
-    if (!hadLocalEdits) content.value = change.after
+    const hadLocalEdits = tab.content !== tab.saved
+    tab.saved = change.after
+    if (!hadLocalEdits) tab.content = change.after
   }
 
   return {
     nodes,
     expanded,
+    tabs,
     activePath,
     activeName,
     content,
-    savedContent,
     dirty,
     language,
     busy,
@@ -331,6 +401,8 @@ export function useAgentWorkspace() {
     reset,
     reload,
     openFile,
+    closeFile,
+    togglePin,
     saveFile,
     createEntry,
     moveEntry,

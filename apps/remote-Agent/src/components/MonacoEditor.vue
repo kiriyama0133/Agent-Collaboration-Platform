@@ -58,6 +58,8 @@ onMounted(() => {
     tabSize: 2,
     renderWhitespace: 'selection',
     padding: { top: 12, bottom: 12 },
+    // Monaco 自己渲染滚动条，CSS 覆盖不到，只能靠选项收窄（默认 14）
+    scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },
   })
 
   editor.onDidChangeModelContent(() => {

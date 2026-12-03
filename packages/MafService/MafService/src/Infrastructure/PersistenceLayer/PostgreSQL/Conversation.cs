@@ -20,7 +20,7 @@ public class Conversation : Domain.Conversations.Conversation
         var now = DateTime.UtcNow;
         Id = id.HasValue && id.Value != Guid.Empty ? id.Value : Guid.NewGuid();
         Title = string.IsNullOrWhiteSpace(title) ? "New Conversation" : title.Trim();
-        AgentId = string.IsNullOrWhiteSpace(agentId) ? "maf-assistant" : agentId.Trim();
+        AgentId = string.IsNullOrWhiteSpace(agentId) ? ConversationAgents.Default : agentId.Trim();
         ModelId = string.IsNullOrWhiteSpace(modelId) ? "default" : modelId.Trim();
         UserId = userId;
         TenantId = tenantId;

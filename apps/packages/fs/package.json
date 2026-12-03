@@ -7,6 +7,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./bridge": "./src/bridge/index.ts",
     "./opfs": "./src/opfs/index.ts",
     "./tools": "./src/tools/index.ts",
     "./archive": "./src/archive/index.ts"
@@ -16,6 +17,7 @@
     "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src"
   },
   "dependencies": {
+    "@agent/platform": "workspace:*",
     "@cogineai/mafs-browser": "0.1.0-alpha.0"
   },
   "devDependencies": {

@@ -9,7 +9,14 @@ public sealed class StartChatTurnInput : IInputType
     public string Prompt { get; }
     public int HistoryWindow { get; }
 
-    public StartChatTurnInput(Guid conversationId, string? prompt, int historyWindow = 40)
+    /// <summary>随这条提问一起发来的图片。没有图片时是空数组，不是 null</summary>
+    public IReadOnlyList<ChatAttachment> Attachments { get; }
+
+    public StartChatTurnInput(
+        Guid conversationId,
+        string? prompt,
+        int historyWindow = 40,
+        IReadOnlyList<ChatAttachment>? attachments = null)
     {
         if (conversationId == Guid.Empty)
         {
@@ -29,5 +36,6 @@ public sealed class StartChatTurnInput : IInputType
         ConversationId = conversationId;
         Prompt = prompt.Trim();
         HistoryWindow = historyWindow;
+        Attachments = ChatAttachments.Accept(attachments, nameof(attachments));
     }
 }

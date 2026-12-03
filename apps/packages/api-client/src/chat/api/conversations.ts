@@ -1,6 +1,7 @@
 import type { HubConnection, IStreamResult } from '@microsoft/signalr'
 import { apiConfig } from '../../config'
 import { buildHubConnection } from '../../signalr/hub'
+import type { ChatAttachmentDto } from '../model/attachment'
 import type { ChatStreamEvent } from '../model/chatStreamEvent'
 import type { ConversationDto, ConversationMessageDto } from '../model/conversation'
 
@@ -120,24 +121,40 @@ export function registerClientTools(
 /**
  * 回填一次前端工具的执行结果。callId 必须用流里 tool_call 事件给的那个，
  * 换一个后端就配不上对，下一轮会直接 400。
+ * `attachments` 是工具产出的图片（截图）：工具结果本身只有文本，图片由后端补成一条
+ * 带 image content 的用户消息，模型才真的看得见。
  * 返回 false 表示服务端已经不认这次调用（重连换了连接、turn 被取消或超时），结果被丢弃。
  */
 export function submitToolResult(
   connection: HubConnection,
   callId: string,
   result: string,
-  failed = false
+  failed = false,
+  attachments: readonly ChatAttachmentDto[] = []
 ): Promise<boolean> {
-  return connection.invoke<boolean>(HubMethods.submitToolResult, callId, result, failed)
+  return connection.invoke<boolean>(HubMethods.submitToolResult, callId, result, failed, attachments)
 }
 
-/** 服务端推的是结构化事件流（thought / message_delta / tool_call ...），不是纯文本 */
+/**
+ * 服务端推的是结构化事件流（thought / message_delta / tool_call ...），不是纯文本。
+ * `maxRounds` 是这一轮允许模型往返几轮：由前端按本机设置给，服务端会再夹一次。
+ * `attachments` 是随这条提问一起发的图片（粘贴 / 截图）。
+ * 不用 undefined 省略——SignalR 的实参个数必须与 hub 方法一一对应，缺一个就调不通。
+ */
 export async function* streamChat(
   connection: HubConnection,
   conversationId: string,
-  prompt: string
+  prompt: string,
+  maxRounds: number | null = null,
+  attachments: readonly ChatAttachmentDto[] = []
 ): AsyncGenerator<ChatStreamEvent> {
-  const stream = connection.stream<ChatStreamEvent>(HubMethods.streamChat, conversationId, prompt)
+  const stream = connection.stream<ChatStreamEvent>(
+    HubMethods.streamChat,
+    conversationId,
+    prompt,
+    maxRounds,
+    attachments
+  )
   yield* fromStreamResult(stream)
 }
 

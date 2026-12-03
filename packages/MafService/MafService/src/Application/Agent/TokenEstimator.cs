@@ -12,6 +12,10 @@ public static class TokenEstimator
     private const int PerMessageOverhead = 4;
     private const int CharsPerToken = 3;
 
+    // 图片按字节估不准：一张 1280px 截图在各家端点大概 1000~1600 token。
+    // 这里估 0 的话预算闸对带图的消息就是形同虚设
+    private const int TokensPerImage = 1_200;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public static int Estimate(IEnumerable<ChatMessage> messages) => messages.Sum(Estimate);
@@ -28,6 +32,7 @@ public static class TokenEstimator
                 TextReasoningContent reasoning => EstimateText(reasoning.Text),
                 FunctionCallContent call => EstimateText(call.Name) + EstimateText(JsonSerializer.Serialize(call.Arguments, JsonOptions)),
                 FunctionResultContent result => EstimateText(result.Result?.ToString()),
+                DataContent data => data.HasTopLevelMediaType("image") ? TokensPerImage : 0,
                 _ => 0
             };
         }

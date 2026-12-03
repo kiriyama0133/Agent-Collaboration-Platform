@@ -1,0 +1,57 @@
+import { app, BrowserWindow } from 'electron'
+import { electronApp, optimizer } from '@electron-toolkit/utils'
+import { openDatabase } from './db'
+import { createFileSystemBackend, createShellBackend } from './file-system'
+import { registerIpcHandlers, trackWindowState } from './ipc'
+import { createProjectHandler } from './projects'
+import { openSettings } from './settings'
+import { closeStaticServer, createMainWindow } from './window'
+
+let mainWindow: BrowserWindow | null = null
+
+async function openMainWindow(): Promise<void> {
+  mainWindow = await createMainWindow()
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+async function bootstrap(): Promise<void> {
+  electronApp.setAppUserModelId('com.agent.desktop')
+
+  const db = openDatabase()
+
+  // 必须在 runner 起来之前读库：内存里的初值是默认值，晚读一步会让第一条命令用错边界
+  const settings = await openSettings(db)
+
+  const backend = await createFileSystemBackend(db)
+  const shell = createShellBackend(db, settings, (event) => {
+    // 命令跑在别的窗口上也照推：渲染进程按 sessionId 自己筛
+    mainWindow?.webContents.send('agent:shell:output', event)
+  })
+
+  registerIpcHandlers(backend, shell, createProjectHandler(db, () => mainWindow), settings)
+
+  app.on('browser-window-created', (_, window) => {
+    optimizer.watchWindowShortcuts(window)
+    trackWindowState(window)
+  })
+
+  await openMainWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) void openMainWindow()
+  })
+}
+
+app.whenReady().then(bootstrap, (error: unknown) => {
+  console.error('Failed to start the desktop shell', error)
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('will-quit', () => {
+  void closeStaticServer()
+})

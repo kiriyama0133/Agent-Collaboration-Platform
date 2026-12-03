@@ -45,4 +45,25 @@ public static class ConversationContent
 
         return null;
     }
+
+    // 图片只存元信息（name / mediaType / size），字节不落库；重开会话时前端只能显示占位
+    public static JsonElement? ExtractAttachments(string contentJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(contentJson);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("attachments", out var attachments)
+                && attachments.ValueKind == JsonValueKind.Array)
+            {
+                return attachments.Clone();
+            }
+        }
+        catch (JsonException)
+        {
+            // 老数据没有这个字段
+        }
+
+        return null;
+    }
 }

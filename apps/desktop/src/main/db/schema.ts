@@ -1,0 +1,27 @@
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+/**
+ * 项目 = 用户自己选的一个本地文件夹。
+ * `path` 唯一：同一个文件夹重复选择时直接打开已有记录，不会建出两个指向同一处的项目。
+ */
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  path: text('path').notNull().unique(),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+})
+
+/**
+ * 本机设置：`key` 是分组名（`@agent/platform` 的 `SETTINGS_GROUPS`），`value` 是 JSON。
+ * 分组存而不是一组字段一列——新增一类配置是新增一个分组，不用改表。
+ * 本地文件只有这台机器能读，所以偏好、以及将来的凭据都可以放这里。
+ */
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+})
+
+export type ProjectRow = typeof projects.$inferSelect
+export type SettingRow = typeof settings.$inferSelect

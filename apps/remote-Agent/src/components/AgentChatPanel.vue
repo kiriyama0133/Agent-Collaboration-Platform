@@ -20,12 +20,13 @@ import type { AgentPrompt } from '../services/agentTurn'
 import type { AgentMessage } from '../stores/agentChatStore'
 import { useAgentChatStore } from '../stores/agentChatStore'
 import ChatComposer from './chat/ChatComposer.vue'
+import AttachmentPreview from './chat/AttachmentPreview.vue'
 import AgentTrace from './trace/AgentTrace.vue'
 import '../services/markdown'
 
 const props = defineProps<{ filePath?: string; fileName?: string; theme?: 'light' | 'dark' }>()
 
-const emit = defineEmits<{ fileChanged: [change: AgentFileChange] }>()
+const emit = defineEmits<{ fileChanged: [change: AgentFileChange]; workspaceChanged: [] }>()
 
 const { t } = useI18n()
 const store = useAgentChatStore()
@@ -71,8 +72,11 @@ function onHistorySelect(value: string) {
 }
 
 function onSubmit(prompt: AgentPrompt) {
-  void store.send(prompt, { filePath: props.filePath, fileName: props.fileName }, (change) =>
-    emit('fileChanged', change)
+  void store.send(
+    prompt,
+    { filePath: props.filePath, fileName: props.fileName },
+    (change) => emit('fileChanged', change),
+    () => emit('workspaceChanged')
   )
 }
 
@@ -153,7 +157,16 @@ function nameOf(path: string) {
       <template #default="{ item: message, index }">
         <div class="px-3 pb-4" :class="index === 0 ? 'pt-3' : ''">
           <div v-if="message.role === 'user'" class="flex flex-col items-end gap-1">
+            <div v-if="message.attachments?.length" class="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+              <AttachmentPreview
+                v-for="(attachment, index) in message.attachments"
+                :key="`${attachment.name}-${index}`"
+                :attachment="attachment"
+                size="md"
+              />
+            </div>
             <div
+              v-if="message.content"
               class="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-3 py-1.5 text-[13px] leading-relaxed text-primary-foreground shadow-xs"
             >
               {{ message.content }}

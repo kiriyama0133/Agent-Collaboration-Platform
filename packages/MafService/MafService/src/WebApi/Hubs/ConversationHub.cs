@@ -100,7 +100,8 @@ public sealed class ConversationHub(
                     ConversationContent.ExtractText(item.ContentJson),
                     ConversationContent.ExtractSteps(item.ContentJson),
                     ToUsage(item),
-                    item.CreatedAt))
+                    item.CreatedAt,
+                    ConversationContent.ExtractAttachments(item.ContentJson)))
                 .ToList();
         }
         catch (Exception exception) when (!IsClientAbort(exception))
@@ -144,7 +145,13 @@ public sealed class ConversationHub(
     }
 
     // 服务端到客户端流：ChannelReader<ChatStreamEvent> 会被 SignalR 拆成 StreamItem 逐个下发
-    public ChannelReader<ChatStreamEvent> StreamChat(Guid conversationId, string prompt)
+    // maxRounds 由前端按本机设置给（只对 agent 归属生效），null 表示用策略默认值
+    // attachments 是这条提问带的图片（粘贴 / 截图），只在内存里活到本轮结束
+    public ChannelReader<ChatStreamEvent> StreamChat(
+        Guid conversationId,
+        string prompt,
+        int? maxRounds,
+        ChatAttachment[]? attachments)
     {
         // 有界小容量：模型产出快于网络时反压上游，避免整段回复堆在内存里
         var channel = Channel.CreateBounded<ChatStreamEvent>(new BoundedChannelOptions(64)
@@ -159,6 +166,8 @@ public sealed class ConversationHub(
             channel.Writer,
             conversationId,
             prompt,
+            attachments ?? [],
+            maxRounds,
             Context.ConnectionId,
             Context.ConnectionAborted);
 
@@ -180,9 +189,14 @@ public sealed class ConversationHub(
     /// 结果是陈旧回填。抛出去会把一次正常的竞态升级成用户可见的故障，而调用方本来也无事可做。
     /// </para>
     /// </summary>
-    public bool SubmitToolResult(string callId, string? result, bool failed)
+    public bool SubmitToolResult(string callId, string? result, bool failed, ChatAttachment[]? attachments)
     {
-        var accepted = _clientToolBroker.TryComplete(Context.ConnectionId, callId, result ?? string.Empty, failed);
+        var accepted = _clientToolBroker.TryComplete(
+            Context.ConnectionId,
+            callId,
+            result ?? string.Empty,
+            failed,
+            attachments);
 
         if (!accepted)
         {
@@ -199,12 +213,14 @@ public sealed class ConversationHub(
         ChannelWriter<ChatStreamEvent> writer,
         Guid conversationId,
         string prompt,
+        IReadOnlyList<ChatAttachment> attachments,
+        int? maxRounds,
         string connectionId,
         CancellationToken cancellationToken)
     {
         try
         {
-            await _mediator.Send(new StartChatTurnInput(conversationId, prompt, HistoryWindow), cancellationToken);
+            await _mediator.Send(new StartChatTurnInput(conversationId, prompt, HistoryWindow, attachments), cancellationToken);
             var turn = _presenter.ChatTurn ?? throw new HubException(_presenter.ErrorMessage ?? "无法准备本轮对话");
 
             await foreach (var streamEvent in _turnRunner.RunAsync(
@@ -213,6 +229,7 @@ public sealed class ConversationHub(
                 turn.ModelId,
                 turn.Messages,
                 connectionId,
+                maxRounds,
                 cancellationToken))
             {
                 await writer.WriteAsync(streamEvent, cancellationToken);

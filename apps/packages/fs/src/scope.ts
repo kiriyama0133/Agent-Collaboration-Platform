@@ -16,6 +16,7 @@ export function scopeFileSystem(base: FileSystem, prefix: string): FileSystem {
 
   return {
     readdir: (path) => base.readdir(at(path)),
+    readdirEntries: (path) => base.readdirEntries(at(path)),
     isDir: (path) => base.isDir(at(path)),
     exists: (path) => base.exists(at(path)),
     readText: (path) => base.readText(at(path)),

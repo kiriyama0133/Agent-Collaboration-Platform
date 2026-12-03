@@ -1,0 +1,37 @@
+﻿
+> AgentWebApplication@1.0.0 build:desktop E:\AgentWebApplication
+> pnpm --filter remote-chat build:desktop && pnpm --filter remote-agent build:desktop && pnpm --filter host-app build:desktop
+
+
+> remote-chat@0.1.0 build:desktop E:\AgentWebApplication\apps\remote-Chat
+> vite build --mode desktop
+
+[36mvite v6.4.6 [32mbuilding for desktop...[36m[39m
+transforming...
+node.exe : [33m../../node_modules/.pnpm/@microsoft+signalr@8.0.29/node_modules
+/@microsoft/signalr/dist/esm/Utils.js (189:0): A comment
+At E:\emsdk\node\22.16.0_64bit\bin\pnpm.ps1:16 char:5
++     & "$basedir/node$exe"  "$basedir/node_modules/pnpm/bin/pnpm.cjs"  ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([33m../../node...9:0): A comment 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+"/*#__PURE__*/"
+
+in "../../node_modules/.pnpm/@microsoft+signalr@8.0.29/node_modules/@microsoft/
+signalr/dist/esm/Utils.js" contains an annotation that Rollup cannot interpret 
+due to the position of the comment. The comment will be removed to avoid 
+issues.[39m
+[33m../../node_modules/.pnpm/@microsoft+signalr@8.0.29/node_modules/@microsoft
+/signalr/dist/esm/Utils.js (207:0): A comment
+
+"/*#__PURE__*/"
+
+in "../../node_modules/.pnpm/@microsoft+signalr@8.0.29/node_modules/@microsoft/
+signalr/dist/esm/Utils.js" contains an annotation that Rollup cannot interpret 
+due to the position of the comment. The comment will be removed to avoid 
+issues.[39m
+[32m鉁?[39m 3214 modules transformed.
+

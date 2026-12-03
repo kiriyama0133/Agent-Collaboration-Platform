@@ -16,6 +16,7 @@
     "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src"
   },
   "dependencies": {
+    "@agent/platform": "workspace:*",
     "@ark-ui/vue": "^5.10.0",
     "@vueuse/core": "^15.1.0",
     "class-variance-authority": "^0.7.1",

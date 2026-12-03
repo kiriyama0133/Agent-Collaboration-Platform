@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ArkPopover } from '@agent/design-system'
+import type { ChatAttachmentDto } from '@agent/api-client'
+import { ArkPopover, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { AtSign, FileText, SendHorizontal, X } from 'lucide-vue-next'
 import { matchMentions, useFileMentions, type MentionFile } from '../../composables/useFileMentions'
+import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import type { AgentPrompt } from '../../services/agentTurn'
+import AttachmentPreview from './AttachmentPreview.vue'
 import MentionMenu from './MentionMenu.vue'
 
 const props = withDefaults(defineProps<{ disabled?: boolean; placeholder?: string }>(), { disabled: false })
@@ -15,6 +18,7 @@ const { files, loading, ensure, invalidate } = useFileMentions()
 
 const draft = ref('')
 const references = ref<MentionFile[]>([])
+const attachments = ref<ChatAttachmentDto[]>([])
 const textarea = ref<HTMLTextAreaElement>()
 
 const menuOpen = ref(false)
@@ -25,7 +29,9 @@ const active = ref(0)
 const positioning = { placement: 'top-start' as const, gutter: 6, sameWidth: true }
 
 const matches = computed(() => matchMentions(files.value, query.value))
-const canSend = computed(() => !props.disabled && draft.value.trim().length > 0)
+const canSend = computed(
+  () => !props.disabled && (draft.value.trim().length > 0 || attachments.value.length > 0)
+)
 
 /** 本次补全要替换的 `@` 位置；-1 表示没有正在编辑的 token */
 let tokenStart = -1
@@ -125,6 +131,69 @@ function removeReference(path: string) {
   textarea.value?.focus()
 }
 
+function removeAttachment(index: number) {
+  attachments.value = attachments.value.filter((_, current) => current !== index)
+}
+
+/** 只收图片：从浏览器拖一段文字或 HTML 进来，input 框自己能处理 */
+function imageFiles(data: DataTransfer | null): File[] {
+  if (!data) return []
+
+  return [...data.items]
+    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null)
+}
+
+async function addImages(images: File[]) {
+  const room = MAX_ATTACHMENTS - attachments.value.length
+  if (room <= 0) {
+    toaster.create({ type: 'warning', title: t('agent.chat.attachment.limit', { count: MAX_ATTACHMENTS }) })
+    return
+  }
+
+  if (images.length > room) {
+    toaster.create({ type: 'warning', title: t('agent.chat.attachment.limit', { count: MAX_ATTACHMENTS }) })
+  }
+
+  for (const image of images.slice(0, room)) {
+    try {
+      // 串行：一张截图解码 + 重编码要几十毫秒，并行处理反而卡住输入
+      // eslint-disable-next-line no-await-in-loop
+      attachments.value.push(await fileToAttachment(image))
+    } catch {
+      toaster.create({ type: 'error', title: t('agent.chat.attachment.failed'), description: image.name })
+    }
+  }
+}
+
+/** 粘贴图片：浏览器默认会把它当成一段 HTML/文件名塞进 textarea，必须拦下来 */
+function onPaste(event: ClipboardEvent) {
+  if (props.disabled) return
+
+  const images = imageFiles(event.clipboardData)
+  if (images.length === 0) return
+
+  event.preventDefault()
+  void addImages(images)
+}
+
+function onDragOver(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+}
+
+function onDrop(event: DragEvent) {
+  if (props.disabled) return
+
+  const images = imageFiles(event.dataTransfer)
+  if (images.length === 0) return
+
+  // 不拦默认行为的话浏览器会直接打开这张图，整个应用被顶掉
+  event.preventDefault()
+  void addImages(images)
+}
+
 /** 工具栏按钮：在光标处插一个 `@` 再把菜单打开，和手打 `@` 走同一条路径 */
 function insertMention() {
   const element = textarea.value
@@ -150,11 +219,18 @@ function insertMention() {
 
 function submit() {
   const text = draft.value.trim()
-  if (!text || props.disabled) return
+  if (props.disabled) return
+  // 只发图片是合法的：正文为空时后端会收到一句占位说明
+  if (!text && attachments.value.length === 0) return
 
-  emit('submit', { text, references: references.value.map((file) => file.path) })
+  emit('submit', {
+    text,
+    references: references.value.map((file) => file.path),
+    attachments: attachments.value,
+  })
   draft.value = ''
   references.value = []
+  attachments.value = []
   close()
   void nextTick(autoGrow)
 }
@@ -226,7 +302,20 @@ onMounted(autoGrow)
       <ArkPopover.Anchor as-child>
         <div
           class="rounded-2xl border border-border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/50 focus-within:shadow-md focus-within:ring-2 focus-within:ring-ring/15"
+          @paste="onPaste"
+          @dragover="onDragOver"
+          @drop="onDrop"
         >
+          <div v-if="attachments.length > 0" class="flex flex-wrap gap-1.5 px-2 pt-2">
+            <AttachmentPreview
+              v-for="(attachment, index) in attachments"
+              :key="`${attachment.name}-${index}`"
+              :attachment="attachment"
+              removable
+              @remove="removeAttachment(index)"
+            />
+          </div>
+
           <div v-if="references.length > 0" class="flex flex-wrap gap-1 px-2 pt-2">
             <span
               v-for="file in references"

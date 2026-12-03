@@ -5,9 +5,22 @@
  * （OPFS 里的子目录、主进程的工作区根目录……），调用方不需要知道。
  * 所有失败都归一成 `FileSystemError`，调用方只按 `code` 分支。
  */
+
+export type FileEntryType = 'file' | 'directory'
+
+export interface FileEntry {
+  name: string
+  type: FileEntryType
+}
+
 export interface FileSystem {
   /** 列出目录下的直接子项名字，不含 `.` / `..` */
   readdir(path: string): Promise<string[]>
+  /**
+   * 名字与类型一起返回。遍历目录的场景必须走这个：桌面端一次跨进程往返就够，
+   * 而 `readdir` + 每个子项一次 `isDir` 是 N+1 次，几千个文件就是一堵 IPC 墙。
+   */
+  readdirEntries(path: string): Promise<FileEntry[]>
   isDir(path: string): Promise<boolean>
   exists(path: string): Promise<boolean>
   readText(path: string): Promise<string>

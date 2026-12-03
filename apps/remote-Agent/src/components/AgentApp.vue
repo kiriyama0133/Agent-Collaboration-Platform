@@ -15,6 +15,7 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-vue-next'
@@ -22,7 +23,10 @@ import { useAgentWorkspace } from '../composables/useAgentWorkspace'
 import { useWorkspaceExport } from '../composables/useWorkspaceExport'
 import { useAgentChatStore } from '../stores/agentChatStore'
 import { useAgentProjectStore } from '../stores/agentProjectStore'
+import { useAgentTerminalStore } from '../stores/agentTerminalStore'
 import AgentChatPanel from './AgentChatPanel.vue'
+import AgentTerminalDrawer from './AgentTerminalDrawer.vue'
+import EditorTabs from './EditorTabs.vue'
 import '../bootstrap'
 
 /**
@@ -65,9 +69,18 @@ const projectStore = useAgentProjectStore()
 const chatStore = useAgentChatStore()
 const { hasProject, current: currentProject } = storeToRefs(projectStore)
 
-/** 导出能力由平台给出，不靠「是不是浏览器」的猜测；桌面端将来走原生保存框 */
+/** 导出能力由平台给出，不靠「是不是浏览器」的猜测；桌面端文件本来就在磁盘上，没有导出 */
 const runtime = detectRuntime()
+const isDesktop = runtime.capabilities.storage === 'native'
 const { exporting, exportWorkspace } = useWorkspaceExport()
+
+/** 终端面板：命令记录在 store 里，开关面板不影响正在跑的命令 */
+const terminal = useAgentTerminalStore()
+const terminalOpen = ref(false)
+const terminalUnread = computed(() => terminal.sessions.some((session) => session.unread))
+
+// 面板打开过就算已读：新输出不再点亮按钮上的圆点
+watch(terminalOpen, (value) => terminal.setVisible(value), { immediate: true })
 
 function exportArchive() {
   void exportWorkspace(currentProject.value?.name ?? 'workspace')
@@ -76,6 +89,7 @@ function exportArchive() {
 const {
   nodes,
   expanded,
+  tabs,
   activePath,
   activeName,
   content,
@@ -88,6 +102,8 @@ const {
   reset,
   reload,
   openFile,
+  closeFile,
+  togglePin,
   saveFile,
   createEntry,
   moveEntry,
@@ -105,12 +121,15 @@ const projectName = ref('')
 const creatingProject = ref(false)
 
 async function createProject() {
-  const name = projectName.value.trim()
-  if (!name || creatingProject.value) return
+  if (creatingProject.value) return
+
+  // 桌面端没有"起名字"这一步：弹目录选择框，名字取文件夹名
+  const name = isDesktop ? '' : projectName.value.trim()
+  if (!isDesktop && !name) return
 
   creatingProject.value = true
   try {
-    // create() 内部会 open()，切换由下面的 watch 统一接管
+    // create() 内部会 open()，切换由下面的 watch 统一接管；返回 null 是用户取消了选择
     await projectStore.create(name)
     projectName.value = ''
   } finally {
@@ -128,8 +147,22 @@ const placeholder = computed(() =>
 async function onSelect(node: FileTreeNode) {
   selectedPath.value = node.path
   if (node.type !== 'file') return
-  if (dirty.value && !window.confirm(t('agent.confirm.discard'))) return
+  // 换文件不会丢改动：每个标签各自留着缓冲，所以这里不再问"要不要放弃"
   await openFile(node.path)
+}
+
+async function selectTab(path: string) {
+  selectedPath.value = path
+  await openFile(path)
+}
+
+/** 只问有未保存改动的那一个标签，磁盘还是没动 */
+function closeTab(path: string) {
+  const tab = tabs.value.find((item) => item.path === path)
+  if (tab && tab.content !== tab.saved && !window.confirm(t('agent.confirm.discard'))) return
+
+  closeFile(path)
+  selectedPath.value = activePath.value
 }
 
 function startCreate(kind: 'file' | 'directory') {
@@ -203,14 +236,26 @@ watch(
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
+  <!-- data-agent-root 是截图工具的默认取景框：截的是这个应用，不是宿主侧栏 -->
+  <div class="flex h-full min-h-0 w-full flex-col bg-background text-foreground" data-agent-root>
     <header class="flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-4">
       <FolderTree class="size-4 text-muted-foreground" />
       <span class="text-sm font-medium">{{ t('agent.title') }}</span>
-      <span class="hidden text-xs text-muted-foreground sm:inline">
-        {{ currentProject?.name ?? t('agent.subtitle') }}
+      <span v-if="currentProject" class="hidden text-xs text-muted-foreground sm:inline">
+        {{ currentProject.name }}
       </span>
       <div class="ms-auto flex items-center gap-1">
+        <Button v-if="runtime.capabilities.shell" variant="ghost" size="sm" @click="terminalOpen = true">
+          <Terminal class="size-3.5" />
+          {{ t('agent.terminal.open') }}
+          <span
+            v-if="terminal.running"
+            class="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-medium text-primary-foreground"
+          >
+            {{ terminal.running }}
+          </span>
+          <span v-else-if="terminalUnread" class="size-1.5 rounded-full bg-primary" />
+        </Button>
         <Button
           v-if="runtime.capabilities.workspaceExport === 'archive'"
           variant="ghost"
@@ -223,12 +268,14 @@ watch(
           <Download v-else class="size-3.5" />
           {{ t('agent.export.action') }}
         </Button>
-        <Button variant="ghost" size="sm" :disabled="busy" @click="reload">
+        <Button v-if="runtime.capabilities.workspaceRefresh" variant="ghost" size="sm" :disabled="busy" @click="reload">
           <RefreshCw class="size-3.5" />
           {{ t('agent.tree.refresh') }}
         </Button>
       </div>
     </header>
+
+    <AgentTerminalDrawer v-model:open="terminalOpen" />
 
     <div
       v-if="errorKey"
@@ -250,13 +297,19 @@ watch(
       <p class="max-w-sm text-center text-xs text-muted-foreground">{{ t('agent.project.emptyHint') }}</p>
       <div class="mt-1 flex w-80 items-center gap-1.5">
         <input
+          v-if="!isDesktop"
           v-model="projectName"
           :placeholder="t('agent.project.placeholder')"
           class="h-8 min-w-0 flex-1 rounded border border-input bg-background px-2 text-[13px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
           @keydown.enter.prevent="createProject"
         />
-        <Button size="sm" :disabled="!projectName.trim() || creatingProject" @click="createProject">
-          {{ t('agent.project.create') }}
+        <Button
+          size="sm"
+          class="flex-1"
+          :disabled="(!isDesktop && !projectName.trim()) || creatingProject"
+          @click="createProject"
+        >
+          {{ t(isDesktop ? 'agent.project.pick' : 'agent.project.create') }}
         </Button>
       </div>
     </div>
@@ -318,16 +371,16 @@ watch(
       <template #work>
         <SplitPane :panels="workPanels" :default-size="workDefaultSize" orientation="vertical">
           <template #editor>
-            <div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
-              <FileText class="size-3.5 shrink-0 text-muted-foreground" />
-              <span class="truncate text-[13px] text-foreground">{{ activeName || t('agent.editor.empty') }}</span>
-              <span
-                v-if="activePath && dirty"
-                class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-              >
-                {{ t('agent.editor.unsaved') }}
-              </span>
-              <div class="ms-auto flex items-center gap-1">
+            <!-- 标签条自己横向滚，保存/删除钉在右侧，再多标签也不会被挤走 -->
+            <div class="flex h-9 shrink-0 items-stretch border-b border-border">
+              <EditorTabs
+                :tabs="tabs"
+                :active-path="activePath"
+                @select="selectTab"
+                @close="closeTab"
+                @pin="togglePin"
+              />
+              <div class="flex shrink-0 items-center gap-1 border-s border-border/60 px-2">
                 <Button variant="ghost" size="sm" :disabled="!activePath || !dirty || busy" @click="save">
                   <Save class="size-3.5" />
                   {{ t('agent.editor.save') }}
@@ -365,6 +418,7 @@ watch(
               :file-name="activeName"
               :theme="theme"
               @file-changed="applyExternalChange"
+              @workspace-changed="reload"
             />
           </template>
         </SplitPane>

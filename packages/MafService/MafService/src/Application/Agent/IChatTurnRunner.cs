@@ -11,6 +11,9 @@ namespace MafService.Application.Agent;
 /// <c>agentId</c> 是会话的归属：只有该连接为同一归属上报的工具才会交给模型，
 /// 这样 Chat 与 Agent 即使共用连接，也不会互相拿到对方的工具。
 /// </para>
+/// <para>
+/// <c>maxRounds</c> 是前端按本机设置给的轮数上限，只对 Agent 归属生效（见 <see cref="TurnPolicy.For"/>）。
+/// </para>
 /// </summary>
 public interface IChatTurnRunner
 {
@@ -20,5 +23,6 @@ public interface IChatTurnRunner
         string modelId,
         IReadOnlyList<ChatTurnMessage> messages,
         string connectionId,
+        int? maxRounds = null,
         CancellationToken cancellationToken = default);
 }
