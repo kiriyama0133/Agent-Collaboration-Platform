@@ -26,6 +26,11 @@ export {
   type SettingsGroup,
 } from './settings'
 export type {
+  InstalledToolPluginDto,
+  PluginInstallResult,
+  PluginsBridge,
+} from './plugins'
+export type {
   RunCommandRequest,
   RunCommandResult,
   RunSshRequest,

@@ -22,6 +22,9 @@
   <Folder Name="/packages/MafService/MafService/src/Worker/">
     <Project Path="packages/MafService/MafService/src/Worker/MafService.Worker.csproj" />
   </Folder>
+  <Folder Name="/packages/MafService/MafService/src/Plugins/">
+    <Project Path="packages/MafService/MafService/src/Plugins/MafService.Mcp.AlibabaBailian/MafService.Mcp.AlibabaBailian.csproj" />
+  </Folder>
   <Folder Name="/Solution Items/">
     <File Path="AGENTS.md" />
     <File Path="README.md" />

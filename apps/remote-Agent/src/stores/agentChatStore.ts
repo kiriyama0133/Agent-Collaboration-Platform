@@ -6,7 +6,7 @@ import type {
   ConversationMessageDto,
   ChatTraceStepDto,
 } from '@agent/api-client'
-import type { AgentFileChange, AgentImage } from '@agent/fs/tools'
+import type { AgentFileChange, AgentImage } from '@agent/tools'
 import { streamAgentTurn, type AgentPrompt, type AgentTurnContext, type AgentTurnHandlers } from '../services/agentTurn'
 import { COMMAND_TOOL_NAME } from '../services/shellTools'
 import * as session from '../services/agentSession'

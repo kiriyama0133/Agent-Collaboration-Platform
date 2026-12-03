@@ -2,7 +2,7 @@ import { createDirectory, readTextFile, removeEntry, writeTextFile } from '../op
 import { isIgnoredName } from '../ignore'
 import { normalizePath } from '../paths'
 import { getFileSystem } from '../provider'
-import type { AgentTool, AgentToolOutcome } from './contract'
+import type { AgentTool, AgentToolOutcome } from '@agent/tools'
 
 // 目录可能有几千个文件，一次全吐给模型既贵又没用
 const MaxListedEntries = 200

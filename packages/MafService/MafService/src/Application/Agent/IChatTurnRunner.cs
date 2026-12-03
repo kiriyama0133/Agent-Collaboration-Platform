@@ -1,4 +1,5 @@
 using MafService.Application.Boundaries.Conversations;
+using MafService.Application.Mcp;
 
 namespace MafService.Application.Agent;
 
@@ -24,5 +25,6 @@ public interface IChatTurnRunner
         IReadOnlyList<ChatTurnMessage> messages,
         string connectionId,
         int? maxRounds = null,
+        IReadOnlyList<McpServerConfigDto>? mcpConfigs = null,
         CancellationToken cancellationToken = default);
 }

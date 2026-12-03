@@ -9,20 +9,25 @@
     ".": "./src/index.ts",
     "./styles.css": "./src/styles/globals.css",
     "./utils": "./src/lib/utils.ts",
-    "./diff-view": "./src/components/ui/diff-view/index.ts"
+    "./diff-view": "./src/components/ui/diff-view/index.ts",
+    "./markdown": "./src/components/ui/markdown/index.ts"
   },
   "scripts": {
     "typecheck": "vue-tsc --noEmit",
     "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src"
   },
   "dependencies": {
+    "@agent/locales": "workspace:*",
     "@agent/platform": "workspace:*",
     "@ark-ui/vue": "^5.10.0",
     "@vueuse/core": "^15.1.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "diff": "^9.0.0",
+    "katex": "^0.19.1",
     "lucide-vue-next": "^0.475.0",
+    "markstream-vue": "^2.0.33",
+    "stream-diffs": "^0.0.6",
     "tailwind-merge": "^3.0.1",
     "vue-diff-next": "^1.3.0"
   },

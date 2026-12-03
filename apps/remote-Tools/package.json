@@ -1,0 +1,37 @@
+{
+  "name": "remote-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:desktop": "vite build --mode desktop",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "oxlint -c ../../.oxlintrc.json --deny-warnings src"
+  },
+  "dependencies": {
+    "@agent/api-client": "workspace:*",
+    "@agent/app-state": "workspace:*",
+    "@agent/design-system": "workspace:*",
+    "@agent/locales": "workspace:*",
+    "@agent/platform": "workspace:*",
+    "@agent/tool-snapdom": "workspace:*",
+    "@agent/tools": "workspace:*",
+    "@kiriyama-agent/tool-sdk": "workspace:*",
+    "lucide-vue-next": "^0.475.0",
+    "pinia": "^3.0.1",
+    "vue": "^3.5.13",
+    "vue-i18n": "^11.1.2"
+  },
+  "devDependencies": {
+    "@module-federation/vite": "^1.2.10",
+    "@tailwindcss/vite": "^4.0.9",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "tailwindcss": "^4.0.9",
+    "typescript": "~5.7.3",
+    "vite": "^6.2.0",
+    "vue-tsc": "^2.2.4"
+  }
+}

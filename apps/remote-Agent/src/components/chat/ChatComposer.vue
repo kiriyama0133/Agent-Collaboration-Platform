@@ -289,7 +289,7 @@ onMounted(autoGrow)
 </script>
 
 <template>
-  <form class="px-2.5 pb-2.5 pt-1" @submit.prevent="submit">
+  <form class="shrink-0 px-2.5 pb-2.5 pt-1" @submit.prevent="submit">
     <ArkPopover.Root
       :open="menuOpen"
       :auto-focus="false"

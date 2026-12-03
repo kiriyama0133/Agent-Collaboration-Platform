@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import MarkdownRender from 'markstream-vue'
-import { Button, Skeleton, Toaster, VirtualList } from '@agent/design-system'
+import { AgentTrace, Button, Skeleton, VirtualList } from '@agent/design-system'
+import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
 import { AlertCircle, MessageSquare, Send } from 'lucide-vue-next'
 import { globalStore } from '@agent/app-state'
-import '../services/markdown'
 import type { ChatMessage } from '../stores/chatStore'
 import { useChatSession } from '../composables/useChatSession'
 import { useConversationSync } from '../composables/useConversationSync'
-import AgentTrace from './trace/AgentTrace.vue'
 import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
@@ -139,7 +137,5 @@ const keyOfMessage = (message: ChatMessage) => message.id
         </Button>
       </div>
     </form>
-
-    <Toaster />
   </div>
 </template>

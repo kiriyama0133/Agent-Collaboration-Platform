@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using MafService.Application.Agent;
 using MafService.Application.Boundaries.Conversations;
 using MafService.Application.Interfaces;
+using MafService.Application.Mcp;
 using MafService.Application.Repositories;
 using MafService.Domain.Conversations;
 using MafService.WebApi.Errors;
@@ -23,6 +24,7 @@ public sealed class ConversationHub(
     IConversationReadRepository conversationReadRepository,
     IChatTurnRunner turnRunner,
     IClientToolBroker clientToolBroker,
+    IMcpPluginRegistry mcpPluginRegistry,
     ConversationHubPresenter presenter,
     ILogger<ConversationHub> logger) : Hub
 {
@@ -33,6 +35,7 @@ public sealed class ConversationHub(
     private readonly IConversationReadRepository _conversationReadRepository = conversationReadRepository ?? throw new ArgumentNullException(nameof(conversationReadRepository));
     private readonly IChatTurnRunner _turnRunner = turnRunner ?? throw new ArgumentNullException(nameof(turnRunner));
     private readonly IClientToolBroker _clientToolBroker = clientToolBroker ?? throw new ArgumentNullException(nameof(clientToolBroker));
+    private readonly IMcpPluginRegistry _mcpPluginRegistry = mcpPluginRegistry ?? throw new ArgumentNullException(nameof(mcpPluginRegistry));
     private readonly ConversationHubPresenter _presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
     private readonly ILogger<ConversationHub> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
@@ -144,14 +147,20 @@ public sealed class ConversationHub(
         return _presenter.Deleted is not null;
     }
 
+    /// <summary>返回启动时从 plugins/mcp 动态加载的全部 MCP 插件描述，供前端 remote-Tools 展示。</summary>
+    public IReadOnlyList<McpPluginDescriptor> GetMcpPlugins()
+        => _mcpPluginRegistry.Descriptors;
+
     // 服务端到客户端流：ChannelReader<ChatStreamEvent> 会被 SignalR 拆成 StreamItem 逐个下发
     // maxRounds 由前端按本机设置给（只对 agent 归属生效），null 表示用策略默认值
     // attachments 是这条提问带的图片（粘贴 / 截图），只在内存里活到本轮结束
+    // mcpConfigs 是前端随本轮请求传入的临时 MCP 配置，不落库
     public ChannelReader<ChatStreamEvent> StreamChat(
         Guid conversationId,
         string prompt,
         int? maxRounds,
-        ChatAttachment[]? attachments)
+        ChatAttachment[]? attachments,
+        McpServerConfigDto[]? mcpConfigs = null)
     {
         // 有界小容量：模型产出快于网络时反压上游，避免整段回复堆在内存里
         var channel = Channel.CreateBounded<ChatStreamEvent>(new BoundedChannelOptions(64)
@@ -167,6 +176,7 @@ public sealed class ConversationHub(
             conversationId,
             prompt,
             attachments ?? [],
+            mcpConfigs ?? [],
             maxRounds,
             Context.ConnectionId,
             Context.ConnectionAborted);
@@ -214,13 +224,14 @@ public sealed class ConversationHub(
         Guid conversationId,
         string prompt,
         IReadOnlyList<ChatAttachment> attachments,
+        IReadOnlyList<McpServerConfigDto> mcpConfigs,
         int? maxRounds,
         string connectionId,
         CancellationToken cancellationToken)
     {
         try
         {
-            await _mediator.Send(new StartChatTurnInput(conversationId, prompt, HistoryWindow, attachments), cancellationToken);
+            await _mediator.Send(new StartChatTurnInput(conversationId, prompt, HistoryWindow, attachments, mcpConfigs), cancellationToken);
             var turn = _presenter.ChatTurn ?? throw new HubException(_presenter.ErrorMessage ?? "无法准备本轮对话");
 
             await foreach (var streamEvent in _turnRunner.RunAsync(
@@ -230,6 +241,7 @@ public sealed class ConversationHub(
                 turn.Messages,
                 connectionId,
                 maxRounds,
+                mcpConfigs,
                 cancellationToken))
             {
                 await writer.WriteAsync(streamEvent, cancellationToken);

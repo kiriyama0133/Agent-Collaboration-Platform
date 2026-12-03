@@ -16,6 +16,7 @@ const HubMethods = {
   streamChat: 'StreamChat',
   registerClientTools: 'RegisterClientTools',
   submitToolResult: 'SubmitToolResult',
+  getMcpPlugins: 'GetMcpPlugins',
 } as const
 
 const HubEvents = {
@@ -135,10 +136,42 @@ export function submitToolResult(
   return connection.invoke<boolean>(HubMethods.submitToolResult, callId, result, failed, attachments)
 }
 
+/** 随本轮请求透传给后端的临时 MCP 配置（不落库） */
+export interface McpServerConfigWireDto {
+  name: string
+  transportType: string
+  endpointOrCommand: string
+  configValues?: Record<string, string>
+}
+
+export interface McpPluginConfigFieldDto {
+  key: string
+  label: string
+  required: boolean
+  secret: boolean
+  placeholder?: string | null
+  defaultValue?: string | null
+}
+
+export interface McpPluginDescriptorDto {
+  id: string
+  displayName: string
+  description: string
+  supportedTransports: string[]
+  defaultEndpoint?: string | null
+  configFields: McpPluginConfigFieldDto[]
+}
+
+/** 读取后端启动时从 plugins/mcp/*.dll 动态加载的 MCP 插件清单 */
+export function fetchMcpPlugins(connection: HubConnection): Promise<McpPluginDescriptorDto[]> {
+  return connection.invoke<McpPluginDescriptorDto[]>(HubMethods.getMcpPlugins)
+}
+
 /**
  * 服务端推的是结构化事件流（thought / message_delta / tool_call ...），不是纯文本。
  * `maxRounds` 是这一轮允许模型往返几轮：由前端按本机设置给，服务端会再夹一次。
  * `attachments` 是随这条提问一起发的图片（粘贴 / 截图）。
+ * `mcpConfigs` 是随本轮请求透传的临时 MCP 配置（不落库）。
  * 不用 undefined 省略——SignalR 的实参个数必须与 hub 方法一一对应，缺一个就调不通。
  */
 export async function* streamChat(
@@ -146,14 +179,16 @@ export async function* streamChat(
   conversationId: string,
   prompt: string,
   maxRounds: number | null = null,
-  attachments: readonly ChatAttachmentDto[] = []
+  attachments: readonly ChatAttachmentDto[] = [],
+  mcpConfigs: readonly McpServerConfigWireDto[] = []
 ): AsyncGenerator<ChatStreamEvent> {
   const stream = connection.stream<ChatStreamEvent>(
     HubMethods.streamChat,
     conversationId,
     prompt,
     maxRounds,
-    attachments
+    attachments,
+    mcpConfigs
   )
   yield* fromStreamResult(stream)
 }

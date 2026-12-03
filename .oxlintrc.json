@@ -85,6 +85,14 @@
           {
             "group": ["**/apps/remote-Chat/**", "**/remote-Chat/src/**"],
             "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Chat 子应用源码。宿主应用必须通过 @module-federation/vite 远程模块 (remote_chat/*) 加载。"
+          },
+          {
+            "group": ["**/apps/remote-Agent/**", "**/remote-Agent/src/**"],
+            "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Agent 子应用源码。宿主应用必须通过 @module-federation/vite 远程模块 (remote_agent/*) 加载。"
+          },
+          {
+            "group": ["**/apps/remote-Tools/**", "**/remote-Tools/src/**"],
+            "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Tools 子应用源码。宿主应用必须通过 @module-federation/vite 远程模块 (remote_tools/*) 加载。"
           }
         ]
       }
@@ -126,7 +134,7 @@
           },
           {
             "name": "useGlobalStore",
-            "message": "【全局状态单一数据源规范】严禁调用 useGlobalStore()！请直接导入宿主暴露的唯一实例：import globalStore from 'host_app/globalStore'。"
+            "message": "【全局状态单一数据源规范】严禁调用 useGlobalStore()！请直接从共享单例包导入全局状态：import { globalStore } from '@agent/app-state'。"
           }
         ],
         "no-restricted-properties": [
@@ -170,8 +178,7 @@
               },
               {
                 "name": "host_app/globalStore",
-                "importNames": ["useGlobalStore"],
-                "message": "【全局状态单一数据源规范】远程应用严禁导入 useGlobalStore()！请直接默认导入宿主暴露的实例：import globalStore from 'host_app/globalStore'。"
+                "message": "【全局状态单一数据源规范】严禁通过联邦模块 host_app/globalStore 导入全局状态！请从共享单例包导入：import { globalStore } from '@agent/app-state'。"
               }
             ],
             "patterns": [
@@ -182,6 +189,14 @@
               {
                 "group": ["**/apps/remote-Chat/**", "**/remote-Chat/src/**"],
                 "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Chat 子应用源码。请使用 Module Federation (remote_chat/*)。"
+              },
+              {
+                "group": ["**/apps/remote-Agent/**", "**/remote-Agent/src/**"],
+                "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Agent 子应用源码。请使用 Module Federation (remote_agent/*)。"
+              },
+              {
+                "group": ["**/apps/remote-Tools/**", "**/remote-Tools/src/**"],
+                "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Tools 子应用源码。请使用 Module Federation (remote_tools/*)。"
               }
             ]
           }
@@ -202,7 +217,7 @@
           "error",
           {
             "name": "useGlobalStore",
-            "message": "【全局状态单一数据源规范】远程应用严禁调用 useGlobalStore()！请直接导入宿主暴露的实例：import globalStore from 'host_app/globalStore'。"
+            "message": "【全局状态单一数据源规范】远程应用严禁调用 useGlobalStore()！请从共享单例包导入：import { globalStore } from '@agent/app-state'。"
           }
         ],
         "no-restricted-properties": "off"

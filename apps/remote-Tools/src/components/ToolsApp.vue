@@ -1,0 +1,644 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import {
+  Accordion,
+  ArkDialog,
+  Badge,
+  Button,
+  SearchInput,
+  Switch,
+  Tabs,
+  toaster,
+  type AccordionSection,
+  type TabItem,
+} from '@agent/design-system'
+import { useI18n } from '@agent/locales'
+import type { McpPluginDescriptorDto } from '@agent/api-client'
+import type { McpServerRecord } from '@agent/tools'
+import { AlertCircle, PackagePlus, Plug, Plus, Settings2, Trash2, Wrench, X } from 'lucide-vue-next'
+import {
+  useToolsCatalog,
+  type BuiltinPluginEntry,
+  type UpsertMcpPayload,
+} from '../composables/useToolsCatalog'
+import PluginConfigDialog from './PluginConfigDialog.vue'
+
+const { t } = useI18n()
+
+const activeTab = ref<'builtin' | 'mcp'>('builtin')
+const dialogOpen = ref(false)
+const dialogMode = ref<'builtin' | 'mcp'>('builtin')
+const activeBuiltin = ref<BuiltinPluginEntry | undefined>(undefined)
+const activeMcpPlugin = ref<McpPluginDescriptorDto | undefined>(undefined)
+const editingMcpRecord = ref<McpServerRecord | undefined>(undefined)
+
+// 拖拽安装遮罩与错误弹窗状态
+const dragDepth = ref(0)
+const isDraggingOver = computed(() => dragDepth.value > 0)
+const installErrorOpen = ref(false)
+const installErrorMessage = ref('')
+
+// 卸载/移除确认弹窗状态
+type PendingRemoveTarget =
+  | { kind: 'builtin'; id: string; name: string }
+  | { kind: 'mcp'; id: string; name: string }
+
+const confirmRemoveOpen = ref(false)
+const removingTool = ref(false)
+const pendingRemove = ref<PendingRemoveTarget | null>(null)
+
+const {
+  searchQuery,
+  installedBuiltin,
+  availableBuiltin,
+  installedMcp,
+  availablePlugins,
+  installDroppedFile,
+  saveBuiltinPlugin,
+  toggleBuiltinPlugin,
+  uninstallBuiltinPlugin,
+  upsertMcpServer,
+  toggleMcpServer,
+  removeMcpServer,
+} = useToolsCatalog()
+
+const tabItems = computed<TabItem[]>(() => [
+  { value: 'builtin', label: t('tools.tabs.builtin'), icon: Wrench },
+  { value: 'mcp', label: t('tools.tabs.mcp'), icon: Plug },
+])
+
+const builtinSections = computed<AccordionSection[]>(() => [
+  {
+    value: 'installed',
+    title: t('tools.groups.installed'),
+    description: t('tools.groups.installedDesc'),
+    badge: installedBuiltin.value.length,
+  },
+  {
+    value: 'available',
+    title: t('tools.groups.available'),
+    description: t('tools.groups.availableDesc'),
+    badge: availableBuiltin.value.length,
+  },
+])
+
+const mcpSections = computed<AccordionSection[]>(() => [
+  {
+    value: 'installed',
+    title: t('tools.groups.installed'),
+    description: t('tools.groups.installedDesc'),
+    badge: installedMcp.value.length,
+  },
+  {
+    value: 'available',
+    title: t('tools.groups.available'),
+    description: t('tools.groups.availableDesc'),
+    badge: availablePlugins.value.length,
+  },
+])
+
+function openEditBuiltin(entry: BuiltinPluginEntry) {
+  dialogMode.value = 'builtin'
+  activeBuiltin.value = entry
+  activeMcpPlugin.value = undefined
+  editingMcpRecord.value = undefined
+  dialogOpen.value = true
+}
+
+function openInstallMcpPlugin(plugin: McpPluginDescriptorDto) {
+  dialogMode.value = 'mcp'
+  activeBuiltin.value = undefined
+  editingMcpRecord.value = undefined
+  activeMcpPlugin.value = plugin
+  dialogOpen.value = true
+}
+
+function openCustomMcp() {
+  dialogMode.value = 'mcp'
+  activeBuiltin.value = undefined
+  editingMcpRecord.value = undefined
+  activeMcpPlugin.value = undefined
+  dialogOpen.value = true
+}
+
+function openEditMcp(record: McpServerRecord) {
+  dialogMode.value = 'mcp'
+  activeBuiltin.value = undefined
+  editingMcpRecord.value = record
+  activeMcpPlugin.value = availablePlugins.value.find((p) => p.id === record.pluginId)
+  dialogOpen.value = true
+}
+
+async function handleSaveBuiltin(
+  pluginId: string,
+  config: Record<string, string | number | boolean>
+) {
+  await saveBuiltinPlugin(pluginId, config, true)
+  dialogOpen.value = false
+  toaster.success({ title: t('tools.mcpForm.saved') })
+}
+
+function requestUninstallBuiltin(entry: BuiltinPluginEntry) {
+  pendingRemove.value = {
+    kind: 'builtin',
+    id: entry.manifest.id,
+    name: entry.manifest.name,
+  }
+  confirmRemoveOpen.value = true
+}
+
+function requestRemoveMcp(record: McpServerRecord) {
+  pendingRemove.value = {
+    kind: 'mcp',
+    id: record.id,
+    name: record.name,
+  }
+  confirmRemoveOpen.value = true
+}
+
+async function confirmRemove() {
+  const target = pendingRemove.value
+  if (!target || removingTool.value) return
+
+  removingTool.value = true
+  try {
+    if (target.kind === 'builtin') {
+      const result = await uninstallBuiltinPlugin(target.id)
+      confirmRemoveOpen.value = false
+      pendingRemove.value = null
+      if (result.ok) {
+        toaster.success({ title: t('tools.confirmRemove.success', { name: target.name }) })
+      } else {
+        toaster.error({
+          title: t('tools.confirmRemove.failed', { name: target.name }),
+          description: result.error,
+        })
+      }
+      return
+    }
+
+    const removed = removeMcpServer(target.id)
+    confirmRemoveOpen.value = false
+    pendingRemove.value = null
+    if (removed) {
+      toaster.success({ title: t('tools.confirmRemove.mcpSuccess', { name: target.name }) })
+    } else {
+      toaster.error({ title: t('tools.confirmRemove.failed', { name: target.name }) })
+    }
+  } finally {
+    removingTool.value = false
+  }
+}
+
+function hasFilePayload(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  if (!types) return false
+  return Array.from(types).includes('Files')
+}
+
+function handleDragEnter(event: DragEvent) {
+  if (!hasFilePayload(event)) return
+  dragDepth.value += 1
+}
+
+function handleDragOver(event: DragEvent) {
+  if (!hasFilePayload(event)) return
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+}
+
+function handleDragLeave(event: DragEvent) {
+  if (!hasFilePayload(event)) return
+  dragDepth.value = Math.max(0, dragDepth.value - 1)
+}
+
+async function handleDrop(event: DragEvent) {
+  dragDepth.value = 0
+  const file = event.dataTransfer?.files?.[0]
+  if (!file) return
+
+  const result = await installDroppedFile(file)
+  if (result.ok) {
+    activeTab.value = 'builtin'
+    toaster.success({
+      title: result.upgraded
+        ? t('tools.dropInstall.upgraded', {
+            name: result.plugin.manifest.name,
+            version: result.plugin.manifest.version,
+          })
+        : t('tools.dropInstall.installed', { name: result.plugin.manifest.name }),
+    })
+    return
+  }
+
+  installErrorMessage.value = result.error
+  installErrorOpen.value = true
+}
+
+function handleSaveMcp(payload: UpsertMcpPayload) {
+  const result = upsertMcpServer(payload)
+  if (!result.ok) {
+    toaster.error({ title: t('tools.mcpForm.invalidConfig'), description: result.error })
+    return
+  }
+
+  dialogOpen.value = false
+  toaster.success({ title: t('tools.mcpForm.saved') })
+}
+</script>
+
+<template>
+  <div
+    class="relative flex h-full w-full flex-col bg-background text-foreground"
+    @dragenter.prevent="handleDragEnter"
+    @dragover.prevent="handleDragOver"
+    @dragleave.prevent="handleDragLeave"
+    @drop.prevent="handleDrop"
+  >
+    <!-- 拖拽安装全窗口遮罩层 -->
+    <div
+      v-if="isDraggingOver"
+      class="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm"
+    >
+      <div
+        class="flex h-full w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-primary bg-primary/5 px-6 text-center"
+      >
+        <div class="flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+          <PackagePlus class="size-7" />
+        </div>
+        <p class="text-lg font-semibold tracking-tight text-foreground">
+          {{ t('tools.dropInstall.hint') }}
+        </p>
+        <p class="max-w-sm text-xs text-muted-foreground">
+          {{ t('tools.dropInstall.subhint') }}
+        </p>
+      </div>
+    </div>
+
+    <!-- 顶部栏 -->
+    <header class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
+      <div class="min-w-0">
+        <h1 class="text-base font-semibold tracking-tight">{{ t('tools.title') }}</h1>
+        <p class="mt-0.5 text-xs text-muted-foreground">{{ t('tools.subtitle') }}</p>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <SearchInput
+          v-model="searchQuery"
+          :placeholder="t('tools.searchPlaceholder')"
+          :debounce-ms="250"
+          class="w-64"
+        />
+
+        <Button v-if="activeTab === 'mcp'" size="sm" @click="openCustomMcp">
+          <Plus class="size-3.5" />
+          {{ t('tools.actions.addCustomMcp') }}
+        </Button>
+      </div>
+    </header>
+
+    <!-- Tab 切换 + 手风琴内容区 -->
+    <div class="flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-4">
+      <Tabs
+        :model-value="activeTab"
+        :items="tabItems"
+        variant="line"
+        @update:model-value="(val) => (activeTab = val as 'builtin' | 'mcp')"
+      />
+
+      <div class="min-h-0 flex-1 overflow-y-auto py-4">
+        <!-- 自有工具 Tab -->
+        <Accordion
+          v-if="activeTab === 'builtin'"
+          :items="builtinSections"
+          :default-value="['installed', 'available']"
+        >
+          <template #installed>
+            <p v-if="installedBuiltin.length === 0" class="py-3 text-center text-xs text-muted-foreground">
+              {{ searchQuery ? t('tools.emptySearch') : t('tools.emptyInstalled') }}
+            </p>
+            <div v-else class="grid gap-3 sm:grid-cols-2">
+              <div
+                v-for="entry in installedBuiltin"
+                :key="entry.manifest.id"
+                class="flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4"
+              >
+                <div class="flex items-start gap-3">
+                  <div
+                    class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/50"
+                  >
+                    <img
+                      v-if="entry.manifest.icon"
+                      :src="entry.manifest.icon"
+                      :alt="entry.manifest.name"
+                      class="size-6 object-contain"
+                    />
+                    <Wrench v-else class="size-5 text-primary" />
+                  </div>
+
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="truncate text-sm font-semibold text-foreground">{{ entry.manifest.name }}</span>
+                      <div class="flex shrink-0 items-center gap-1">
+                        <Badge variant="secondary">v{{ entry.manifest.version }}</Badge>
+                        <Badge variant="outline">{{ entry.manifest.runtime }}</Badge>
+                      </div>
+                    </div>
+                    <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {{ entry.manifest.description }}
+                    </p>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                  <span class="truncate font-mono text-[11px] text-muted-foreground">
+                    {{ entry.manifest.id }}
+                  </span>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <Switch
+                      :model-value="entry.enabled"
+                      :aria-label="entry.enabled ? t('tools.actions.enable') : t('tools.actions.disable')"
+                      @update:model-value="toggleBuiltinPlugin(entry.manifest.id)"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      class="h-8 w-8"
+                      :title="t('tools.actions.edit')"
+                      @click="openEditBuiltin(entry)"
+                    >
+                      <Settings2 class="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      class="h-8 w-8 text-destructive hover:text-destructive"
+                      :title="t('tools.actions.remove')"
+                      @click="requestUninstallBuiltin(entry)"
+                    >
+                      <Trash2 class="size-4" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <template #available>
+            <p v-if="availableBuiltin.length === 0" class="py-3 text-center text-xs text-muted-foreground">
+              {{ searchQuery ? t('tools.emptySearch') : t('tools.emptyAvailable') }}
+            </p>
+            <div v-else class="grid gap-3 sm:grid-cols-2">
+              <div
+                v-for="entry in availableBuiltin"
+                :key="entry.manifest.id"
+                class="flex flex-col justify-between gap-3 rounded-xl border border-dashed border-border bg-card/60 p-4"
+              >
+                <div class="flex items-start gap-3">
+                  <div
+                    class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/40"
+                  >
+                    <img
+                      v-if="entry.manifest.icon"
+                      :src="entry.manifest.icon"
+                      :alt="entry.manifest.name"
+                      class="size-6 object-contain"
+                    />
+                    <Wrench v-else class="size-5 text-muted-foreground" />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="truncate text-sm font-semibold text-foreground">{{ entry.manifest.name }}</span>
+                      <Badge variant="outline">{{ entry.manifest.runtime }}</Badge>
+                    </div>
+                    <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {{ entry.manifest.description }}
+                    </p>
+                  </div>
+                </div>
+
+                <div class="flex justify-end">
+                  <Button size="sm" @click="openEditBuiltin(entry)">
+                    <Plus class="size-3.5" />
+                    {{ t('tools.actions.install') }}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </Accordion>
+
+        <!-- MCP 工具 Tab -->
+        <Accordion
+          v-else
+          :items="mcpSections"
+          :default-value="['installed', 'available']"
+        >
+          <template #installed>
+            <p v-if="installedMcp.length === 0" class="py-3 text-center text-xs text-muted-foreground">
+              {{ searchQuery ? t('tools.emptySearch') : t('tools.emptyInstalled') }}
+            </p>
+            <div v-else class="space-y-2.5">
+              <div
+                v-for="record in installedMcp"
+                :key="record.id"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3"
+              >
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="truncate text-sm font-medium text-foreground">{{ record.name }}</span>
+                    <Badge variant="secondary">{{ record.transportType }}</Badge>
+                    <Badge v-if="record.pluginId" variant="outline">{{ record.pluginId }}</Badge>
+                  </div>
+                  <p class="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                    {{ record.endpointOrCommand }}
+                  </p>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-2">
+                  <Switch
+                    :model-value="record.enabled"
+                    :aria-label="record.enabled ? t('tools.actions.enable') : t('tools.actions.disable')"
+                    @update:model-value="toggleMcpServer(record.id)"
+                  />
+                  <Button variant="ghost" size="icon" class="h-8 w-8" @click="openEditMcp(record)">
+                    <Settings2 class="size-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="h-8 w-8 text-destructive hover:text-destructive"
+                    :title="t('tools.actions.remove')"
+                    @click="requestRemoveMcp(record)"
+                  >
+                    <Trash2 class="size-4" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <template #available>
+            <p
+              v-if="availablePlugins.length === 0"
+              class="py-3 text-center text-xs text-muted-foreground"
+            >
+              {{ searchQuery ? t('tools.emptySearch') : t('tools.emptyAvailable') }}
+            </p>
+
+            <div v-else class="grid gap-3 sm:grid-cols-2">
+              <div
+                v-for="plugin in availablePlugins"
+                :key="plugin.id"
+                class="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-4"
+              >
+                <div class="space-y-1.5">
+                  <div class="flex items-start justify-between gap-2">
+                    <h3 class="text-sm font-semibold text-foreground">{{ plugin.displayName }}</h3>
+                    <Badge variant="secondary">DLL Plugin</Badge>
+                  </div>
+                  <p class="text-xs leading-relaxed text-muted-foreground">{{ plugin.description }}</p>
+                  <p v-if="plugin.defaultEndpoint" class="truncate font-mono text-[11px] text-muted-foreground/80">
+                    {{ plugin.defaultEndpoint }}
+                  </p>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 pt-1">
+                  <div class="flex flex-wrap gap-1">
+                    <Badge v-for="tr in plugin.supportedTransports" :key="tr" variant="outline">
+                      {{ tr }}
+                    </Badge>
+                  </div>
+                  <Button size="sm" @click="openInstallMcpPlugin(plugin)">
+                    <Plus class="size-3.5" />
+                    {{ t('tools.actions.install') }}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </Accordion>
+      </div>
+    </div>
+
+    <PluginConfigDialog
+      v-model:open="dialogOpen"
+      :mode="dialogMode"
+      :builtin-plugin="activeBuiltin"
+      :mcp-plugin="activeMcpPlugin"
+      :editing-mcp="editingMcpRecord"
+      @save-builtin="handleSaveBuiltin"
+      @save-mcp="handleSaveMcp"
+    />
+
+    <!-- 插件安装失败错误提示弹窗 -->
+    <ArkDialog.Root
+      :open="installErrorOpen"
+      @update:open="(val: boolean) => (installErrorOpen = val)"
+    >
+      <ArkDialog.Backdrop class="fixed inset-0 z-40 bg-black/40" />
+      <ArkDialog.Positioner class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <ArkDialog.Content
+          class="relative flex w-[min(92vw,460px)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-lg outline-none"
+        >
+          <div class="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+            <div class="flex items-center gap-2.5">
+              <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+                <AlertCircle class="size-5" />
+              </div>
+              <ArkDialog.Title class="text-base font-semibold text-foreground">
+                {{ t('tools.dropInstall.failedTitle') }}
+              </ArkDialog.Title>
+            </div>
+            <ArkDialog.CloseTrigger as-child>
+              <Button variant="ghost" size="icon" class="h-8 w-8">
+                <X class="size-4" />
+              </Button>
+            </ArkDialog.CloseTrigger>
+          </div>
+
+          <div class="px-5 py-4">
+            <ArkDialog.Description
+              class="rounded-xl border border-destructive/20 bg-destructive/5 p-3.5 text-xs leading-relaxed text-foreground break-words"
+            >
+              {{ installErrorMessage }}
+            </ArkDialog.Description>
+          </div>
+
+          <div class="flex justify-end border-t border-border px-5 py-3">
+            <Button size="sm" @click="installErrorOpen = false">
+              {{ t('tools.dropInstall.close') }}
+            </Button>
+          </div>
+        </ArkDialog.Content>
+      </ArkDialog.Positioner>
+    </ArkDialog.Root>
+
+    <!-- 卸载 / 移除二次确认弹窗 -->
+    <ArkDialog.Root
+      :open="confirmRemoveOpen"
+      @update:open="(val: boolean) => { if (!removingTool) confirmRemoveOpen = val }"
+    >
+      <ArkDialog.Backdrop class="fixed inset-0 z-40 bg-black/40" />
+      <ArkDialog.Positioner class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <ArkDialog.Content
+          class="relative flex w-[min(92vw,420px)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-lg outline-none"
+        >
+          <div class="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+            <div class="flex items-center gap-2.5">
+              <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+                <Trash2 class="size-4" />
+              </div>
+              <ArkDialog.Title class="text-base font-semibold text-foreground">
+                {{
+                  pendingRemove?.kind === 'mcp'
+                    ? t('tools.confirmRemove.mcpTitle')
+                    : t('tools.confirmRemove.title')
+                }}
+              </ArkDialog.Title>
+            </div>
+            <ArkDialog.CloseTrigger as-child>
+              <Button variant="ghost" size="icon" class="h-8 w-8" :disabled="removingTool">
+                <X class="size-4" />
+              </Button>
+            </ArkDialog.CloseTrigger>
+          </div>
+
+          <div class="px-5 py-4">
+            <ArkDialog.Description class="text-xs leading-relaxed text-muted-foreground">
+              {{
+                pendingRemove?.kind === 'mcp'
+                  ? t('tools.confirmRemove.mcpDesc', { name: pendingRemove.name })
+                  : t('tools.confirmRemove.builtinDesc', { name: pendingRemove?.name ?? '' })
+              }}
+            </ArkDialog.Description>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="removingTool"
+              @click="confirmRemoveOpen = false"
+            >
+              {{ t('tools.actions.cancel') }}
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              :disabled="removingTool"
+              @click="confirmRemove"
+            >
+              {{
+                pendingRemove?.kind === 'mcp'
+                  ? t('tools.confirmRemove.confirmMcp')
+                  : t('tools.confirmRemove.confirm')
+              }}
+            </Button>
+          </div>
+        </ArkDialog.Content>
+      </ArkDialog.Positioner>
+    </ArkDialog.Root>
+  </div>
+</template>

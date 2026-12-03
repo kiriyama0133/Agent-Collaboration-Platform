@@ -1,6 +1,6 @@
 import { type FileNode } from '@agent/fs';
 import type { FileTreeMove } from '@agent/design-system';
-import type { AgentFileChange } from '@agent/fs/tools';
+import type { AgentFileChange } from '@agent/tools';
 export declare function languageOf(name: string): string;
 /** 打开着的一个文件。content 与 saved 分开存，标签切走再切回来改动还在 */
 export interface OpenFile {

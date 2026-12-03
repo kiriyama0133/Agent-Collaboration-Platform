@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import MarkdownRender from 'markstream-vue'
-import { Dropdown, Skeleton, VirtualList, type DropdownItem } from '@agent/design-system'
+import { AgentTrace, Dropdown, Skeleton, VirtualList, type DropdownItem } from '@agent/design-system'
+import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
 import { globalStore } from '@agent/app-state'
 import {
@@ -15,14 +15,12 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-vue-next'
-import type { AgentFileChange } from '@agent/fs/tools'
+import type { AgentFileChange } from '@agent/tools'
 import type { AgentPrompt } from '../services/agentTurn'
 import type { AgentMessage } from '../stores/agentChatStore'
 import { useAgentChatStore } from '../stores/agentChatStore'
 import ChatComposer from './chat/ChatComposer.vue'
 import AttachmentPreview from './chat/AttachmentPreview.vue'
-import AgentTrace from './trace/AgentTrace.vue'
-import '../services/markdown'
 
 const props = defineProps<{ filePath?: string; fileName?: string; theme?: 'light' | 'dark' }>()
 
@@ -86,7 +84,7 @@ function nameOf(path: string) {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col bg-background">
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
     <div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
       <Sparkles class="size-3.5 shrink-0 text-muted-foreground" />
       <span class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
@@ -123,37 +121,46 @@ function nameOf(path: string) {
 
     <div
       v-if="messages.length === 0"
-      class="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
+      class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-6 text-center"
     >
-      <template v-if="loadingHistory">
-        <Skeleton class="h-3 w-40" />
-        <Skeleton class="h-3 w-28" />
-      </template>
-      <template v-else>
-        <div class="flex size-9 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-          <MessageSquareText class="size-4" />
-        </div>
-        <p class="text-[13px] font-medium text-foreground">{{ t('agent.chat.emptyTitle') }}</p>
-        <p v-if="historyError" class="text-[11.5px] text-destructive">{{ t('agent.chat.loadFailed') }}</p>
-        <p v-else class="max-w-[240px] text-[11.5px] leading-relaxed text-muted-foreground">
-          {{ t('agent.chat.empty') }}
-        </p>
+      <div class="my-auto flex w-full flex-col items-center gap-2 py-4">
+        <template v-if="loadingHistory">
+          <Skeleton class="h-3 w-40" />
+          <Skeleton class="h-3 w-28" />
+        </template>
+        <template v-else>
+          <div class="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+            <MessageSquareText class="size-4 shrink-0" />
+          </div>
+          <p class="text-[13px] font-medium text-foreground">{{ t('agent.chat.emptyTitle') }}</p>
+          <p v-if="historyError" class="text-[11.5px] text-destructive">{{ t('agent.chat.loadFailed') }}</p>
+          <p v-else class="max-w-[240px] text-[11.5px] leading-relaxed text-muted-foreground">
+            {{ t('agent.chat.empty') }}
+          </p>
 
-        <div class="mt-1.5 flex w-full max-w-[268px] flex-col gap-1.5">
-          <button
-            v-for="suggestion in suggestions"
-            :key="suggestion"
-            type="button"
-            class="cursor-pointer rounded-lg border border-border bg-card px-2.5 py-1.5 text-start text-[11.5px] text-foreground/80 transition-colors hover:border-ring/40 hover:bg-accent/40"
-            @click="composer?.fill(suggestion)"
-          >
-            {{ suggestion }}
-          </button>
-        </div>
-      </template>
+          <div class="mt-1.5 flex w-full max-w-[268px] shrink-0 flex-col gap-1.5">
+            <button
+              v-for="suggestion in suggestions"
+              :key="suggestion"
+              type="button"
+              class="cursor-pointer rounded-lg border border-border bg-card px-2.5 py-1.5 text-start text-[11.5px] text-foreground/80 transition-colors hover:border-ring/40 hover:bg-accent/40"
+              @click="composer?.fill(suggestion)"
+            >
+              {{ suggestion }}
+            </button>
+          </div>
+        </template>
+      </div>
     </div>
 
-    <VirtualList v-else :items="messages" :item-key="keyOfMessage" :estimate-size="160" follow-latest class="flex-1">
+    <VirtualList
+      v-else
+      :items="messages"
+      :item-key="keyOfMessage"
+      :estimate-size="160"
+      follow-latest
+      class="min-h-0 flex-1"
+    >
       <template #default="{ item: message, index }">
         <div class="px-3 pb-4" :class="index === 0 ? 'pt-3' : ''">
           <div v-if="message.role === 'user'" class="flex flex-col items-end gap-1">

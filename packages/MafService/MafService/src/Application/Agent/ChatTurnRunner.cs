@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using MafService.Application.Boundaries.Conversations;
 using MafService.Application.Interfaces;
+using MafService.Application.Mcp;
 using MafService.Application.Repositories;
 using MafService.Application.Services;
 using MafService.Contracts.OpenAI;
@@ -23,6 +24,7 @@ public sealed class ChatTurnRunner(
     IChatProviderAdapterResolver adapterResolver,
     IEnumerable<IChatTool> tools,
     IClientToolBroker clientToolBroker,
+    IMcpToolResolver mcpToolResolver,
     ILogger<ChatTurnRunner> logger) : IChatTurnRunner
 {
     private readonly IAPIProviderFactory _providerFactory = providerFactory ?? throw new ArgumentNullException(nameof(providerFactory));
@@ -31,6 +33,7 @@ public sealed class ChatTurnRunner(
     private readonly IChatProviderAdapterResolver _adapterResolver = adapterResolver ?? throw new ArgumentNullException(nameof(adapterResolver));
     private readonly IReadOnlyList<IChatTool> _serverTools = tools?.ToList() ?? throw new ArgumentNullException(nameof(tools));
     private readonly IClientToolBroker _clientTools = clientToolBroker ?? throw new ArgumentNullException(nameof(clientToolBroker));
+    private readonly IMcpToolResolver _mcpToolResolver = mcpToolResolver ?? throw new ArgumentNullException(nameof(mcpToolResolver));
     private readonly ILogger<ChatTurnRunner> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
     public async IAsyncEnumerable<ChatStreamEvent> RunAsync(
@@ -40,10 +43,11 @@ public sealed class ChatTurnRunner(
         IReadOnlyList<ChatTurnMessage> messages,
         string connectionId,
         int? maxRounds = null,
+        IReadOnlyList<McpServerConfigDto>? mcpConfigs = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var policy = TurnPolicy.For(agentId, maxRounds);
-        var setup = Prepare(conversationId, agentId, modelId, messages, connectionId, policy);
+        var setup = await PrepareAsync(conversationId, agentId, modelId, messages, connectionId, policy, mcpConfigs, cancellationToken);
 
         yield return ChatStreamEvents.TurnStarted(
             setup.Model,
@@ -64,14 +68,16 @@ public sealed class ChatTurnRunner(
         await PersistAsync(conversationId, agentId, setup, messages, cancellationToken);
     }
 
-    /// <summary>装配：模型、客户端、adapter、本轮可见的工具、预算裁剪后的首轮上下文。</summary>
-    private TurnSetup Prepare(
+    /// <summary>装配：模型、客户端、adapter、本轮可见的工具（含临时 MCP）、预算裁剪后的首轮上下文。</summary>
+    private async Task<TurnSetup> PrepareAsync(
         Guid conversationId,
         string agentId,
         string modelId,
         IReadOnlyList<ChatTurnMessage> messages,
         string connectionId,
-        TurnPolicy policy)
+        TurnPolicy policy,
+        IReadOnlyList<McpServerConfigDto>? mcpConfigs,
+        CancellationToken cancellationToken)
     {
         var config = _providerSettings.Current;
         var model = string.IsNullOrWhiteSpace(modelId) ? config.ModelId : modelId;
@@ -79,7 +85,7 @@ public sealed class ChatTurnRunner(
         // 每轮现建客户端：配置改了下一条消息就生效，也没有「热替换踩到正在跑的流」这种事；连接池全进程共用一条，客户端本身没有独占资源
         var client = CreateClient(config, model);
         var adapter = _adapterResolver.Resolve(config.Endpoint, model);
-        var tools = ResolveTools(connectionId, agentId, policy.AllowClientTools);
+        var tools = await ResolveToolsAsync(connectionId, agentId, policy.AllowClientTools, mcpConfigs, cancellationToken);
         var options = BuildOptions(adapter, tools);
         var trimmed = TrimToBudget(BuildMessages(messages), adapter.InputTokenBudget, conversationId, "history");
 
@@ -234,13 +240,22 @@ public sealed class ChatTurnRunner(
             NetworkTimeout = config.NetworkTimeout
         });
 
-    /// <summary>本轮可见工具：服务端工具按可用性过滤，前端工具必须同时满足「连接上报过」和「归属一致」。</summary>
-    private IReadOnlyList<IChatTool> ResolveTools(string connectionId, string agentId, bool allowClientTools)
+    /// <summary>本轮可见工具：服务端工具 + 按本轮配置动态解析的 MCP 工具 + 前端工具（归属一致）。</summary>
+    private async Task<IReadOnlyList<IChatTool>> ResolveToolsAsync(
+        string connectionId,
+        string agentId,
+        bool allowClientTools,
+        IReadOnlyList<McpServerConfigDto>? mcpConfigs,
+        CancellationToken cancellationToken)
     {
         var clientTools = allowClientTools ? _clientTools.Resolve(connectionId, agentId) : [];
+        var mcpTools = mcpConfigs is { Count: > 0 }
+            ? await _mcpToolResolver.ResolveAsync(mcpConfigs, cancellationToken)
+            : [];
 
         return _serverTools
             .Where(tool => tool.IsAvailable)
+            .Concat(mcpTools)
             .Concat(clientTools)
             .ToList();
     }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { ArkAccordion } from '@agent/design-system'
+import { ArkAccordion, NumberInput } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { ChevronDown, Repeat2, RotateCcw, Terminal } from 'lucide-vue-next'
 import {
@@ -62,32 +62,14 @@ const itemTrigger =
   'group flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-sm font-medium text-foreground outline-none transition-colors hover:bg-accent/50'
 const chevron = 'size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180'
 
-/**
- * clamp 后可能与旧值相同，此时 vnode 的 value 没变，Vue 不会写回 DOM，
- * 所以提交后自己同步一次输入框。
- */
-async function commitNumber(event: Event, read: () => number, write: (value: number) => Promise<void>) {
-  const input = event.target as HTMLInputElement
-  const parsed = input.value.trim() === '' ? Number.NaN : Number(input.value)
-
-  if (Number.isFinite(parsed)) await write(parsed)
-  input.value = String(read())
+function commitShell(key: NumericKey, value: number) {
+  if (!Number.isFinite(value)) return
+  void update({ shell: { ...settings.value.shell, [key]: value } as ShellLimits })
 }
 
-function commitShell(key: NumericKey, event: Event) {
-  void commitNumber(
-    event,
-    () => settings.value.shell[key],
-    (value) => update({ shell: { ...settings.value.shell, [key]: value } as ShellLimits })
-  )
-}
-
-function commitRounds(event: Event) {
-  void commitNumber(
-    event,
-    () => maxRounds.value,
-    (value) => update({ agent: { maxRounds: value } })
-  )
+function commitRounds(value: number) {
+  if (!Number.isFinite(value)) return
+  void update({ agent: { maxRounds: value } })
 }
 </script>
 
@@ -117,15 +99,13 @@ function commitRounds(event: Event) {
                 </span>
               </span>
               <span class="flex shrink-0 items-center gap-1.5 pt-0.5">
-                <input
-                  type="number"
-                  inputmode="numeric"
+                <NumberInput
+                  :model-value="maxRounds"
                   :min="AGENT_LIMITS_BOUNDS.maxRounds.min"
                   :max="AGENT_LIMITS_BOUNDS.maxRounds.max"
-                  step="1"
-                  :value="maxRounds"
-                  class="h-8 w-24 rounded-md border border-border bg-card px-2 text-right text-sm tabular-nums text-foreground outline-none transition-colors focus:border-primary"
-                  @change="commitRounds"
+                  :step="1"
+                  class="w-28"
+                  @commit="commitRounds"
                 />
                 <span class="w-8 text-xs text-muted-foreground">{{ t('settings.advanced.agent.rounds') }}</span>
               </span>
@@ -168,15 +148,13 @@ function commitRounds(event: Event) {
                 <span class="block text-xs leading-relaxed text-muted-foreground">{{ field.hint }}</span>
               </span>
               <span class="flex shrink-0 items-center gap-1.5 pt-0.5">
-                <input
-                  type="number"
-                  inputmode="numeric"
+                <NumberInput
+                  :model-value="settings.shell[field.key]"
                   :min="field.min"
                   :max="field.max"
                   :step="field.step"
-                  :value="settings.shell[field.key]"
-                  class="h-8 w-24 rounded-md border border-border bg-card px-2 text-right text-sm tabular-nums text-foreground outline-none transition-colors focus:border-primary"
-                  @change="commitShell(field.key, $event)"
+                  class="w-28"
+                  @commit="(val) => commitShell(field.key, val)"
                 />
                 <span class="w-8 text-xs text-muted-foreground">{{ field.unit }}</span>
               </span>

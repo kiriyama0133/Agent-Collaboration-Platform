@@ -7,9 +7,12 @@ import type { DesktopWindowControls } from '@agent/platform'
  * 无边框窗口的自绘标题栏。只负责"拖"和三个窗口动作，
  * 是否最大化由主进程推送——渲染进程自己记的状态会和真实窗口不同步。
  */
-const props = withDefaults(defineProps<{ controls: DesktopWindowControls; title?: string }>(), {
-  title: 'Agent',
-})
+const props = withDefaults(
+  defineProps<{ controls: DesktopWindowControls; title?: string; icon?: string }>(),
+  {
+    title: 'Agent',
+  }
+)
 
 const maximized = ref(false)
 let unsubscribe: (() => void) | undefined
@@ -39,7 +42,13 @@ function toggleMaximize() {
     <div v-if="isMac" class="w-[78px] shrink-0" />
 
     <div class="flex min-w-0 flex-1 items-center gap-2 px-3">
-      <span class="size-2 shrink-0 rounded-full bg-primary" />
+      <img
+        v-if="props.icon"
+        :src="props.icon"
+        :alt="props.title"
+        class="size-4 shrink-0 object-contain"
+      />
+      <span v-else class="size-2 shrink-0 rounded-full bg-primary" />
       <span class="truncate text-xs font-medium text-muted-foreground">{{ props.title }}</span>
     </div>
 

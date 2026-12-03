@@ -1,7 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 import {
   DEFAULT_AGENT_ID,
-  HubConnectionTimeoutError,
   fetchConversations,
   onConversationsChanged,
 } from '@agent/api-client'
@@ -53,8 +52,7 @@ export function useConversationSync() {
         await openConversation(activeId)
       }
     } catch (error) {
-      const timedOut = error instanceof HubConnectionTimeoutError
-      notifyError(timedOut ? t('chat.connectionTimeoutHint') : t('chat.connectionFailed'), timedOut ? undefined : error)
+      notifyError(t('chat.connectionFailed'), error)
     }
   })
 

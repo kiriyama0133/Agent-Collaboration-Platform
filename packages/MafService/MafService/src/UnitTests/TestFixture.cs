@@ -17,8 +17,6 @@ public sealed class TestFixture
 
     public IEntityFactory EntityFactory { get; private set; } = null!;
     public GenocsContext Context { get; private set; } = null!;
-    public IAccountRepository AccountRepository { get; private set; } = null!;
-    public ICustomerRepository CustomerRepository { get; private set; } = null!;
     public IConversationRepository ConversationRepository { get; private set; } = null!;
     public IConversationItemRepository ConversationItemRepository { get; private set; } = null!;
     public IConversationReadRepository ConversationReadRepository { get; private set; } = null!;
@@ -32,8 +30,6 @@ public sealed class TestFixture
             .Options;
 
         Context = new GenocsContext(options);
-        AccountRepository = new AccountRepository(Context);
-        CustomerRepository = new CustomerRepository(Context);
         ConversationRepository = new ConversationRepository(Context);
         ConversationItemRepository = new ConversationItemRepository(Context);
         ConversationReadRepository = new DapperConversationReadRepository(Context);

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <RootNamespace>MafService.Mcp.AlibabaBailian</RootNamespace>
+        <AssemblyName>MafService.Mcp.AlibabaBailian</AssemblyName>
+        <EnableDynamicLoading>true</EnableDynamicLoading>
+        <IsPublishable>false</IsPublishable>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 插件仅编译期依赖 Application 契约，运行时复用宿主主程序的默认 AssemblyLoadContext -->
+        <ProjectReference Include="..\..\Application\Application.csproj">
+            <Private>false</Private>
+            <ExcludeAssets>runtime</ExcludeAssets>
+        </ProjectReference>
+    </ItemGroup>
+
+    <!-- 编译后自动将插件 DLL 复制到 WebApi 的 plugins/mcp 目录，启动时由 McpPluginLoader 自动扫描加载 -->
+    <Target Name="CopyPluginToWebApi" AfterTargets="Build">
+        <PropertyGroup>
+            <WebApiPluginDir>$(MSBuildThisFileDirectory)..\..\WebApi\bin\$(Configuration)\$(TargetFramework)\plugins\mcp\</WebApiPluginDir>
+        </PropertyGroup>
+        <MakeDir Directories="$(WebApiPluginDir)" />
+        <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(WebApiPluginDir)" SkipUnchangedFiles="true" />
+        <Copy SourceFiles="$(TargetDir)$(AssemblyName).deps.json" DestinationFolder="$(WebApiPluginDir)" SkipUnchangedFiles="true" Condition="Exists('$(TargetDir)$(AssemblyName).deps.json')" />
+    </Target>
+
+</Project>

@@ -1,4 +1,3 @@
-using MafService.Domain.ValueObjects;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 
@@ -6,54 +5,12 @@ namespace MafService.Infrastructure.PersistenceLayer.PostgreSQL;
 
 public sealed class GenocsContext(DbContextOptions<GenocsContext> options) : DbContext(options)
 {
-    public DbSet<Account> Accounts { get; set; }
-    public DbSet<Customer> Customers { get; set; }
-    public DbSet<Credit> Credits { get; set; }
-    public DbSet<Debit> Debits { get; set; }
     public DbSet<Conversation> Conversations { get; set; }
     public DbSet<ConversationItem> ConversationItems { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-
-        modelBuilder.Entity<Account>()
-            .ToTable("Account");
-
-        modelBuilder.Entity<Account>()
-            .Ignore(p => p.Credits)
-            .Ignore(p => p.Debits);
-
-        modelBuilder.Entity<Customer>()
-            .ToTable("Customer")
-            .Property(b => b.SSN)
-            .HasConversion(
-                v => v!.ToString(),
-                v => new SSN(v));
-
-        modelBuilder.Entity<Customer>()
-            .ToTable("Customer")
-            .Property(b => b.Name)
-            .HasConversion(
-                v => v!.ToString(),
-                v => new Name(v));
-
-        modelBuilder.Entity<Customer>()
-            .Ignore(p => p.Accounts);
-
-        modelBuilder.Entity<Debit>()
-            .ToTable("Debit")
-            .Property(b => b.Amount)
-            .HasConversion(
-                v => v!.ToMoney().ToDecimal(),
-                v => new PositiveMoney(v));
-
-        modelBuilder.Entity<Credit>()
-            .ToTable("Credit")
-            .Property(b => b.Amount)
-            .HasConversion(
-                v => v!.ToMoney().ToDecimal(),
-                v => new PositiveMoney(v));
 
         // 1. Conversation Aggregate Root ("Conversations")
         modelBuilder.Entity<Conversation>(entity =>

@@ -2,4 +2,5 @@
 export const hostConfig = {
   remoteChatOrigin: (import.meta.env.VITE_REMOTE_CHAT_URL ?? '').replace(/\/+$/, ''),
   remoteAgentOrigin: (import.meta.env.VITE_REMOTE_AGENT_URL ?? '').replace(/\/+$/, ''),
+  remoteToolsOrigin: (import.meta.env.VITE_REMOTE_TOOLS_URL ?? '').replace(/\/+$/, ''),
 }

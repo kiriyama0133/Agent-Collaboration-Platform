@@ -46,6 +46,9 @@ export default defineConfig(({ mode }) => {
           '@agent/app-state': {
             singleton: true,
           },
+          '@agent/tools': {
+            singleton: true,
+          },
         },
       }),
     ],

@@ -1,6 +1,6 @@
 import { type ConversationDto, type ConversationMessageDto, type HubConnection } from '@agent/api-client';
-import { type AgentTool } from '@agent/fs/tools';
 import { type AgentLimits } from '@agent/platform';
+import { type AgentTool } from '@agent/tools';
 /**
  * 每一轮都现取：设置里改完轮数，下一条消息就该生效，
  * 而不是等下一次重连或切项目。读的是主进程内存里的那份，不查库。

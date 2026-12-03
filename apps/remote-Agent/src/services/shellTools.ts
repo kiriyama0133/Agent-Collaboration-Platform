@@ -7,7 +7,7 @@ import type {
   ShellResult,
   ShellTransport,
 } from '@agent/platform'
-import type { AgentTool } from '@agent/fs/tools'
+import type { AgentTool } from '@agent/tools'
 
 /** 命令能在项目里留下任意文件，UI 收到它的结果要整棵树重读 */
 export const COMMAND_TOOL_NAME = 'run_command'

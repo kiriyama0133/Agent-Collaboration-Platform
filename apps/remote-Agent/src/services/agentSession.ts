@@ -9,7 +9,7 @@ import {
   type ConversationMessageDto,
   type HubConnection,
 } from '@agent/api-client'
-import { createFileSystemTools, type AgentTool } from '@agent/fs/tools'
+import { createFileSystemToolProvider } from '@agent/fs/tools'
 import {
   clampAgentLimits,
   DEFAULT_AGENT_LIMITS,
@@ -18,8 +18,14 @@ import {
   type AgentLimits,
   type ShellLimits,
 } from '@agent/platform'
+import {
+  adaptSdkPluginToToolProvider,
+  createStaticToolProvider,
+  toolRegistry,
+  type AgentTool,
+} from '@agent/tools'
+import { snapdomPlugin } from '@agent/tool-snapdom'
 import { useAgentTerminalStore } from '../stores/agentTerminalStore'
-import { createScreenshotTool } from './screenshotTool'
 import { createShellTools, type TerminalRecorder } from './shellTools'
 
 /** 会话列表标题取首句，别让一条 4000 字的提示词变成列表标题 */
@@ -28,6 +34,7 @@ const TITLE_MAX = 30
 let connectionPromise: Promise<HubConnection> | undefined
 let projectId: string | undefined
 let conversationId: string | undefined
+let suppressRegistrySync = false
 
 /** 最近一次从设置里读到的边界；工具声明与每一轮都从这里取 */
 let shellLimits: ShellLimits = DEFAULT_SHELL_LIMITS
@@ -44,25 +51,47 @@ const terminal: TerminalRecorder = {
 }
 
 /**
- * 写工具已经放开：文件树、编辑器、agent 共用同一个项目根，模型写进去用户当场能看见，
- * 而且每次改动都会在 trace 里带 diff。清单本身是单一来源——后端不认识这些工具，全靠上报。
+ * 注册内置工具提供者：
+ * - fs：文件读写，与文件树、编辑器共用同一个项目根
+ * - screenshot：DOM 截图，web 与桌面均可用
+ * - shell：仅桌面桥提供 `shell` 时注册，web 端不暴露不存在的能力
  *
- * 命令工具只在桌面桥提供 `shell` 时加入：web 端声明了也执行不了，
- * 不如让模型根本看不到，这也是"退化"最省事的形态。
+ * 未来外部微应用（如 MCP）只需向同一个单例 `toolRegistry` 注册自己的 ToolProvider，
+ * 下方的 `onChange` 订阅会自动把最新工具清单同步给后端。
  */
-let tools: AgentTool[] = buildTools()
+function registerBuiltinProviders(limits: ShellLimits = shellLimits): void {
+  suppressRegistrySync = true
+  try {
+    toolRegistry.register(createFileSystemToolProvider('readwrite', 'fs'))
+    toolRegistry.register(
+      adaptSdkPluginToToolProvider(snapdomPlugin, {
+        providerId: 'screenshot',
+        getRootElement: () => document.querySelector('[data-agent-root]'),
+      })
+    )
 
-function buildTools(limits: ShellLimits = shellLimits): AgentTool[] {
-  const fileTools = createFileSystemTools('readwrite')
-  const shell = hasDesktopBridge() ? window.agentBridge?.shell : undefined
-
-  // 截图永远可用：DOM 只在前端存在，web 和桌面都在同一页里
-  const screenshot = createScreenshotTool(() => document.querySelector('[data-agent-root]'))
-
-  return shell
-    ? [...fileTools, screenshot, ...createShellTools(shell, () => projectId, limits, terminal)]
-    : [...fileTools, screenshot]
+    const shell = hasDesktopBridge() ? window.agentBridge?.shell : undefined
+    if (shell) {
+      toolRegistry.register(
+        createStaticToolProvider('shell', createShellTools(shell, () => projectId, limits, terminal))
+      )
+    } else {
+      toolRegistry.unregister('shell')
+    }
+  } finally {
+    suppressRegistrySync = false
+  }
 }
+
+registerBuiltinProviders()
+
+// 外部 provider 增删改工具时，若连接已建立且有激活项目，立刻把最新声明同步给后端
+toolRegistry.onChange(() => {
+  if (suppressRegistrySync || !projectId || !connectionPromise) return
+  void connectionPromise
+    .then((connection) => registerClientTools(connection, projectId!, toolRegistry.getDefinitions()))
+    .catch(() => undefined)
+})
 
 function settingsBridge() {
   return hasDesktopBridge() ? window.agentBridge?.settings : undefined
@@ -78,7 +107,7 @@ async function refreshSettings(): Promise<void> {
 
   shellLimits = current.shell
   agentLimits = clampAgentLimits(current.agent)
-  tools = buildTools()
+  registerBuiltinProviders(shellLimits)
 }
 
 /**
@@ -96,7 +125,7 @@ export function connect(): Promise<HubConnection> {
 }
 
 export function getTool(name: string): AgentTool | undefined {
-  return tools.find((tool) => tool.definition.name === name)
+  return toolRegistry.get(name)
 }
 
 /**
@@ -186,9 +215,5 @@ async function syncTools(connection: HubConnection): Promise<void> {
   // 声明里带着超时边界，每次上报前按当前设置重建，改完设置切个项目就能生效
   await refreshSettings()
 
-  return registerClientTools(
-    connection,
-    projectId,
-    tools.map((tool) => tool.definition)
-  )
+  return registerClientTools(connection, projectId, toolRegistry.getDefinitions())
 }

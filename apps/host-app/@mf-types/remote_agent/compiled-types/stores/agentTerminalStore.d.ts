@@ -69,7 +69,7 @@ export declare const useAgentTerminalStore: import("pinia").StoreDefinition<"rem
     clear: () => void;
     append: (event: ShellOutputEvent) => void;
     setVisible: (value: boolean) => void;
-}, "sessions" | "visible">, Pick<{
+}, "visible" | "sessions">, Pick<{
     sessions: import("vue").Ref<{
         id: string;
         command: string;

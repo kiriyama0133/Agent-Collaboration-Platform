@@ -26,6 +26,31 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS mcp_servers (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  plugin_id TEXT,
+  transport_type TEXT NOT NULL,
+  endpoint_or_command TEXT NOT NULL,
+  config_values_json TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tool_plugins (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  runtime TEXT NOT NULL,
+  install_dir TEXT NOT NULL,
+  manifest_json TEXT NOT NULL,
+  config_json TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  installed_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `
 
 function createClient() {

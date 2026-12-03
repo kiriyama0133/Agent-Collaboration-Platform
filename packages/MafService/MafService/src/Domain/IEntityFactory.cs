@@ -1,7 +1,4 @@
-using MafService.Domain.Accounts;
 using MafService.Domain.Conversations;
-using MafService.Domain.Customers;
-using MafService.Domain.ValueObjects;
 
 namespace MafService.Domain;
 
@@ -10,11 +7,6 @@ namespace MafService.Domain;
 /// </summary>
 public interface IEntityFactory
 {
-    ICustomer NewCustomer(SSN ssn, Name name);
-    IAccount NewAccount(ICustomer customer);
-    ICredit NewCredit(IAccount account, PositiveMoney amountToDeposit, DateTime transactionDate);
-    IDebit NewDebit(IAccount account, PositiveMoney amountToWithdraw, DateTime transactionDate);
-
     IConversation NewConversation(
         string title,
         string agentId,

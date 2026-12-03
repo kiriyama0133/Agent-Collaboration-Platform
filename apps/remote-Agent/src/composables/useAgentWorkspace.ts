@@ -16,7 +16,7 @@ import {
 } from '@agent/fs'
 import type { FileTreeMove } from '@agent/design-system'
 import { detectRuntime } from '@agent/platform'
-import type { AgentFileChange } from '@agent/fs/tools'
+import type { AgentFileChange } from '@agent/tools'
 
 const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   ts: 'typescript',

@@ -48,8 +48,6 @@ public static class PostgreSQLInfrastructureExtensions
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
-        services.AddScoped<IAccountRepository, AccountRepository>();
-        services.AddScoped<ICustomerRepository, CustomerRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<IConversationItemRepository, ConversationItemRepository>();
         services.AddScoped<IConversationReadRepository, DapperConversationReadRepository>();

@@ -37,4 +37,17 @@
         </PackageReference>
     </ItemGroup>
 
+    <!-- 生产发布（dotnet publish）时自动编译内置 MCP 插件并复制到 publish/plugins/mcp 目录 -->
+    <Target Name="PublishBuiltInMcpPlugins" AfterTargets="Publish">
+        <PropertyGroup>
+            <BailianPluginProject>$(MSBuildThisFileDirectory)..\Plugins\MafService.Mcp.AlibabaBailian\MafService.Mcp.AlibabaBailian.csproj</BailianPluginProject>
+            <BailianPluginBinDir>$(MSBuildThisFileDirectory)..\Plugins\MafService.Mcp.AlibabaBailian\bin\$(Configuration)\$(TargetFramework)\</BailianPluginBinDir>
+            <PublishPluginDir>$(PublishDir)plugins\mcp\</PublishPluginDir>
+        </PropertyGroup>
+        <MSBuild Projects="$(BailianPluginProject)" Targets="Build" Properties="Configuration=$(Configuration)" Condition="Exists('$(BailianPluginProject)')" />
+        <MakeDir Directories="$(PublishPluginDir)" />
+        <Copy SourceFiles="$(BailianPluginBinDir)MafService.Mcp.AlibabaBailian.dll" DestinationFolder="$(PublishPluginDir)" SkipUnchangedFiles="true" Condition="Exists('$(BailianPluginBinDir)MafService.Mcp.AlibabaBailian.dll')" />
+        <Copy SourceFiles="$(BailianPluginBinDir)MafService.Mcp.AlibabaBailian.deps.json" DestinationFolder="$(PublishPluginDir)" SkipUnchangedFiles="true" Condition="Exists('$(BailianPluginBinDir)MafService.Mcp.AlibabaBailian.deps.json')" />
+    </Target>
+
 </Project>

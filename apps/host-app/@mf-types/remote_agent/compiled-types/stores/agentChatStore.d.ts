@@ -1,5 +1,5 @@
-import type { ConversationDto } from '@agent/api-client';
-import type { AgentFileChange } from '@agent/fs/tools';
+import type { ChatAttachmentDto, ConversationDto } from '@agent/api-client';
+import type { AgentFileChange, AgentImage } from '@agent/tools';
 import { type AgentPrompt, type AgentTurnContext } from '../services/agentTurn';
 export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error';
 export type AgentStepKind = 'thought' | 'tool';
@@ -18,6 +18,8 @@ export interface AgentStep {
     result?: string;
     /** 写工具留下的前后快照；只给 UI 渲染 diff，不回填后端 */
     change?: AgentFileChange;
+    /** 截图工具产出的图片，只给 UI 预览 */
+    images?: AgentImage[];
     durationMs?: number;
 }
 export interface AgentMessage {
@@ -32,6 +34,8 @@ export interface AgentMessage {
     error?: string;
     /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
     references?: string[];
+    /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+    attachments?: ChatAttachmentDto[];
 }
 export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-agent-chat", Pick<{
     messages: import("vue").Ref<{
@@ -58,6 +62,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
                 before: string;
                 after: string;
             } | undefined;
+            images?: {
+                name: string;
+                mediaType: string;
+                dataUrl: string;
+                size: number;
+            }[] | undefined;
             durationMs?: number | undefined;
         }[];
         startedAt: number;
@@ -65,7 +75,15 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         error?: string
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
-        references?: string[] | undefined;
+        references?: string[]
+        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+         | undefined;
+        attachments?: {
+            name: string;
+            mediaType: string;
+            dataUrl: string;
+            size: number;
+        }[] | undefined;
     }[], AgentMessage[] | {
         id: string;
         role: "user" | "assistant";
@@ -90,6 +108,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
                 before: string;
                 after: string;
             } | undefined;
+            images?: {
+                name: string;
+                mediaType: string;
+                dataUrl: string;
+                size: number;
+            }[] | undefined;
             durationMs?: number | undefined;
         }[];
         startedAt: number;
@@ -97,7 +121,15 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         error?: string
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
-        references?: string[] | undefined;
+        references?: string[]
+        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+         | undefined;
+        attachments?: {
+            name: string;
+            mediaType: string;
+            dataUrl: string;
+            size: number;
+        }[] | undefined;
     }[]>;
     isRunning: import("vue").Ref<boolean, boolean>;
     conversations: import("vue").Ref<{
@@ -159,6 +191,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
                 before: string;
                 after: string;
             } | undefined;
+            images?: {
+                name: string;
+                mediaType: string;
+                dataUrl: string;
+                size: number;
+            }[] | undefined;
             durationMs?: number | undefined;
         }[];
         startedAt: number;
@@ -166,7 +204,15 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         error?: string
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
-        references?: string[] | undefined;
+        references?: string[]
+        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+         | undefined;
+        attachments?: {
+            name: string;
+            mediaType: string;
+            dataUrl: string;
+            size: number;
+        }[] | undefined;
     }[], AgentMessage[] | {
         id: string;
         role: "user" | "assistant";
@@ -191,6 +237,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
                 before: string;
                 after: string;
             } | undefined;
+            images?: {
+                name: string;
+                mediaType: string;
+                dataUrl: string;
+                size: number;
+            }[] | undefined;
             durationMs?: number | undefined;
         }[];
         startedAt: number;
@@ -198,7 +250,15 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         error?: string
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
-        references?: string[] | undefined;
+        references?: string[]
+        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+         | undefined;
+        attachments?: {
+            name: string;
+            mediaType: string;
+            dataUrl: string;
+            size: number;
+        }[] | undefined;
     }[]>;
     isRunning: import("vue").Ref<boolean, boolean>;
     conversations: import("vue").Ref<{
@@ -260,6 +320,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
                 before: string;
                 after: string;
             } | undefined;
+            images?: {
+                name: string;
+                mediaType: string;
+                dataUrl: string;
+                size: number;
+            }[] | undefined;
             durationMs?: number | undefined;
         }[];
         startedAt: number;
@@ -267,7 +333,15 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         error?: string
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
-        references?: string[] | undefined;
+        references?: string[]
+        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+         | undefined;
+        attachments?: {
+            name: string;
+            mediaType: string;
+            dataUrl: string;
+            size: number;
+        }[] | undefined;
     }[], AgentMessage[] | {
         id: string;
         role: "user" | "assistant";
@@ -292,6 +366,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
                 before: string;
                 after: string;
             } | undefined;
+            images?: {
+                name: string;
+                mediaType: string;
+                dataUrl: string;
+                size: number;
+            }[] | undefined;
             durationMs?: number | undefined;
         }[];
         startedAt: number;
@@ -299,7 +379,15 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         error?: string
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
-        references?: string[] | undefined;
+        references?: string[]
+        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+         | undefined;
+        attachments?: {
+            name: string;
+            mediaType: string;
+            dataUrl: string;
+            size: number;
+        }[] | undefined;
     }[]>;
     isRunning: import("vue").Ref<boolean, boolean>;
     conversations: import("vue").Ref<{

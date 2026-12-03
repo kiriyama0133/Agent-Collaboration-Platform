@@ -19,9 +19,13 @@ export {
   streamChat,
   registerClientTools,
   submitToolResult,
+  fetchMcpPlugins,
   DEFAULT_AGENT_ID,
   type ClientToolDeclarationDto,
   type FetchConversationsOptions,
+  type McpPluginConfigFieldDto,
+  type McpPluginDescriptorDto,
+  type McpServerConfigWireDto,
 } from './chat/api/conversations'
 export type { ChatAttachmentDto } from './chat/model/attachment'
 export type { ConversationDto, ConversationMessageDto } from './chat/model/conversation'

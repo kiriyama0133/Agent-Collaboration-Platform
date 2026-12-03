@@ -16,9 +16,11 @@ export default defineConfig(({ mode }) => {
   const hostAppOrigin = env.VITE_HOST_APP_URL || 'http://localhost:3000'
   const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
   const remoteAgentOrigin = env.VITE_REMOTE_AGENT_URL || 'http://localhost:3002'
+  const remoteToolsOrigin = env.VITE_REMOTE_TOOLS_URL || 'http://localhost:3003'
 
   const remoteChatEntry = env.VITE_REMOTE_CHAT_ENTRY || `${remoteChatOrigin}/remoteEntry.js`
   const remoteAgentEntry = env.VITE_REMOTE_AGENT_ENTRY || `${remoteAgentOrigin}/remoteEntry.js`
+  const remoteToolsEntry = env.VITE_REMOTE_TOOLS_ENTRY || `${remoteToolsOrigin}/remoteEntry.js`
 
   return {
     envDir,
@@ -43,6 +45,13 @@ export default defineConfig(({ mode }) => {
             entryGlobalName: 'remote_agent',
             shareScope: 'default',
           },
+          remote_tools: {
+            type: 'module',
+            name: 'remote_tools',
+            entry: remoteToolsEntry,
+            entryGlobalName: 'remote_tools',
+            shareScope: 'default',
+          },
         },
         shared: {
           vue: {
@@ -58,6 +67,9 @@ export default defineConfig(({ mode }) => {
             singleton: true,
           },
           '@agent/app-state': {
+            singleton: true,
+          },
+          '@agent/tools': {
             singleton: true,
           },
         },

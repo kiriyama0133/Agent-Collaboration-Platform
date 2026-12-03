@@ -1,6 +1,5 @@
 using MafService.Infrastructure.MassTransitSB;
 using MafService.Infrastructure.PersistenceLayer.PostgreSQL;
-using MafService.Worker.MassTransitSB.Consumers;
 using MassTransit;
 using MassTransit.Logging;
 using Microsoft.EntityFrameworkCore;
@@ -45,7 +44,6 @@ public static class MassTransitConfigurator
             x.SetKebabCaseEndpointNameFormatter();
 
             // Register cross-process RabbitMQ consumers (and Saga StateMachines here)
-            x.AddConsumer<RegistrationCompletedConsumer>();
 
             if (settings.UseOutbox)
             {

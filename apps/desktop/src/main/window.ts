@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { connect } from 'node:net'
 import { BrowserWindow, shell } from 'electron'
 import { is } from '@electron-toolkit/utils'
+import appIcon from '../../resources/icon.png?asset'
 import { startWebServer, type WebServer } from './web-server'
 
 /** 前端 dev server（host-app）；可用 AGENT_WEB_URL 覆盖，方便指向别的实例 */
@@ -74,6 +75,7 @@ export async function createMainWindow(): Promise<BrowserWindow> {
     height: 820,
     minWidth: 960,
     minHeight: 640,
+    icon: appIcon,
     show: false,
     // 无边框：标题栏与窗口按钮由前端自绘（design-system 的 TitleBar）
     frame: false,

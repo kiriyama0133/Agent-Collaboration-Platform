@@ -12,13 +12,6 @@ public sealed class SunnyDayTests(AcceptanceWebApplicationFactory factory) : ICl
     private readonly WebApplicationFactory<Program> _factory = factory;
 
     [Fact]
-    public async Task RegisterAndGetCustomerDetailsAsync()
-    {
-        var customerId = await RegisterAsync(100);
-        await GetCustomerAsync(customerId);
-    }
-
-    [Fact]
     public async Task ConfigureAndGetAIProviderAsync()
     {
         var client = _factory.CreateClient();
@@ -75,37 +68,5 @@ public sealed class SunnyDayTests(AcceptanceWebApplicationFactory factory) : ICl
         Assert.Equal("JSONB 会话架构讨论", historyObj["conversation"]?["title"]?.Value<string>());
         Assert.Equal(2, historyObj["conversation"]?["lastSequence"]?.Value<int>());
         Assert.Equal(2, (historyObj["items"] as JArray)?.Count);
-    }
-
-    private async Task GetCustomerAsync(string customerId)
-    {
-        var client = _factory.CreateClient();
-        string result = await client.GetStringAsync($"/api/v1/Customers/{customerId}?api-version=1");
-        Assert.Contains(customerId, result);
-    }
-
-    private async Task<string> RegisterAsync(decimal initialAmount)
-    {
-        var client = _factory.CreateClient();
-        var register = new
-        {
-            ssn = "8608179990",
-            name = "Nocco Giovanni Emanuele",
-            initialAmount
-        };
-
-        string registerData = JsonConvert.SerializeObject(register);
-        using StringContent content = new StringContent(registerData, Encoding.UTF8, "application/json");
-
-        var response = await client.PostAsync("api/v1/Customers?api-version=1", content);
-
-        response.EnsureSuccessStatusCode();
-
-        string responseString = await response.Content.ReadAsStringAsync();
-
-        Assert.Contains("customerId", responseString);
-        var customer = JsonConvert.DeserializeObject<JObject>(responseString);
-
-        return customer?["customerId"]?.Value<string>() ?? string.Empty;
     }
 }

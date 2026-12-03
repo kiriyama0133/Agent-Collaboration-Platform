@@ -17,6 +17,7 @@
     "@agent/design-system": "workspace:*",
     "@agent/locales": "workspace:*",
     "@agent/platform": "workspace:*",
+    "@agent/tools": "workspace:*",
     "@ark-ui/vue": "^5.10.0",
     "lucide-vue-next": "^0.475.0",
     "pinia": "^3.0.1",

@@ -17,7 +17,7 @@ public static class MassTransitInfrastructureExtensions
     {
         services.AddMediator(cfg =>
         {
-            cfg.AddConsumers(typeof(Register).Assembly);
+            cfg.AddConsumers(typeof(CreateConversation).Assembly);
         });
 
         return services;

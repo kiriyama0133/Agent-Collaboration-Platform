@@ -23,5 +23,38 @@ export const settings = sqliteTable('settings', {
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
 })
 
+/**
+ * 本地 MCP 工具配置表（后端不落库，仅在客户端本地持久化，发起对话时作为临时配置透传给后端）。
+ */
+export const mcpServers = sqliteTable('mcp_servers', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  pluginId: text('plugin_id'),
+  transportType: text('transport_type').notNull(),
+  endpointOrCommand: text('endpoint_or_command').notNull(),
+  configValuesJson: text('config_values_json').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+})
+
+/**
+ * 本地自有工具插件清单表（文件落地在 userData/plugins/<id>，元数据与用户配置由 SQLite + Drizzle 管理）。
+ */
+export const toolPlugins = sqliteTable('tool_plugins', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  version: text('version').notNull(),
+  runtime: text('runtime').notNull(),
+  installDir: text('install_dir').notNull(),
+  manifestJson: text('manifest_json').notNull(),
+  configJson: text('config_json').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  installedAt: integer('installed_at', { mode: 'timestamp_ms' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+})
+
 export type ProjectRow = typeof projects.$inferSelect
 export type SettingRow = typeof settings.$inferSelect
+export type McpServerRow = typeof mcpServers.$inferSelect
+export type ToolPluginRow = typeof toolPlugins.$inferSelect

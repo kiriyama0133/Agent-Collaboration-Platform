@@ -6,6 +6,7 @@ import { hasDesktopBridge, type DesktopWindowControls } from '@agent/platform'
 import {
   MessageSquare,
   Bot,
+  Wrench,
   Workflow,
   BookOpen,
   PanelLeftClose,
@@ -19,7 +20,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import SidebarOutlet from './components/SidebarOutlet.vue'
 import RemoteBoundary from './components/RemoteBoundary.vue'
 
-type MicroAppKey = 'chat' | 'agent' | 'workflow' | 'knowledge'
+type MicroAppKey = 'chat' | 'agent' | 'tools' | 'workflow' | 'knowledge'
 
 interface NavItem {
   key: MicroAppKey
@@ -32,6 +33,7 @@ const { t } = useI18n()
 const navItems: NavItem[] = [
   { key: 'chat', labelKey: 'nav.chat', icon: MessageSquare },
   { key: 'agent', labelKey: 'nav.agent', icon: Bot },
+  { key: 'tools', labelKey: 'nav.tools', icon: Wrench },
   { key: 'workflow', labelKey: 'nav.workflow', icon: Workflow },
   { key: 'knowledge', labelKey: 'nav.knowledge', icon: BookOpen },
 ]
@@ -162,11 +164,23 @@ const RemoteAgentApp = defineAsyncComponent({
   errorComponent: createRemoteErrorState(t('nav.agent'), hostConfig.remoteAgentOrigin),
   delay: 100,
 })
+
+const RemoteToolsApp = defineAsyncComponent({
+  loader: () => import('remote_tools/ToolsApp'),
+  loadingComponent: RemoteLoadingState,
+  errorComponent: createRemoteErrorState(t('nav.tools'), hostConfig.remoteToolsOrigin),
+  delay: 100,
+})
 </script>
 
 <template>
   <div class="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
-    <TitleBar v-if="windowControls" :controls="windowControls" title="Agent Workspace" />
+    <TitleBar
+      v-if="windowControls"
+      :controls="windowControls"
+      title="Agent Workspace"
+      icon="/favicon.ico"
+    />
 
     <div class="flex min-h-0 flex-1 overflow-hidden">
       <!-- 左侧分栏：支持手动收缩展开与 768px 响应式断点自动折叠 -->
@@ -245,6 +259,7 @@ const RemoteAgentApp = defineAsyncComponent({
       <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="remoteRenderKey += 1">
         <RemoteChatApp v-if="activeApp === 'chat'" :key="remoteRenderKey" class="h-full w-full" />
         <RemoteAgentApp v-else-if="activeApp === 'agent'" :key="remoteRenderKey" class="h-full w-full" />
+        <RemoteToolsApp v-else-if="activeApp === 'tools'" :key="remoteRenderKey" class="h-full w-full" />
       </RemoteBoundary>
     </main>
     </div>

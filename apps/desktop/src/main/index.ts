@@ -3,6 +3,7 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { openDatabase } from './db'
 import { createFileSystemBackend, createShellBackend } from './file-system'
 import { registerIpcHandlers, trackWindowState } from './ipc'
+import { createPluginManager } from './plugins'
 import { createProjectHandler } from './projects'
 import { openSettings } from './settings'
 import { closeStaticServer, createMainWindow } from './window'
@@ -30,7 +31,9 @@ async function bootstrap(): Promise<void> {
     mainWindow?.webContents.send('agent:shell:output', event)
   })
 
-  registerIpcHandlers(backend, shell, createProjectHandler(db, () => mainWindow), settings)
+  const plugins = createPluginManager(db)
+
+  registerIpcHandlers(backend, shell, createProjectHandler(db, () => mainWindow), settings, plugins)
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

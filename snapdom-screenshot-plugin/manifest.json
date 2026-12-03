@@ -1,0 +1,49 @@
+{
+  "id": "com.kiriyama.snapdom-screenshot",
+  "name": "SnapDOM Screenshot Tool",
+  "version": "1.0.0",
+  "description": "Capture the current page or a specific DOM element as a JPEG image for multimodal visual inspection.",
+  "icon": "icon.svg",
+  "author": "Kiriyama Agent",
+  "runtime": "browser",
+  "config": [
+    {
+      "key": "maxWidth",
+      "label": "Max Output Width (px)",
+      "type": "number",
+      "required": false,
+      "defaultValue": 1280
+    },
+    {
+      "key": "quality",
+      "label": "JPEG Quality (0.1 - 1.0)",
+      "type": "number",
+      "required": false,
+      "defaultValue": 0.85
+    }
+  ],
+  "tools": [
+    {
+      "name": "capture_screenshot",
+      "description": "Capture the page the user is currently looking at and return it as an image you can see. Use it when the answer depends on what is actually rendered: layout bugs, styling issues, visual regressions, or the user saying \"this looks wrong\". Defaults to the whole app view; pass a CSS selector to capture a single element instead.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "selector": {
+            "type": "string",
+            "description": "CSS selector of the element to capture. Omit to capture the whole app view."
+          },
+          "width": {
+            "type": "number",
+            "description": "Output width in CSS px, capped at 1280. Defaults to 1280."
+          },
+          "note": {
+            "type": "string",
+            "description": "Optional one-line note about what you are trying to check in this screenshot."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -1,8 +1,11 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
   AppSettings,
   DesktopPlatform,
+  InstalledToolPluginDto,
+  PluginInstallResult,
+  PluginsBridge,
   ShellOutputEvent,
   ShellRequest,
   ShellTransport,
@@ -24,10 +27,27 @@ shell.onOutput = (listener: (event: ShellOutputEvent) => void) => {
   }
 }
 
+const plugins: PluginsBridge = {
+  list: (): Promise<InstalledToolPluginDto[]> => ipcRenderer.invoke('agent:plugins:list'),
+  installFromPath: (sourcePath: string): Promise<PluginInstallResult> =>
+    ipcRenderer.invoke('agent:plugins:install', sourcePath),
+  uninstall: (pluginId: string): Promise<boolean> =>
+    ipcRenderer.invoke('agent:plugins:uninstall', pluginId),
+  setEnabled: (pluginId: string, enabled: boolean): Promise<InstalledToolPluginDto | null> =>
+    ipcRenderer.invoke('agent:plugins:set-enabled', pluginId, enabled),
+  updateConfig: (
+    pluginId: string,
+    config: Record<string, string | number | boolean>
+  ): Promise<InstalledToolPluginDto | null> =>
+    ipcRenderer.invoke('agent:plugins:update-config', pluginId, config),
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+}
+
 const agentBridge = {
   fs: (request: FsRequest) => ipcRenderer.invoke('agent:fs', request),
   shell,
   projects: (request: ProjectRequest) => ipcRenderer.invoke('agent:projects', request),
+  plugins,
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('agent:settings:get'),
     update: (patch: Partial<AppSettings>): Promise<AppSettings> =>

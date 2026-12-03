@@ -3,17 +3,19 @@ import type { FileSystemBackend } from '@agent/fs'
 import type { FsRequest, ProjectRequest, ProjectResult } from '@agent/fs/bridge'
 import { handleFsRequest, handleShellRequest, type ShellRunner } from '@agent/fs-node'
 import type { AppSettings, ShellRequest } from '@agent/platform'
+import type { PluginManager } from './plugins'
 import type { SettingsStore } from './settings'
 
 /**
- * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置五条通道。
+ * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理六条通道。
  * 所有通道都由 preload 的 `agentBridge` 调用，渲染进程拿不到 ipcRenderer 本身。
  */
 export function registerIpcHandlers(
   backend: FileSystemBackend,
   shell: ShellRunner,
   handleProject: (request: ProjectRequest) => Promise<ProjectResult>,
-  settings: SettingsStore
+  settings: SettingsStore,
+  plugins: PluginManager
 ): void {
   ipcMain.handle('agent:fs', (_event, request: FsRequest) => handleFsRequest(backend, request))
   ipcMain.handle('agent:shell', (_event, request: ShellRequest) => handleShellRequest(shell, request))
@@ -22,6 +24,23 @@ export function registerIpcHandlers(
   // 主进程里那份缓存就是权威，这里读到的永远是夹好范围的值
   ipcMain.handle('agent:settings:get', () => settings.current())
   ipcMain.handle('agent:settings:update', (_event, patch: Partial<AppSettings>) => settings.update(patch))
+
+  // 自有工具插件安装 / 卸载 / 启停 / 配置持久化（SQLite + Drizzle ORM）
+  ipcMain.handle('agent:plugins:list', () => plugins.list())
+  ipcMain.handle('agent:plugins:install', (_event, sourcePath: string) =>
+    plugins.installFromPath(sourcePath)
+  )
+  ipcMain.handle('agent:plugins:uninstall', (_event, pluginId: string) =>
+    plugins.uninstall(pluginId)
+  )
+  ipcMain.handle('agent:plugins:set-enabled', (_event, pluginId: string, enabled: boolean) =>
+    plugins.setEnabled(pluginId, enabled)
+  )
+  ipcMain.handle(
+    'agent:plugins:update-config',
+    (_event, pluginId: string, config: Record<string, string | number | boolean>) =>
+      plugins.updateConfig(pluginId, config)
+  )
 
   ipcMain.on('agent:window:minimize', (event) => windowOf(event.sender.id)?.minimize())
   ipcMain.on('agent:window:toggle-maximize', (event) => {

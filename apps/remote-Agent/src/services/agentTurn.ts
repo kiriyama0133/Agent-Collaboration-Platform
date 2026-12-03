@@ -1,5 +1,5 @@
 import { submitToolResult, streamChat, type ChatAttachmentDto, type ChatStreamEvent, type HubConnection } from '@agent/api-client'
-import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/fs/tools'
+import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/tools'
 import { connect, getTool, resolveAgentLimits } from './agentSession'
 
 export interface AgentTurnContext {

@@ -24,6 +24,7 @@
     "@agent/fs": "workspace:*",
     "@agent/fs-node": "workspace:*",
     "@agent/platform": "workspace:*",
+    "@kiriyama-agent/tool-sdk": "workspace:*",
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "drizzle-orm": "1.0.0-rc.6",

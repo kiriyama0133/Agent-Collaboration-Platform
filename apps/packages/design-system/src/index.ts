@@ -12,6 +12,20 @@ export { Tabs, type TabItem } from './components/ui/tabs'
 export { TitleBar } from './components/ui/title-bar'
 export { VirtualList } from './components/ui/virtual-list'
 export { Toaster, toaster } from './components/ui/toast'
+export { SearchInput } from './components/ui/search-input'
+export { Accordion, type AccordionSection } from './components/ui/accordion'
+export { Switch } from './components/ui/switch'
+export { NumberInput } from './components/ui/number-input'
+export {
+  AgentTrace,
+  AgentStepRow,
+  type AgentPhase,
+  type AgentStep,
+  type AgentStepFileChange,
+  type AgentStepImage,
+  type AgentStepKind,
+  type AgentStepStatus,
+} from './components/ui/agent-trace'
 
 // Re-export Ark UI headless primitives for custom composition across host and remote apps
 export { ark } from '@ark-ui/vue/factory'
@@ -21,6 +35,7 @@ export { Collapsible as ArkCollapsible } from '@ark-ui/vue/collapsible'
 export { Dialog as ArkDialog } from '@ark-ui/vue/dialog'
 export { Drawer as ArkDrawer } from '@ark-ui/vue/drawer'
 export { Menu as ArkMenu } from '@ark-ui/vue/menu'
+export { NumberInput as ArkNumberInput } from '@ark-ui/vue/number-input'
 export { Popover as ArkPopover } from '@ark-ui/vue/popover'
 export { Select as ArkSelect } from '@ark-ui/vue/select'
 export { Splitter as ArkSplitter } from '@ark-ui/vue/splitter'
