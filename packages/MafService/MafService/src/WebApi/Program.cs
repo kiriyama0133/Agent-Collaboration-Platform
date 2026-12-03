@@ -55,8 +55,14 @@ builder.AddPostgreSQLPersistence();
 services.AddInProcessMediator();
 
 // Setup SignalR (conversation hub consumed by the web frontend)
+// 默认 32 KB 会直接截断图片附件或前端截图工具回传的 base64 消息；
+// 按业务上限（4 张 × 4 MB × base64 4/3 膨胀 + 文本余量）放宽到 24 MB，由业务层 ChatAttachments.Accept 做精细校验。
 // 开发期把服务端异常原文回传给客户端，否则客户端只会看到 "Failed to invoke 'X' due to an error on the server."
-services.AddSignalR(options => options.EnableDetailedErrors = builder.Environment.IsDevelopment());
+services.AddSignalR(options =>
+{
+    options.EnableDetailedErrors = builder.Environment.IsDevelopment();
+    options.MaximumReceiveMessageSize = 24 * 1024 * 1024;
+});
 
 // Setup Cross-Process Communication (MassTransit v8 + RabbitMQ + PostgreSQL EF Core Outbox)
 services.AddCrossProcessMassTransit(builder.Configuration);
