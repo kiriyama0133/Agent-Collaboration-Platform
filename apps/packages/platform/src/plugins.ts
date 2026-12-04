@@ -26,6 +26,13 @@ export interface InstalledToolPluginDto {
       file?: string
       parameters: Record<string, unknown>
     }>
+    skills: Array<{
+      name: string
+      description: string
+      file?: string
+      content?: string
+      mode: 'on-demand' | 'always'
+    }>
   }
   installDir: string
   enabled: boolean
@@ -47,6 +54,8 @@ export interface PluginsBridge {
     pluginId: string,
     config: Record<string, string | number | boolean>
   ): Promise<InstalledToolPluginDto | null>
+  /** 按需读取已安装插件随附的 Skill 文档（渐进式披露） */
+  readSkill(pluginId: string, skillName: string): Promise<string | null>
   /** 通过 Electron webUtils.getPathForFile 获取拖拽文件的真实本机路径 */
   getPathForFile(file: File): string
 }

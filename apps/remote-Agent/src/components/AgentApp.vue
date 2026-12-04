@@ -3,16 +3,30 @@ import { computed, defineAsyncComponent, defineComponent, h, nextTick, onMounted
 import { storeToRefs } from 'pinia'
 import { globalStore } from '@agent/app-state'
 import { useI18n } from '@agent/locales'
-import { Button, FileTree, Skeleton, SplitPane, type FileTreeNode, type SplitterPanel } from '@agent/design-system'
+import {
+  ArkDialog,
+  Button,
+  FileTree,
+  Skeleton,
+  SplitPane,
+  toaster,
+  type DropdownItem,
+  type FileTreeContextAction,
+  type FileTreeNode,
+  type SplitterPanel,
+} from '@agent/design-system'
 import { detectRuntime } from '@agent/platform'
 import {
   CircleAlert,
+  ClipboardPaste,
+  Copy,
   Download,
   FileText,
   FilePlus2,
   FolderPlus,
   FolderTree,
   Loader2,
+  Pencil,
   RefreshCw,
   Save,
   Terminal,
@@ -92,6 +106,7 @@ const {
   tabs,
   activePath,
   activeName,
+  clipboard,
   content,
   dirty,
   language,
@@ -107,6 +122,9 @@ const {
   saveFile,
   createEntry,
   moveEntry,
+  copyNode,
+  renameNode,
+  pasteNode,
   deleteEntry,
   applyExternalChange,
   clearError,
@@ -119,6 +137,15 @@ const draftInput = ref<HTMLInputElement>()
 
 const projectName = ref('')
 const creatingProject = ref(false)
+
+// 右键菜单：重命名与删除确认弹窗状态
+const renameDialogOpen = ref(false)
+const renameTarget = ref<FileTreeNode | null>(null)
+const renameDraft = ref('')
+const renameInput = ref<HTMLInputElement>()
+
+const deleteDialogOpen = ref(false)
+const deleteTarget = ref<{ path: string; name: string } | null>(null)
 
 async function createProject() {
   if (creatingProject.value) return
@@ -197,12 +224,131 @@ function setContent(value: string) {
   content.value = value
 }
 
-async function removeActive() {
+function requestDelete(path: string, name: string) {
+  deleteTarget.value = { path, name }
+  deleteDialogOpen.value = true
+}
+
+async function confirmDelete() {
+  const target = deleteTarget.value
+  if (!target) return
+
+  const ok = await deleteEntry(target.path)
+  deleteDialogOpen.value = false
+  deleteTarget.value = null
+
+  if (ok) {
+    if (selectedPath.value === target.path || selectedPath.value?.startsWith(`${target.path}/`)) {
+      selectedPath.value = activePath.value
+    }
+    toaster.success({ title: t('agent.tree.deleted', { name: target.name }) })
+  }
+}
+
+function removeActive() {
   const path = activePath.value
   if (!path) return
-  if (!window.confirm(t('agent.confirm.delete', { name: activeName.value }))) return
-  await deleteEntry(path)
-  selectedPath.value = undefined
+  requestDelete(path, activeName.value)
+}
+
+function openRenameDialog(node: FileTreeNode) {
+  renameTarget.value = node
+  renameDraft.value = node.name
+  renameDialogOpen.value = true
+
+  void nextTick(() => {
+    const input = renameInput.value
+    if (!input) return
+    input.focus()
+    const dot = node.type === 'file' ? node.name.lastIndexOf('.') : -1
+    if (dot > 0) {
+      input.setSelectionRange(0, dot)
+    } else {
+      input.select()
+    }
+  })
+}
+
+async function confirmRename() {
+  const target = renameTarget.value
+  const nextName = renameDraft.value.trim()
+  if (!target || !nextName) return
+
+  const renamedPath = await renameNode(target.path, nextName)
+  if (!renamedPath) return
+
+  renameDialogOpen.value = false
+  renameTarget.value = null
+  if (selectedPath.value === target.path) {
+    selectedPath.value = renamedPath
+  }
+  toaster.success({ title: t('agent.tree.renamed', { name: nextName }) })
+}
+
+function contextMenuItems(node: FileTreeNode | null): DropdownItem[] {
+  if (!node) {
+    return [
+      {
+        value: 'paste',
+        label: t('agent.tree.paste'),
+        icon: ClipboardPaste,
+        disabled: !clipboard.value,
+      },
+    ]
+  }
+
+  return [
+    {
+      value: 'copy',
+      label: t('agent.tree.copy'),
+      icon: Copy,
+    },
+    {
+      value: 'paste',
+      label: t('agent.tree.paste'),
+      icon: ClipboardPaste,
+      disabled: !clipboard.value,
+    },
+    {
+      value: 'rename',
+      label: t('agent.tree.rename'),
+      icon: Pencil,
+      separatorBefore: true,
+    },
+    {
+      value: 'delete',
+      label: t('agent.tree.delete'),
+      icon: Trash2,
+      danger: true,
+    },
+  ]
+}
+
+async function onTreeContextAction({ action, node }: FileTreeContextAction) {
+  if (action === 'copy' && node) {
+    copyNode(node)
+    toaster.info({ title: t('agent.tree.copied', { name: node.name }) })
+    return
+  }
+
+  if (action === 'paste') {
+    const pastedPath = await pasteNode(node)
+    if (pastedPath) {
+      selectedPath.value = pastedPath
+      const pastedName = pastedPath.slice(pastedPath.lastIndexOf('/') + 1)
+      toaster.success({ title: t('agent.tree.pasted', { name: pastedName }) })
+    }
+    return
+  }
+
+  if (action === 'rename' && node) {
+    openRenameDialog(node)
+    return
+  }
+
+  if (action === 'delete' && node) {
+    requestDelete(node.path, node.name)
+  }
 }
 
 onMounted(() => {
@@ -361,9 +507,11 @@ watch(
             v-model:expanded="expanded"
             v-model:selected-path="selectedPath"
             :nodes="nodes"
+            :context-menu-items="contextMenuItems"
             draggable
             @select="onSelect"
             @move="moveEntry"
+            @context-action="onTreeContextAction"
           />
         </div>
       </template>
@@ -424,5 +572,93 @@ watch(
         </SplitPane>
       </template>
     </SplitPane>
+
+    <!-- 重命名弹窗 -->
+    <ArkDialog.Root
+      :open="renameDialogOpen"
+      @update:open="(val: boolean) => (renameDialogOpen = val)"
+    >
+      <ArkDialog.Backdrop class="fixed inset-0 z-40 bg-black/40" />
+      <ArkDialog.Positioner class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <ArkDialog.Content
+          class="relative flex w-[min(92vw,400px)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-lg outline-none"
+        >
+          <div class="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+            <div class="flex items-center gap-2">
+              <Pencil class="size-4 text-primary" />
+              <ArkDialog.Title class="text-sm font-semibold text-foreground">
+                {{ t('agent.tree.renameTitle') }}
+              </ArkDialog.Title>
+            </div>
+            <ArkDialog.CloseTrigger as-child>
+              <Button variant="ghost" size="icon" class="h-7 w-7">
+                <X class="size-4" />
+              </Button>
+            </ArkDialog.CloseTrigger>
+          </div>
+
+          <form class="flex flex-col gap-4 p-5" @submit.prevent="confirmRename">
+            <input
+              ref="renameInput"
+              v-model="renameDraft"
+              :placeholder="t('agent.tree.renamePlaceholder')"
+              class="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
+            />
+            <div class="flex justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" @click="renameDialogOpen = false">
+                {{ t('agent.create.cancel') }}
+              </Button>
+              <Button type="submit" size="sm" :disabled="!renameDraft.trim() || busy">
+                {{ t('agent.tree.renameConfirm') }}
+              </Button>
+            </div>
+          </form>
+        </ArkDialog.Content>
+      </ArkDialog.Positioner>
+    </ArkDialog.Root>
+
+    <!-- 删除确认弹窗 -->
+    <ArkDialog.Root
+      :open="deleteDialogOpen"
+      @update:open="(val: boolean) => (deleteDialogOpen = val)"
+    >
+      <ArkDialog.Backdrop class="fixed inset-0 z-40 bg-black/40" />
+      <ArkDialog.Positioner class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <ArkDialog.Content
+          class="relative flex w-[min(92vw,400px)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-lg outline-none"
+        >
+          <div class="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+            <div class="flex items-center gap-2">
+              <div class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+                <Trash2 class="size-4" />
+              </div>
+              <ArkDialog.Title class="text-sm font-semibold text-foreground">
+                {{ t('agent.tree.deleteTitle') }}
+              </ArkDialog.Title>
+            </div>
+            <ArkDialog.CloseTrigger as-child>
+              <Button variant="ghost" size="icon" class="h-7 w-7">
+                <X class="size-4" />
+              </Button>
+            </ArkDialog.CloseTrigger>
+          </div>
+
+          <div class="px-5 py-4">
+            <ArkDialog.Description class="text-xs leading-relaxed text-muted-foreground">
+              {{ t('agent.confirm.delete', { name: deleteTarget?.name ?? '' }) }}
+            </ArkDialog.Description>
+          </div>
+
+          <div class="flex justify-end gap-2 border-t border-border px-5 py-3">
+            <Button variant="outline" size="sm" :disabled="busy" @click="deleteDialogOpen = false">
+              {{ t('agent.create.cancel') }}
+            </Button>
+            <Button variant="destructive" size="sm" :disabled="busy" @click="confirmDelete">
+              {{ t('agent.tree.deleteConfirm') }}
+            </Button>
+          </div>
+        </ArkDialog.Content>
+      </ArkDialog.Positioner>
+    </ArkDialog.Root>
   </div>
 </template>

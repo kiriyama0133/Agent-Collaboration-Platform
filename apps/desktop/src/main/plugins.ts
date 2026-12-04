@@ -33,10 +33,16 @@ export interface PluginManager {
     pluginId: string,
     config: Record<string, string | number | boolean>
   ): Promise<InstalledToolPluginDto | null>
+  readSkill(pluginId: string, skillName: string): Promise<string | null>
 }
 
 function toDto(row: ToolPluginRow): InstalledToolPluginDto {
-  const manifest = JSON.parse(row.manifestJson) as InstalledToolPluginDto['manifest']
+  const rawManifest = JSON.parse(row.manifestJson) as InstalledToolPluginDto['manifest']
+  const manifest: InstalledToolPluginDto['manifest'] = {
+    ...rawManifest,
+    tools: rawManifest.tools ?? [],
+    skills: rawManifest.skills ?? [],
+  }
   const config = JSON.parse(row.configJson) as Record<string, string | number | boolean>
 
   return {
@@ -118,7 +124,9 @@ export function createPluginManager(db: AppDatabase): PluginManager {
         }
 
         const manifest = parsed.data
-        const fileCheckError = await validateToolFiles(pluginSourceDir, manifest)
+        const fileCheckError =
+          (await validateToolFiles(pluginSourceDir, manifest)) ??
+          (await validateSkillFiles(pluginSourceDir, manifest))
         if (fileCheckError) {
           return { ok: false, error: fileCheckError }
         }
@@ -229,6 +237,27 @@ export function createPluginManager(db: AppDatabase): PluginManager {
       const updated = findRow(pluginId)
       return updated ? toDto(updated) : null
     },
+
+    async readSkill(pluginId: string, skillName: string): Promise<string | null> {
+      const existing = findRow(pluginId)
+      if (!existing) return null
+
+      const dto = toDto(existing)
+      const skill = dto.manifest.skills.find((item) => item.name === skillName)
+      if (!skill) return null
+
+      if (skill.content) return skill.content
+      if (!skill.file) return null
+
+      const resolvedFile = resolve(existing.installDir, skill.file)
+      if (!isPathInside(existing.installDir, resolvedFile)) return null
+
+      try {
+        return await readFile(resolvedFile, 'utf-8')
+      } catch {
+        return null
+      }
+    },
   }
 }
 
@@ -303,6 +332,32 @@ async function validateToolFiles(pluginDir: string, manifest: PluginManifest): P
   for (let index = 0; index < checks.length; index += 1) {
     if (!stats[index]?.isFile()) {
       return `找不到工具「${checks[index].name}」声明的执行脚本：${checks[index].file}`
+    }
+  }
+
+  return null
+}
+
+async function validateSkillFiles(pluginDir: string, manifest: PluginManifest): Promise<string | null> {
+  const checks: Array<{ name: string; file: string; resolvedFile: string }> = []
+  for (const skill of manifest.skills) {
+    if (!skill.file) continue
+    const resolvedFile = resolve(pluginDir, skill.file)
+    if (!isPathInside(pluginDir, resolvedFile)) {
+      return `Skill「${skill.name}」的文档路径越界：${skill.file}`
+    }
+    checks.push({ name: skill.name, file: skill.file, resolvedFile })
+  }
+
+  if (checks.length === 0) return null
+
+  const stats = await Promise.all(
+    checks.map((item) => stat(item.resolvedFile).catch(() => null))
+  )
+
+  for (let index = 0; index < checks.length; index += 1) {
+    if (!stats[index]?.isFile()) {
+      return `找不到 Skill「${checks[index].name}」声明的文档文件：${checks[index].file}`
     }
   }
 

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { inject } from 'vue'
 import { TreeView, type TreeCollection } from '@ark-ui/vue/tree-view'
 import { ChevronRight, File as FileIcon, FileCode, FileJson, FileText, Folder, FolderOpen } from 'lucide-vue-next'
 import { useFileTreeDrag } from './useFileTreeDrag'
-import type { FileTreeNode } from './types'
+import { FILE_TREE_CONTEXT_KEY, type FileTreeNode } from './types'
 
 const props = defineProps<{
   nodes: FileTreeNode[]
@@ -13,6 +14,7 @@ const props = defineProps<{
 }>()
 
 const { dragging, dropTarget, start, over, leave, drop, end } = useFileTreeDrag()
+const setContextNode = inject(FILE_TREE_CONTEXT_KEY, undefined)
 
 const CODE_EXTENSIONS = new Set(['ts', 'tsx', 'js', 'jsx', 'vue', 'css', 'html', 'sh', 'py', 'cs', 'go', 'rs', 'sql'])
 
@@ -43,6 +45,7 @@ const rowClass =
           :draggable="props.draggable ? 'true' : undefined"
           :data-dragging="dragging === node.path ? '' : undefined"
           :data-drop="dropState(node)"
+          @contextmenu="setContextNode?.(node)"
           @dragstart="start(node, $event)"
           @dragover.prevent="over(node, $event)"
           @dragleave="leave(node)"
@@ -74,6 +77,7 @@ const rowClass =
         :draggable="props.draggable ? 'true' : undefined"
         :data-dragging="dragging === node.path ? '' : undefined"
         :data-drop="dropState(node)"
+        @contextmenu="setContextNode?.(node)"
         @dragstart="start(node, $event)"
         @dragover.prevent="over(node, $event)"
         @dragleave="leave(node)"

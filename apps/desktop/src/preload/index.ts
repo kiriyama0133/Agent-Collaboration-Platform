@@ -40,6 +40,8 @@ const plugins: PluginsBridge = {
     config: Record<string, string | number | boolean>
   ): Promise<InstalledToolPluginDto | null> =>
     ipcRenderer.invoke('agent:plugins:update-config', pluginId, config),
+  readSkill: (pluginId: string, skillName: string): Promise<string | null> =>
+    ipcRenderer.invoke('agent:plugins:read-skill', pluginId, skillName),
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 }
 

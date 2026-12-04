@@ -9,6 +9,7 @@ export {
 } from './provider'
 export { readTree, ancestorPaths, type FileNode } from './tree'
 export {
+  copyEntry,
   createDirectory,
   createFile,
   entryExists,

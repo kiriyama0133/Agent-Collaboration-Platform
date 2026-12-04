@@ -6,7 +6,13 @@ export { Skeleton } from './components/ui/skeleton'
 export { countLineChanges, type LineChangeStat } from './components/ui/diff-view/diff-stat'
 export { Dropdown, type DropdownItem } from './components/ui/dropdown'
 export { Drawer, type DrawerSide, type DrawerSize } from './components/ui/drawer'
-export { FileTree, type FileDropPosition, type FileTreeMove, type FileTreeNode } from './components/ui/file-tree'
+export {
+  FileTree,
+  type FileDropPosition,
+  type FileTreeContextAction,
+  type FileTreeMove,
+  type FileTreeNode,
+} from './components/ui/file-tree'
 export { SplitPane, type SplitterOrientation, type SplitterPanel } from './components/ui/splitter'
 export { Tabs, type TabItem } from './components/ui/tabs'
 export { TitleBar } from './components/ui/title-bar'

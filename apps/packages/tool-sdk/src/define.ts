@@ -95,10 +95,11 @@ export interface DefinedToolPlugin<TConfig extends Record<string, unknown> = Rec
 }
 
 export interface DefinePluginOptions<TConfig extends Record<string, unknown> = Record<string, unknown>> {
-  manifest: Omit<PluginManifest, 'tools'> & {
+  manifest: Omit<PluginManifest, 'tools' | 'skills'> & {
     tools?: PluginManifest['tools']
+    skills?: PluginManifest['skills']
   }
-  tools: readonly DefinedTool<ZodRawShape, TConfig>[]
+  tools?: readonly DefinedTool<ZodRawShape, TConfig>[]
 }
 
 /**
@@ -108,9 +109,10 @@ export interface DefinePluginOptions<TConfig extends Record<string, unknown> = R
 export function definePlugin<TConfig extends Record<string, unknown> = Record<string, unknown>>(
   options: DefinePluginOptions<TConfig>
 ): DefinedToolPlugin<TConfig> {
+  const registeredTools = options.tools ?? []
   const manifestTools: PluginManifest['tools'] =
     options.manifest.tools ??
-    options.tools.map((tool) => ({
+    registeredTools.map((tool) => ({
       name: tool.name,
       description: tool.description,
       parameters: tool.jsonSchema,
@@ -120,7 +122,8 @@ export function definePlugin<TConfig extends Record<string, unknown> = Record<st
     manifest: {
       ...options.manifest,
       tools: manifestTools,
+      skills: options.manifest.skills ?? [],
     },
-    tools: options.tools,
+    tools: registeredTools,
   }
 }

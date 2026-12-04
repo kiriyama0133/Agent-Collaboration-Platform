@@ -45,5 +45,13 @@
         "additionalProperties": false
       }
     }
+  ],
+  "skills": [
+    {
+      "name": "visual-debugging",
+      "description": "Use when diagnosing UI layout, overflow, styling, or visual regressions with capture_screenshot.",
+      "file": "skills/visual-debugging/SKILL.md",
+      "mode": "on-demand"
+    }
   ]
 }

@@ -41,6 +41,9 @@ export function registerIpcHandlers(
     (_event, pluginId: string, config: Record<string, string | number | boolean>) =>
       plugins.updateConfig(pluginId, config)
   )
+  ipcMain.handle('agent:plugins:read-skill', (_event, pluginId: string, skillName: string) =>
+    plugins.readSkill(pluginId, skillName)
+  )
 
   ipcMain.on('agent:window:minimize', (event) => windowOf(event.sender.id)?.minimize())
   ipcMain.on('agent:window:toggle-maximize', (event) => {

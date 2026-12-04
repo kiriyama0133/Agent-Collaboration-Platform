@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import {
   FileSystemError,
+  copyEntry,
   createDirectory,
   createFile,
   entryExists,
@@ -10,6 +11,7 @@ import {
   readTextFile,
   readTree,
   removeEntry,
+  renameEntry,
   writeTextFile,
   type FileNode,
   type FileSystemErrorCode,
@@ -118,11 +120,28 @@ function ancestorsOf(path: string): string[] {
   return directories
 }
 
+function pickUniqueName(existingNames: Set<string>, originalName: string, isDirectory: boolean): string {
+  if (!existingNames.has(originalName)) return originalName
+
+  const dot = isDirectory ? -1 : originalName.lastIndexOf('.')
+  const stem = dot > 0 ? originalName.slice(0, dot) : originalName
+  const ext = dot > 0 ? originalName.slice(dot) : ''
+
+  let candidate = `${stem} copy${ext}`
+  let index = 2
+  while (existingNames.has(candidate)) {
+    candidate = `${stem} copy ${index}${ext}`
+    index += 1
+  }
+  return candidate
+}
+
 export function useAgentWorkspace() {
   const nodes = ref<FileNode[]>([])
   const expanded = ref<string[]>([])
   const tabs = ref<OpenFile[]>([])
   const activePath = ref<string>()
+  const clipboard = ref<FileNode | null>(null)
   const busy = ref(false)
   const errorKey = ref<string>()
   const errorDetail = ref<string>()
@@ -171,6 +190,7 @@ export function useAgentWorkspace() {
     expanded.value = []
     tabs.value = []
     activePath.value = undefined
+    clipboard.value = null
     clearError()
   }
 
@@ -343,15 +363,123 @@ export function useAgentWorkspace() {
     activePath.value = rest[index]?.path ?? rest[index - 1]?.path
   }
 
-  async function deleteEntry(path: string) {
+  function rewriteOpenPaths(from: string, to: string) {
+    const nextTabs: OpenFile[] = []
+    for (const tab of tabs.value) {
+      if (tab.path === from) {
+        nextTabs.push({ ...tab, path: to })
+      } else if (tab.path.startsWith(`${from}/`)) {
+        nextTabs.push({ ...tab, path: to + tab.path.slice(from.length) })
+      } else {
+        nextTabs.push(tab)
+      }
+    }
+    tabs.value = nextTabs
+
+    if (activePath.value === from) {
+      activePath.value = to
+    } else if (activePath.value?.startsWith(`${from}/`)) {
+      activePath.value = to + activePath.value.slice(from.length)
+    }
+
+    if (clipboard.value) {
+      if (clipboard.value.path === from) {
+        clipboard.value = { ...clipboard.value, path: to, name: nameOf(to) }
+      } else if (clipboard.value.path.startsWith(`${from}/`)) {
+        clipboard.value = {
+          ...clipboard.value,
+          path: to + clipboard.value.path.slice(from.length),
+        }
+      }
+    }
+  }
+
+  function copyNode(node: FileNode) {
+    clipboard.value = node
+  }
+
+  async function renameNode(path: string, newName: string): Promise<string | null> {
+    const trimmed = newName.trim()
+    if (!trimmed || trimmed.includes('/') || trimmed.includes('\\')) {
+      errorKey.value = 'agent.error.invalidPath'
+      errorDetail.value = trimmed
+      return null
+    }
+
+    const parent = parentPath(path)
+    const destination = joinPath(parent, trimmed)
+    if (destination === path) return path
+
+    busy.value = true
+    try {
+      const fs = await getFileSystem()
+      if (await entryExists(fs, destination)) {
+        errorKey.value = 'agent.error.exists'
+        errorDetail.value = destination
+        return null
+      }
+
+      await renameEntry(fs, path, destination)
+      rewriteOpenPaths(path, destination)
+      await reload()
+      clearError()
+      return destination
+    } catch (error) {
+      fail(error)
+      return null
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function pasteNode(targetNode: FileNode | null): Promise<string | null> {
+    const source = clipboard.value
+    if (!source) return null
+
+    const targetDir = targetNode
+      ? targetNode.type === 'directory'
+        ? targetNode.path
+        : parentPath(targetNode.path)
+      : '/'
+
+    busy.value = true
+    try {
+      const fs = await getFileSystem()
+      const entries = await fs.readdirEntries(targetDir)
+      const existingNames = new Set(entries.map((entry) => entry.name))
+      const uniqueName = pickUniqueName(existingNames, source.name, source.type === 'directory')
+      const destination = joinPath(targetDir, uniqueName)
+
+      await copyEntry(fs, source.path, destination)
+      expanded.value = [...new Set([...expanded.value, targetDir])]
+      await reload()
+      clearError()
+      return destination
+    } catch (error) {
+      fail(error)
+      return null
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function deleteEntry(path: string): Promise<boolean> {
     busy.value = true
     try {
       await removeEntry(await getFileSystem(), path)
       closeFilesUnder(path)
+      if (
+        clipboard.value &&
+        (clipboard.value.path === path || clipboard.value.path.startsWith(`${path}/`))
+      ) {
+        clipboard.value = null
+      }
       await reload()
       clearError()
+      return true
     } catch (error) {
       fail(error)
+      return false
     } finally {
       busy.value = false
     }
@@ -391,6 +519,7 @@ export function useAgentWorkspace() {
     tabs,
     activePath,
     activeName,
+    clipboard,
     content,
     dirty,
     language,
@@ -406,6 +535,9 @@ export function useAgentWorkspace() {
     saveFile,
     createEntry,
     moveEntry,
+    copyNode,
+    renameNode,
+    pasteNode,
     deleteEntry,
     applyExternalChange,
     clearError,

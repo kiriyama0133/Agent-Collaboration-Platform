@@ -53,6 +53,31 @@ export async function renameEntry(fs: FileSystem, from: string, to: string): Pro
   await fs.rename(source, destination)
 }
 
+/** 递归复制文件或目录：自动拦截把目录复制到自身子树里的成环操作 */
+export async function copyEntry(fs: FileSystem, from: string, to: string): Promise<void> {
+  const source = normalizePath(from)
+  const destination = normalizePath(to)
+  if (isRootPath(source)) throw new FileSystemError('permission_denied', '不能复制根目录')
+  if (destination === source || destination.startsWith(`${source}/`)) {
+    throw new FileSystemError('invalid_path', '不能将目录复制到其自身或子目录中')
+  }
+  await requireExists(fs, source)
+  if (await fs.exists(destination)) throw new FileSystemError('already_exists', `已存在：${destination}`)
+
+  if (await fs.isDir(source)) {
+    await createDirectory(fs, destination)
+    const entries = await fs.readdirEntries(source)
+    for (const entry of entries) {
+      // eslint-disable-next-line no-await-in-loop -- 复制串行：避免大目录把 IPC / OPFS 并发打满
+      await copyEntry(fs, joinPath(source, entry.name), joinPath(destination, entry.name))
+    }
+    return
+  }
+
+  const content = await fs.readText(source)
+  await fs.writeText(destination, content)
+}
+
 /** 递归删除：端口层 rmdir 只吃空目录，所以自己先清空 */
 export async function removeEntry(fs: FileSystem, path: string): Promise<void> {
   const target = normalizePath(path)
