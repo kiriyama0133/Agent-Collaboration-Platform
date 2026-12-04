@@ -29,7 +29,7 @@ export declare const useAgentProjectStore: import("pinia").StoreDefinition<"remo
     create: (name: string) => Promise<AgentProject | null>;
     rename: (id: string, name: string) => Promise<void>;
     remove: (id: string) => Promise<void>;
-}, "loading" | "projects" | "currentId" | "ready">, Pick<{
+}, "projects" | "currentId" | "loading" | "ready">, Pick<{
     projects: import("vue").Ref<{
         id: string;
         name: string;
@@ -79,4 +79,4 @@ export declare const useAgentProjectStore: import("pinia").StoreDefinition<"remo
     create: (name: string) => Promise<AgentProject | null>;
     rename: (id: string, name: string) => Promise<void>;
     remove: (id: string) => Promise<void>;
-}, "open" | "remove" | "rename" | "create" | "initialize" | "refresh">>;
+}, "remove" | "open" | "initialize" | "refresh" | "create" | "rename">>;

@@ -2,6 +2,7 @@ export const zhCN = {
   nav: {
     chat: '聊天',
     agent: 'Agent',
+    design: 'OpenPencil',
     tools: '工具',
     workflow: '工作流',
     knowledge: '知识库',
@@ -380,6 +381,42 @@ export const zhCN = {
       success: '已成功卸载「{name}」',
       mcpSuccess: '已成功移除「{name}」',
       failed: '卸载「{name}」失败',
+    },
+  },
+  design: {
+    title: 'OpenPencil 画布',
+    sidebar: {
+      title: '画布实例',
+      create: '新建画布',
+      placeholder: '输入画布名称',
+      created: '已新建画布「{name}」',
+      deleted: '已删除画布「{name}」',
+    },
+    tools: {
+      frame: '画框',
+      rect: '矩形',
+      ellipse: '圆形',
+      text: '文本',
+      icon: '星标',
+    },
+    inspector: {
+      title: '属性',
+      name: '名称',
+      fill: '填充色',
+      radius: '圆角',
+      text: '文本内容',
+      fontSize: '字号',
+      empty: '点击画布上的图层即可编辑属性或拖拽移动',
+    },
+    actions: {
+      cancel: '取消',
+      delete: '删除',
+    },
+    toast: {
+      exportedSvg: '已导出 SVG 文件',
+      exportedPng: '已导出 PNG 图片',
+      copiedSvg: '已复制 SVG 代码到剪贴板',
+      exportFailed: '导出失败',
     },
   },
 }

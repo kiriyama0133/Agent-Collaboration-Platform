@@ -17,10 +17,12 @@ export default defineConfig(({ mode }) => {
   const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
   const remoteAgentOrigin = env.VITE_REMOTE_AGENT_URL || 'http://localhost:3002'
   const remoteToolsOrigin = env.VITE_REMOTE_TOOLS_URL || 'http://localhost:3003'
+  const remoteDesignOrigin = env.VITE_REMOTE_DESIGN_URL || 'http://localhost:3004'
 
   const remoteChatEntry = env.VITE_REMOTE_CHAT_ENTRY || `${remoteChatOrigin}/remoteEntry.js`
   const remoteAgentEntry = env.VITE_REMOTE_AGENT_ENTRY || `${remoteAgentOrigin}/remoteEntry.js`
   const remoteToolsEntry = env.VITE_REMOTE_TOOLS_ENTRY || `${remoteToolsOrigin}/remoteEntry.js`
+  const remoteDesignEntry = env.VITE_REMOTE_DESIGN_ENTRY || `${remoteDesignOrigin}/remoteEntry.js`
 
   return {
     envDir,
@@ -50,6 +52,13 @@ export default defineConfig(({ mode }) => {
             name: 'remote_tools',
             entry: remoteToolsEntry,
             entryGlobalName: 'remote_tools',
+            shareScope: 'default',
+          },
+          remote_design: {
+            type: 'module',
+            name: 'remote_design',
+            entry: remoteDesignEntry,
+            entryGlobalName: 'remote_design',
             shareScope: 'default',
           },
         },

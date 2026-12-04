@@ -26,6 +26,14 @@ extraResources:
     to: web/remotes/agent
     filter:
       - '**/*'
+  - from: ../remote-Tools/dist
+    to: web/remotes/tools
+    filter:
+      - '**/*'
+  - from: ../remote-Design/dist
+    to: web/remotes/design
+    filter:
+      - '**/*'
 win:
   executableName: desktop
 nsis:

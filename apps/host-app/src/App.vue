@@ -6,6 +6,7 @@ import { hasDesktopBridge, type DesktopWindowControls } from '@agent/platform'
 import {
   MessageSquare,
   Bot,
+  PenTool,
   Wrench,
   Workflow,
   BookOpen,
@@ -20,7 +21,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import SidebarOutlet from './components/SidebarOutlet.vue'
 import RemoteBoundary from './components/RemoteBoundary.vue'
 
-type MicroAppKey = 'chat' | 'agent' | 'tools' | 'workflow' | 'knowledge'
+type MicroAppKey = 'chat' | 'agent' | 'design' | 'tools' | 'workflow' | 'knowledge'
 
 interface NavItem {
   key: MicroAppKey
@@ -33,6 +34,7 @@ const { t } = useI18n()
 const navItems: NavItem[] = [
   { key: 'chat', labelKey: 'nav.chat', icon: MessageSquare },
   { key: 'agent', labelKey: 'nav.agent', icon: Bot },
+  { key: 'design', labelKey: 'nav.design', icon: PenTool },
   { key: 'tools', labelKey: 'nav.tools', icon: Wrench },
   { key: 'workflow', labelKey: 'nav.workflow', icon: Workflow },
   { key: 'knowledge', labelKey: 'nav.knowledge', icon: BookOpen },
@@ -55,6 +57,7 @@ const windowControls: DesktopWindowControls | undefined = hasDesktopBridge()
 const sidebarLoaders: Partial<Record<MicroAppKey, () => Promise<{ default: Component }>>> = {
   chat: () => import('remote_chat/ChatSidebar'),
   agent: () => import('remote_agent/AgentSidebar'),
+  design: () => import('remote_design/DesignSidebar'),
 }
 
 function navItemClass(active: boolean) {
@@ -171,6 +174,13 @@ const RemoteToolsApp = defineAsyncComponent({
   errorComponent: createRemoteErrorState(t('nav.tools'), hostConfig.remoteToolsOrigin),
   delay: 100,
 })
+
+const RemoteDesignApp = defineAsyncComponent({
+  loader: () => import('remote_design/DesignApp'),
+  loadingComponent: RemoteLoadingState,
+  errorComponent: createRemoteErrorState(t('nav.design'), hostConfig.remoteDesignOrigin),
+  delay: 100,
+})
 </script>
 
 <template>
@@ -259,6 +269,7 @@ const RemoteToolsApp = defineAsyncComponent({
       <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="remoteRenderKey += 1">
         <RemoteChatApp v-if="activeApp === 'chat'" :key="remoteRenderKey" class="h-full w-full" />
         <RemoteAgentApp v-else-if="activeApp === 'agent'" :key="remoteRenderKey" class="h-full w-full" />
+        <RemoteDesignApp v-else-if="activeApp === 'design'" :key="remoteRenderKey" class="h-full w-full" />
         <RemoteToolsApp v-else-if="activeApp === 'tools'" :key="remoteRenderKey" class="h-full w-full" />
       </RemoteBoundary>
     </main>

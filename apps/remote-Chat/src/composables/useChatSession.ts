@@ -34,6 +34,11 @@ export function useChatSession() {
   const storeRefs = storeToRefs(chatStore)
   const { t, te } = useI18n()
   const inputPrompt = ref('')
+  let activeAbort: AbortController | null = null
+
+  function stopStreaming() {
+    activeAbort?.abort()
+  }
 
   const currentUser = computed(() => globalStore.user)
   const currentTheme = computed(() => globalStore.theme)
@@ -176,18 +181,24 @@ export function useChatSession() {
     inputPrompt.value = ''
     chatStore.appendUserMessage(text)
     const assistantId = chatStore.beginAssistantMessage()
+    const controller = new AbortController()
+    activeAbort = controller
     chatStore.isSending = true
 
     try {
       const connection = await ensureConnection()
+      if (controller.signal.aborted) return
+
       const conversationId = chatStore.activeConversationId ?? (await createConversation(false))
       if (!conversationId) {
         chatStore.removeMessage(assistantId)
         return
       }
+      if (controller.signal.aborted) return
 
       // 事件流驱动状态机：思考 → 生成 → 工具 → 收尾，前端不再解析纯文本
-      for await (const event of streamChat(connection, conversationId, text)) {
+      for await (const event of streamChat(connection, conversationId, text, null, [], [], controller.signal)) {
+        if (controller.signal.aborted) break
         if (event.event === 'error') {
           chatStore.failAssistantMessage(assistantId, resolveErrorText(event))
           return
@@ -196,9 +207,12 @@ export function useChatSession() {
         chatStore.applyChatEvent(assistantId, event)
       }
     } catch (error) {
-      // 连接中断这类传输层失败不会走 error 事件，仍需兜底
-      chatStore.failAssistantMessage(assistantId, describeServerError(error) ?? t('chat.sendFailed'))
+      if (!controller.signal.aborted) {
+        // 连接中断这类传输层失败不会走 error 事件，仍需兜底
+        chatStore.failAssistantMessage(assistantId, describeServerError(error) ?? t('chat.sendFailed'))
+      }
     } finally {
+      if (activeAbort === controller) activeAbort = null
       chatStore.endAssistantMessage(assistantId)
       chatStore.isSending = false
     }
@@ -216,5 +230,6 @@ export function useChatSession() {
     setPinned,
     deleteConversation,
     sendMessage,
+    stopStreaming,
   }
 }

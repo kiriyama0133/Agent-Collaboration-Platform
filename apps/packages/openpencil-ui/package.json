@@ -1,0 +1,27 @@
+{
+  "name": "@agent/openpencil-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src"
+  },
+  "dependencies": {
+    "@agent/design-system": "workspace:*",
+    "@open-pencil/core": "^0.17.0",
+    "@open-pencil/vue": "^0.17.0",
+    "lucide-vue-next": "^0.475.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "typescript": "~5.7.3",
+    "vue-tsc": "^2.2.4"
+  }
+}

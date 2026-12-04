@@ -4,3 +4,5 @@
 @source "../../remote-Chat/src/**/*.vue";
 @source "../../remote-Agent/src/**/*.vue";
 @source "../../remote-Tools/src/**/*.vue";
+@source "../../remote-Design/src/**/*.vue";
+@source "../../packages/openpencil-ui/src/**/*.vue";

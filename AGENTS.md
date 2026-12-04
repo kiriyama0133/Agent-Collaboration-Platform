@@ -158,6 +158,10 @@
    - **[EN]** `SubmitToolResult` must return `bool` and never throw for an unknown `callId`. A late result is a normal race, not a protocol violation: the turn may already have been cancelled, timed out, or bound to a previous `ConnectionId` because SignalR reconnects issue a new id and `Unregister` has already failed the pending calls. Throwing turns that race into a user-visible fault while the caller has nothing to do about it. The backend logs a warning (with connection id and call id) for diagnosis; the frontend treats `false` as "result discarded" and keeps the turn's own outcome.
    - **[CN]** `SubmitToolResult` 必须返回 `bool`，遇到未知 `callId` 时**不得抛异常**。晚到的结果是正常竞态而不是协议错误：这一轮可能已被取消、超时，或因为 SignalR 重连换了 `ConnectionId`（旧连接的 `Unregister` 已经把 pending 全部置为失败）。抛出异常会把一次正常竞态升级成用户可见故障，而调用方本来也无事可做。后端记 warning（带连接 id 与 call id）用于排查；前端把 `false` 当作「结果被丢弃」，以本轮自身的结束状态为准。
 
+11. **Zero Hardcoding / 严禁任何硬编码行为**:
+   - **[EN]** Hardcoding is strictly forbidden across both frontend and backend. Never hardcode configuration limits (e.g. `maxRounds`, timeouts, output caps), URLs/ports, credentials, plugin/MCP lists, or fallback mock data in business logic. All runtime parameters must be read from their single source of truth (`@agent/platform` settings / `window.agentBridge.settings`, `apps/host-app/.env.*`, `@agent/locales`, or live backend SignalR/API responses).
+   - **[CN]** 前后端均**严禁任何硬编码行为**。不得在业务代码中写死运行参数（如 `maxRounds` 对话轮数、超时时间、输出上限）、服务地址与端口、凭据、插件/MCP 清单或兜底假数据。所有配置与动态数据必须从唯一权威来源读取（`@agent/platform` 设置 / `window.agentBridge.settings`、`apps/host-app/.env.*`、`@agent/locales` 或后端 SignalR/API 实时返回）。
+
 ## 6. Code Generation Template / 代码生成模板要求
 When generating C# backend code, always include:
 1. The Entity/Aggregate Root.

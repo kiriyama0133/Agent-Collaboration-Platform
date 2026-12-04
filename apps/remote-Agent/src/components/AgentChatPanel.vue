@@ -237,6 +237,6 @@ function nameOf(path: string) {
       </template>
     </VirtualList>
 
-    <ChatComposer ref="composer" :disabled="isRunning" @submit="onSubmit" />
+    <ChatComposer ref="composer" :disabled="isRunning" @submit="onSubmit" @stop="store.stop()" />
   </div>
 </template>

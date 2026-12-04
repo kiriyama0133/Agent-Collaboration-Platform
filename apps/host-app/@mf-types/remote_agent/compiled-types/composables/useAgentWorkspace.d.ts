@@ -35,6 +35,17 @@ export declare function useAgentWorkspace(): {
     }[]>;
     activePath: import("vue").Ref<string | undefined, string | undefined>;
     activeName: import("vue").ComputedRef<string>;
+    clipboard: import("vue").Ref<{
+        path: string;
+        name: string;
+        type: "file" | "directory";
+        children?: /*elided*/ any[] | undefined;
+    } | null, FileNode | {
+        path: string;
+        name: string;
+        type: "file" | "directory";
+        children?: /*elided*/ any[] | undefined;
+    } | null>;
     content: import("vue").WritableComputedRef<string, string>;
     dirty: import("vue").ComputedRef<boolean>;
     language: import("vue").ComputedRef<string>;
@@ -50,7 +61,10 @@ export declare function useAgentWorkspace(): {
     saveFile: () => Promise<boolean>;
     createEntry: (kind: "file" | "directory", name: string) => Promise<void>;
     moveEntry: (move: FileTreeMove) => Promise<void>;
-    deleteEntry: (path: string) => Promise<void>;
+    copyNode: (node: FileNode) => void;
+    renameNode: (path: string, newName: string) => Promise<string | null>;
+    pasteNode: (targetNode: FileNode | null) => Promise<string | null>;
+    deleteEntry: (path: string) => Promise<boolean>;
     applyExternalChange: (change: AgentFileChange) => Promise<void>;
     clearError: () => void;
 };

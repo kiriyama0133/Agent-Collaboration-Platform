@@ -1,0 +1,194 @@
+{
+  "id": "com.kiriyama.openpencil-studio",
+  "name": "OpenPencil Design Tools",
+  "version": "1.0.0",
+  "description": "Inspect, draw, update, and export SVG/PNG vector assets from live OpenPencil canvas instances.",
+  "icon": "icon.svg",
+  "author": "Kiriyama Agent",
+  "runtime": "browser",
+  "config": [
+    {
+      "key": "defaultExportFormat",
+      "label": "Default Export Format (svg / png)",
+      "type": "string",
+      "required": false,
+      "defaultValue": "svg"
+    },
+    {
+      "key": "exportScale",
+      "label": "PNG Export Scale (1 - 3)",
+      "type": "number",
+      "required": false,
+      "defaultValue": 2
+    }
+  ],
+  "tools": [
+    {
+      "name": "pencil_list_canvases",
+      "description": "List all local OpenPencil canvas instances and identify which canvas is currently active.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_inspect_canvas",
+      "description": "Inspect the node tree, dimensions, layers, and current selection of the active or specified OpenPencil canvas.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": {
+            "type": "string",
+            "description": "Optional canvas ID. Omit to inspect the currently active canvas."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_upsert_nodes",
+      "description": "Create or update vector shapes, frames, text layers, or SVG path icons on an OpenPencil canvas.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": {
+            "type": "string",
+            "description": "Optional target canvas ID. Omit to edit the currently active canvas."
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Nodes to create (if id omitted or new) or update (if id matches an existing node).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "parentId": { "type": "string", "description": "Optional parent frame ID to nest this node inside." },
+                "type": { "type": "string", "enum": ["frame", "rect", "ellipse", "text", "path"] },
+                "name": { "type": "string" },
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "width": { "type": "number" },
+                "height": { "type": "number" },
+                "fill": { "type": "string" },
+                "stroke": { "type": "string" },
+                "strokeWidth": { "type": "number" },
+                "radius": { "type": "number" },
+                "opacity": { "type": "number" },
+                "text": { "type": "string" },
+                "fontSize": { "type": "number" },
+                "pathData": { "type": "string" },
+                "layoutMode": { "type": "string", "enum": ["NONE", "HORIZONTAL", "VERTICAL"] },
+                "itemSpacing": { "type": "number" },
+                "padding": { "type": "number" },
+                "paddingTop": { "type": "number" },
+                "paddingRight": { "type": "number" },
+                "paddingBottom": { "type": "number" },
+                "paddingLeft": { "type": "number" },
+                "primaryAxisAlign": { "type": "string", "enum": ["MIN", "CENTER", "MAX", "SPACE_BETWEEN"] },
+                "counterAxisAlign": { "type": "string", "enum": ["MIN", "CENTER", "MAX", "STRETCH"] }
+              },
+              "required": ["type", "x", "y", "width", "height"]
+            }
+          }
+        },
+        "required": ["nodes"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_delete_nodes",
+      "description": "Delete one or more nodes by ID from an OpenPencil canvas.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": {
+            "type": "string",
+            "description": "Optional target canvas ID. Omit to edit the active canvas."
+          },
+          "nodeIds": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "IDs of nodes to remove."
+          }
+        },
+        "required": ["nodeIds"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_get_tokens",
+      "description": "Get live semantic design tokens ($bg, $surface, $border, $primary, $foreground, etc.) for the current theme.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_get_style_guide",
+      "description": "Load a concise aesthetic & layout style guide on demand before drawing (cached per session).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "styleKey": {
+            "type": "string",
+            "enum": ["saas-clean", "dense-workbench", "editorial-showcase", "wireframe-sketch", "polish-antipatterns"],
+            "description": "Style profile key matching the target UI surface."
+          },
+          "forceReload": {
+            "type": "boolean",
+            "description": "Set true only if you need the full style text again in this session."
+          }
+        },
+        "required": ["styleKey"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_check_layout",
+      "description": "Audit the current OpenPencil canvas for text overflow, out-of-bounds children, missing parentId nesting, overlapping siblings, or containers missing Auto Layout.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": {
+            "type": "string",
+            "description": "Optional canvas ID. Omit to audit the active canvas."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_export_asset",
+      "description": "Export an OpenPencil canvas (or a single node) as SVG markup or a PNG image for visual inspection or embedding in code. Omit nodeId to export the full composed canvas (recommended for visual review).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": {
+            "type": "string",
+            "description": "Optional canvas ID. Omit to export the active canvas."
+          },
+          "nodeId": {
+            "type": "string",
+            "description": "Optional node ID to export ONLY that single node and its nested children. Omit to export the entire canvas."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["svg", "png"],
+            "description": "Export format: svg returns clean SVG markup; png returns a multimodal image."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "skills": [
+    {
+      "name": "openpencil-design",
+      "description": "Use when reading, drawing, modifying, or exporting icons, diagrams, and UI mockups from OpenPencil canvases.",
+      "file": "skills/openpencil-design/SKILL.md",
+      "mode": "on-demand"
+    }
+  ]
+}

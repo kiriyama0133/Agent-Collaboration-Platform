@@ -24,7 +24,7 @@ export interface AgentTurnHandlers {
  * 一轮 agent 对话：把提示词送进 SignalR 流，遇到 tool_call 就在本端执行再回填。
  * 工具实现在浏览器里（OPFS），后端全程不碰文件——它只知道名字和 Schema。
  */
-export declare function streamAgentTurn(context: AgentTurnContext, handlers: AgentTurnHandlers): Promise<void>;
+export declare function streamAgentTurn(context: AgentTurnContext, handlers: AgentTurnHandlers, signal?: AbortSignal): Promise<void>;
 /** 一轮要发出去的东西：正文 + @ 引用的文件 + 图片。输入框和 store 都只认这个形状 */
 export interface AgentPrompt {
     text: string;

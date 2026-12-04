@@ -6,6 +6,7 @@ interface ImportMetaEnv {
   readonly VITE_REMOTE_CHAT_URL?: string
   readonly VITE_REMOTE_AGENT_URL?: string
   readonly VITE_REMOTE_TOOLS_URL?: string
+  readonly VITE_REMOTE_DESIGN_URL?: string
 }
 
 declare module '*.vue' {
@@ -45,6 +46,18 @@ declare module 'remote_agent/AgentSidebar' {
 }
 
 declare module 'remote_tools/ToolsApp' {
+  import type { DefineComponent } from 'vue'
+  const component: DefineComponent<{}, {}, any>
+  export default component
+}
+
+declare module 'remote_design/DesignApp' {
+  import type { DefineComponent } from 'vue'
+  const component: DefineComponent<{}, {}, any>
+  export default component
+}
+
+declare module 'remote_design/DesignSidebar' {
   import type { DefineComponent } from 'vue'
   const component: DefineComponent<{}, {}, any>
   export default component

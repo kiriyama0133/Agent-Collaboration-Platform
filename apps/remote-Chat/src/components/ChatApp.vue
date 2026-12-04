@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { AgentTrace, Button, Skeleton, VirtualList } from '@agent/design-system'
 import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
-import { AlertCircle, MessageSquare, Send } from 'lucide-vue-next'
+import { AlertCircle, MessageSquare, Send, Square } from 'lucide-vue-next'
 import { globalStore } from '@agent/app-state'
 import type { ChatMessage } from '../stores/chatStore'
 import { useChatSession } from '../composables/useChatSession'
@@ -11,7 +11,8 @@ import { useConversationSync } from '../composables/useConversationSync'
 import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
-const { messages, inputPrompt, isSending, isLoadingMessages, activeConversation, sendMessage } = useChatSession()
+const { messages, inputPrompt, isSending, isLoadingMessages, activeConversation, sendMessage, stopStreaming } =
+  useChatSession()
 
 useConversationSync()
 
@@ -132,7 +133,17 @@ const keyOfMessage = (message: ChatMessage) => message.id
           class="max-h-40 min-h-10 flex-1 resize-none rounded-xl border border-input bg-background px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring"
           @keydown.enter.exact.prevent="sendMessage"
         />
-        <Button type="submit" size="icon" :disabled="isSending || !inputPrompt.trim()">
+        <Button
+          v-if="isSending"
+          type="button"
+          variant="destructive"
+          size="icon"
+          title="停止生成"
+          @click="stopStreaming"
+        >
+          <Square class="size-3.5 fill-current" />
+        </Button>
+        <Button v-else type="submit" size="icon" :disabled="!inputPrompt.trim()">
           <Send class="size-4" />
         </Button>
       </div>

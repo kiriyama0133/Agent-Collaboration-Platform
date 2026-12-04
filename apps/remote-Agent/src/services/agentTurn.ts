@@ -28,18 +28,27 @@ export interface AgentTurnHandlers {
  * 一轮 agent 对话：把提示词送进 SignalR 流，遇到 tool_call 就在本端执行再回填。
  * 工具实现在浏览器里（OPFS），后端全程不碰文件——它只知道名字和 Schema。
  */
-export async function streamAgentTurn(context: AgentTurnContext, handlers: AgentTurnHandlers): Promise<void> {
+export async function streamAgentTurn(
+  context: AgentTurnContext,
+  handlers: AgentTurnHandlers,
+  signal?: AbortSignal
+): Promise<void> {
   const connection = await connect()
+  if (signal?.aborted) return
   const limits = await resolveAgentLimits()
+  if (signal?.aborted) return
 
   for await (const event of streamChat(
     connection,
     context.conversationId,
     buildPrompt(context),
     limits.maxRounds,
-    context.attachments ?? []
+    context.attachments ?? [],
+    [],
+    signal
   )) {
-    await handleEvent(event, connection, handlers)
+    if (signal?.aborted) break
+    await handleEvent(event, connection, handlers, signal)
   }
 }
 
@@ -68,7 +77,8 @@ function buildPrompt(context: AgentTurnContext): string {
 async function handleEvent(
   event: ChatStreamEvent,
   connection: HubConnection,
-  handlers: AgentTurnHandlers
+  handlers: AgentTurnHandlers,
+  signal?: AbortSignal
 ): Promise<void> {
   switch (event.event) {
     case 'thought_start':
@@ -81,7 +91,7 @@ async function handleEvent(
       handlers.delta(event.content ?? '')
       return
     case 'tool_call':
-      await runTool(event, connection, handlers)
+      await runTool(event, connection, handlers, signal)
       return
     case 'tool_result':
       handlers.toolResult(event.toolCallId ?? '', event.result ?? '', event.failed === true)
@@ -97,7 +107,8 @@ async function handleEvent(
 async function runTool(
   event: ChatStreamEvent,
   connection: HubConnection,
-  handlers: AgentTurnHandlers
+  handlers: AgentTurnHandlers,
+  signal?: AbortSignal
 ): Promise<void> {
   const callId = event.toolCallId ?? ''
   const name = event.toolName ?? ''
@@ -130,6 +141,8 @@ async function runTool(
   // 先刷 UI 再回填：文件已经落盘，这一刻用户看到的内容就该是新的，哪怕这一轮随后被取消
   if (change) handlers.fileChanged(change)
   handlers.toolResult(callId, content, failed, change, images)
+
+  if (signal?.aborted) return
 
   // 不回填后端那一轮会一直等到 90 秒超时；失败也必须回，模型看到失败会换个做法
   const accepted = await submitToolResult(connection, callId, content, failed, images ?? [])

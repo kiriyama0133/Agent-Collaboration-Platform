@@ -180,8 +180,10 @@ export async function* streamChat(
   prompt: string,
   maxRounds: number | null = null,
   attachments: readonly ChatAttachmentDto[] = [],
-  mcpConfigs: readonly McpServerConfigWireDto[] = []
+  mcpConfigs: readonly McpServerConfigWireDto[] = [],
+  signal?: AbortSignal
 ): AsyncGenerator<ChatStreamEvent> {
+  if (signal?.aborted) return
   const stream = connection.stream<ChatStreamEvent>(
     HubMethods.streamChat,
     conversationId,
@@ -190,10 +192,10 @@ export async function* streamChat(
     attachments,
     mcpConfigs
   )
-  yield* fromStreamResult(stream)
+  yield* fromStreamResult(stream, signal)
 }
 
-async function* fromStreamResult<T>(stream: IStreamResult<T>): AsyncGenerator<T> {
+async function* fromStreamResult<T>(stream: IStreamResult<T>, signal?: AbortSignal): AsyncGenerator<T> {
   const queue: Array<{ value?: T; error?: unknown; done?: boolean }> = []
   let wake: (() => void) | undefined
   let finished = false
@@ -210,8 +212,16 @@ async function* fromStreamResult<T>(stream: IStreamResult<T>): AsyncGenerator<T>
     complete: () => enqueue({ done: true }),
   })
 
+  const onAbort = () => {
+    void subscription.dispose()
+    enqueue({ done: true })
+  }
+  signal?.addEventListener('abort', onAbort, { once: true })
+
   try {
     while (true) {
+      if (signal?.aborted) return
+
       if (queue.length === 0) {
         // 消费端必须逐块等待，串行是流式语义本身
         // eslint-disable-next-line no-await-in-loop
@@ -219,6 +229,8 @@ async function* fromStreamResult<T>(stream: IStreamResult<T>): AsyncGenerator<T>
           wake = resolve
         })
       }
+
+      if (signal?.aborted) return
 
       const item = queue.shift()
       if (!item) continue
@@ -233,6 +245,7 @@ async function* fromStreamResult<T>(stream: IStreamResult<T>): AsyncGenerator<T>
       yield item.value as T
     }
   } finally {
+    signal?.removeEventListener('abort', onAbort)
     if (!finished) void subscription.dispose()
   }
 }

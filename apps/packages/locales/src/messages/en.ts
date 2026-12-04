@@ -4,6 +4,7 @@ export const en: LocaleMessageSchema = {
   nav: {
     chat: 'Chat',
     agent: 'Agent',
+    design: 'OpenPencil',
     tools: 'Tools',
     workflow: 'Workflow',
     knowledge: 'Knowledge',
@@ -386,6 +387,42 @@ export const en: LocaleMessageSchema = {
       success: 'Successfully uninstalled "{name}"',
       mcpSuccess: 'Successfully removed "{name}"',
       failed: 'Failed to uninstall "{name}"',
+    },
+  },
+  design: {
+    title: 'OpenPencil Studio',
+    sidebar: {
+      title: 'Canvases',
+      create: 'New canvas',
+      placeholder: 'Canvas name',
+      created: 'Created canvas "{name}"',
+      deleted: 'Deleted canvas "{name}"',
+    },
+    tools: {
+      frame: 'Frame',
+      rect: 'Rect',
+      ellipse: 'Ellipse',
+      text: 'Text',
+      icon: 'Icon',
+    },
+    inspector: {
+      title: 'Inspector',
+      name: 'Name',
+      fill: 'Fill',
+      radius: 'Corner Radius',
+      text: 'Text',
+      fontSize: 'Font Size',
+      empty: 'Select a layer on the canvas to inspect or drag it.',
+    },
+    actions: {
+      cancel: 'Cancel',
+      delete: 'Delete',
+    },
+    toast: {
+      exportedSvg: 'Exported SVG file',
+      exportedPng: 'Exported PNG image',
+      copiedSvg: 'Copied SVG markup to clipboard',
+      exportFailed: 'Export failed',
     },
   },
 }

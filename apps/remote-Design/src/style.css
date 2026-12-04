@@ -1,0 +1,3 @@
+@import "@agent/design-system/styles.css";
+@source "./**/*.vue";
+@source "../packages/openpencil-ui/src/**/*.vue";

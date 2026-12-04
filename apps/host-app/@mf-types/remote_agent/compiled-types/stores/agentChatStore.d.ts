@@ -161,6 +161,7 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
     loadingHistory: import("vue").Ref<boolean, boolean>;
     historyError: import("vue").Ref<string | undefined, string | undefined>;
     send: (prompt: AgentPrompt, context: Omit<AgentTurnContext, "prompt" | "conversationId" | "references">, onFileChange?: (change: AgentFileChange) => void, onWorkspaceChange?: () => void) => Promise<void>;
+    stop: () => void;
     open: (id: string) => Promise<void>;
     restore: () => Promise<void>;
     startNew: () => void;
@@ -290,6 +291,7 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
     loadingHistory: import("vue").Ref<boolean, boolean>;
     historyError: import("vue").Ref<string | undefined, string | undefined>;
     send: (prompt: AgentPrompt, context: Omit<AgentTurnContext, "prompt" | "conversationId" | "references">, onFileChange?: (change: AgentFileChange) => void, onWorkspaceChange?: () => void) => Promise<void>;
+    stop: () => void;
     open: (id: string) => Promise<void>;
     restore: () => Promise<void>;
     startNew: () => void;
@@ -419,9 +421,10 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
     loadingHistory: import("vue").Ref<boolean, boolean>;
     historyError: import("vue").Ref<string | undefined, string | undefined>;
     send: (prompt: AgentPrompt, context: Omit<AgentTurnContext, "prompt" | "conversationId" | "references">, onFileChange?: (change: AgentFileChange) => void, onWorkspaceChange?: () => void) => Promise<void>;
+    stop: () => void;
     open: (id: string) => Promise<void>;
     restore: () => Promise<void>;
     startNew: () => void;
     reset: () => void;
     refreshConversations: () => Promise<ConversationDto[]>;
-}, "reset" | "open" | "send" | "restore" | "startNew" | "refreshConversations">>;
+}, "send" | "stop" | "open" | "restore" | "startNew" | "reset" | "refreshConversations">>;

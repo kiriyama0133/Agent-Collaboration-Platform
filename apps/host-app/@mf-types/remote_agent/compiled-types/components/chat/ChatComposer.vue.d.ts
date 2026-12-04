@@ -9,8 +9,10 @@ declare const _default: import("vue").DefineComponent<__VLS_Props, {
     fill: typeof fill;
 }, {}, {}, {}, import("vue").ComponentOptionsMixin, import("vue").ComponentOptionsMixin, {
     submit: (prompt: AgentPrompt) => any;
+    stop: () => any;
 }, string, import("vue").PublicProps, Readonly<__VLS_Props> & Readonly<{
     onSubmit?: ((prompt: AgentPrompt) => any) | undefined;
+    onStop?: (() => any) | undefined;
 }>, {
     disabled: boolean;
 }, {}, {}, {}, string, import("vue").ComponentProvideOptions, false, {}, any>;

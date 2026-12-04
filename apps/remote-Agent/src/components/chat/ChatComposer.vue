@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatAttachmentDto } from '@agent/api-client'
 import { ArkPopover, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { AtSign, FileText, SendHorizontal, X } from 'lucide-vue-next'
+import { AtSign, FileText, SendHorizontal, Square, X } from 'lucide-vue-next'
 import { matchMentions, useFileMentions, type MentionFile } from '../../composables/useFileMentions'
 import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import type { AgentPrompt } from '../../services/agentTurn'
@@ -11,7 +11,7 @@ import AttachmentPreview from './AttachmentPreview.vue'
 import MentionMenu from './MentionMenu.vue'
 
 const props = withDefaults(defineProps<{ disabled?: boolean; placeholder?: string }>(), { disabled: false })
-const emit = defineEmits<{ submit: [prompt: AgentPrompt] }>()
+const emit = defineEmits<{ submit: [prompt: AgentPrompt]; stop: [] }>()
 
 const { t } = useI18n()
 const { files, loading, ensure, invalidate } = useFileMentions()
@@ -366,6 +366,16 @@ onMounted(autoGrow)
                 draft.length
               }}</span>
               <button
+                v-if="props.disabled"
+                type="button"
+                title="停止"
+                class="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-destructive text-destructive-foreground shadow-xs transition-colors hover:bg-destructive/90"
+                @click="emit('stop')"
+              >
+                <Square class="size-3 fill-current" />
+              </button>
+              <button
+                v-else
                 type="submit"
                 :disabled="!canSend"
                 :title="t('agent.chat.send')"

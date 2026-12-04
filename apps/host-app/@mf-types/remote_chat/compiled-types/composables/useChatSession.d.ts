@@ -23,6 +23,7 @@ export declare function useChatSession(): {
     setPinned: (conversationId: string, pinned: boolean) => Promise<void>;
     deleteConversation: (conversationId: string) => Promise<void>;
     sendMessage: () => Promise<void>;
+    stopStreaming: () => void;
     messages: import("vue").Ref<{
         id: string;
         role: "user" | "assistant";

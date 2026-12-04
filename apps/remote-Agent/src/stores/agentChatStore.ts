@@ -81,6 +81,11 @@ function toMessage(message: ConversationMessageDto): AgentMessage {
 export const useAgentChatStore = defineStore('remote-agent-chat', () => {
   const messages = ref<AgentMessage[]>([])
   const isRunning = ref(false)
+  let currentAbort: AbortController | null = null
+
+  function stop() {
+    currentAbort?.abort()
+  }
 
   /** 当前项目的会话列表，后端已按置顶/更新时间排好 */
   const conversations = ref<ConversationDto[]>([])
@@ -113,6 +118,8 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
    * 只清对话不动列表的是 startNew——两个动作语义不同，不能合成一个。
    */
   function reset() {
+    currentAbort?.abort()
+    currentAbort = null
     messages.value = []
     isRunning.value = false
     conversations.value = []
@@ -254,6 +261,9 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       },
     }
 
+    const controller = new AbortController()
+    currentAbort = controller
+
     try {
       // 新建还是续写由会话服务决定：有当前会话就沿用，没有就按首句建一条
       const conversationId = await session.ensureConversation(prompt.text || '图片')
@@ -267,7 +277,8 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
           references: prompt.references,
           attachments: prompt.attachments,
         },
-        handlers
+        handlers,
+        controller.signal
       )
       closeRunningSteps(reply)
       reply.status = 'done'
@@ -275,11 +286,17 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       reply.durationMs = Date.now() - reply.startedAt
     } catch (error) {
       closeRunningSteps(reply)
-      reply.status = 'failed'
-      reply.phase = 'error'
-      reply.error = error instanceof Error ? error.message : String(error)
+      if (controller.signal.aborted) {
+        reply.status = 'done'
+        reply.phase = 'finished'
+      } else {
+        reply.status = 'failed'
+        reply.phase = 'error'
+        reply.error = error instanceof Error ? error.message : String(error)
+      }
       reply.durationMs = Date.now() - reply.startedAt
     } finally {
+      if (currentAbort === controller) currentAbort = null
       isRunning.value = false
 
       // 落库后标题（首句）和排序都会变，列表要跟着刷
@@ -295,6 +312,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
     loadingHistory,
     historyError,
     send,
+    stop,
     open,
     restore,
     startNew,

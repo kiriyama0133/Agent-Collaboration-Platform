@@ -12,7 +12,7 @@ const DEV_HOST_URL = 'http://localhost:3000'
  * host 与两个 remote 的 dev 端口，与 host-app/.env 一致。
  * `pnpm dev:desktop` 是并行启动的，host 先就绪时页面一加载就去拉 remoteEntry，所以要先等端口都开门。
  */
-const DEV_PORTS = [3000, 3001, 3002]
+const DEV_PORTS = [3000, 3001, 3002, 3003, 3004]
 
 const DEV_LOAD_ATTEMPTS = 40
 const DEV_LOAD_DELAY_MS = 300

@@ -4,7 +4,6 @@ interface Props {
     active?: boolean;
 }
 declare const _default: import("vue").DefineComponent<Props, {}, {}, {}, {}, import("vue").ComponentOptionsMixin, import("vue").ComponentOptionsMixin, {
-    select: (id: string) => any;
     rename: (payload: {
         id: string;
         title: string;
@@ -13,8 +12,8 @@ declare const _default: import("vue").DefineComponent<Props, {}, {}, {}, {}, imp
         id: string;
         action: string;
     }) => any;
+    select: (id: string) => any;
 }, string, import("vue").PublicProps, Readonly<Props> & Readonly<{
-    onSelect?: ((id: string) => any) | undefined;
     onRename?: ((payload: {
         id: string;
         title: string;
@@ -23,6 +22,7 @@ declare const _default: import("vue").DefineComponent<Props, {}, {}, {}, {}, imp
         id: string;
         action: string;
     }) => any) | undefined;
+    onSelect?: ((id: string) => any) | undefined;
 }>, {
     active: boolean;
 }, {}, {}, {}, string, import("vue").ComponentProvideOptions, false, {}, any>;
