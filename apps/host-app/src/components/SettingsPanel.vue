@@ -1,23 +1,46 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, type Component } from 'vue'
 import { ArkDialog, Tabs, type TabItem } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { Cpu, Search, SlidersHorizontal, Wrench, X } from 'lucide-vue-next'
+import type { RemoteHostContext } from '@kiriyama-agent/remote-sdk'
+import { Puzzle, SlidersHorizontal, Wrench, X } from 'lucide-vue-next'
 import PreferencesSection from './settings/PreferencesSection.vue'
-import ModelSection from './settings/ModelSection.vue'
-import SearchSection from './settings/SearchSection.vue'
 import AdvancedSection from './settings/AdvancedSection.vue'
+import RemoteBoundary from './RemoteBoundary.vue'
+import RemoteHostProvider from './RemoteHostProvider.vue'
+
+export interface HostSettingsExtensionTab {
+  tabId: string
+  appId: string
+  label: string
+  icon?: Component
+  component: Component
+  hostContext: RemoteHostContext
+}
+
+const props = withDefaults(
+  defineProps<{
+    extensions?: readonly HostSettingsExtensionTab[]
+  }>(),
+  {
+    extensions: () => [],
+  }
+)
 
 const open = defineModel<boolean>('open', { required: true })
 const { t } = useI18n()
 
 const activeTab = defineModel<string>('tab', { default: 'preferences' })
 
+/** 基座仅保留偏好与高级设置；模型、搜索、服务地址等业务配置由各微应用动态注册 */
 const tabItems = computed<TabItem[]>(() => [
   { value: 'preferences', label: t('settings.tabs.preferences'), icon: SlidersHorizontal },
-  { value: 'model', label: t('settings.tabs.model'), icon: Cpu },
-  { value: 'search', label: t('settings.tabs.search'), icon: Search },
   { value: 'advanced', label: t('settings.tabs.advanced'), icon: Wrench },
+  ...props.extensions.map((ext) => ({
+    value: ext.tabId,
+    label: ext.label,
+    icon: ext.icon ?? Puzzle,
+  })),
 ])
 </script>
 
@@ -40,6 +63,7 @@ const tabItems = computed<TabItem[]>(() => [
         </div>
 
         <Tabs
+          v-if="open"
           v-model="activeTab"
           :items="tabItems"
           class="min-h-0 flex-1"
@@ -49,14 +73,15 @@ const tabItems = computed<TabItem[]>(() => [
           <template #preferences>
             <PreferencesSection />
           </template>
-          <template #model>
-            <ModelSection />
-          </template>
-          <template #search>
-            <SearchSection />
-          </template>
           <template #advanced>
             <AdvancedSection />
+          </template>
+          <template v-for="ext in props.extensions" :key="ext.tabId" #[ext.tabId]>
+            <RemoteHostProvider :context="ext.hostContext">
+              <RemoteBoundary :key="ext.tabId">
+                <component :is="ext.component" />
+              </RemoteBoundary>
+            </RemoteHostProvider>
           </template>
         </Tabs>
       </ArkDialog.Content>

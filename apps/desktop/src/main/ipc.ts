@@ -9,6 +9,7 @@ import type {
   ShellRequest,
 } from '@agent/platform'
 import type { PluginManager } from './plugins'
+import type { RemoteAppManager } from './remoteApps'
 import type { SettingsStore } from './settings'
 
 /**
@@ -21,7 +22,8 @@ export function registerIpcHandlers(
   handleProject: (request: ProjectRequest) => Promise<ProjectResult>,
   settings: SettingsStore,
   plugins: PluginManager,
-  design: DesignStorageBridge
+  design: DesignStorageBridge,
+  remoteApps: RemoteAppManager
 ): void {
   ipcMain.handle('agent:fs', (_event, request: FsRequest) => handleFsRequest(backend, request))
   ipcMain.handle('agent:shell', (_event, request: ShellRequest) => handleShellRequest(shell, request))
@@ -63,6 +65,57 @@ export function registerIpcHandlers(
   ipcMain.handle('agent:design:load-manifest', () => design.loadManifest())
   ipcMain.handle('agent:design:save-manifest', (_event, manifest: DesignCanvasManifest) =>
     design.saveManifest(manifest)
+  )
+
+  // 动态扩展微应用安装 / OTA 升级 / 回滚 / README / 受控原生权限通道
+  ipcMain.handle('agent:remote-apps:list', () => remoteApps.list())
+  ipcMain.handle('agent:remote-apps:install', (_event, sourcePath: string) =>
+    remoteApps.installFromPath(sourcePath)
+  )
+  ipcMain.handle(
+    'agent:remote-apps:install-url',
+    (_event, downloadUrl: string, expectedSha256?: string) =>
+      remoteApps.installFromUrl(downloadUrl, expectedSha256)
+  )
+  ipcMain.handle('agent:remote-apps:rollback', (_event, appId: string) =>
+    remoteApps.rollback(appId)
+  )
+  ipcMain.handle('agent:remote-apps:set-enabled', (_event, appId: string, enabled: boolean) =>
+    remoteApps.setEnabled(appId, enabled)
+  )
+  ipcMain.handle('agent:remote-apps:uninstall', (_event, appId: string) =>
+    remoteApps.uninstall(appId)
+  )
+  ipcMain.handle('agent:remote-apps:read-readme', (_event, appId: string) =>
+    remoteApps.readReadme(appId)
+  )
+  ipcMain.handle('agent:remote-apps:check-updates', (_event, registryUrl: string) =>
+    remoteApps.checkUpdates(registryUrl)
+  )
+  ipcMain.handle(
+    'agent:remote-apps:read-private',
+    (_event, appId: string, relativePath: string) =>
+      remoteApps.readPrivateFile(appId, relativePath)
+  )
+  ipcMain.handle(
+    'agent:remote-apps:write-private',
+    (_event, appId: string, relativePath: string, content: string) =>
+      remoteApps.writePrivateFile(appId, relativePath, content)
+  )
+  ipcMain.handle(
+    'agent:remote-apps:pick-path',
+    (
+      _event,
+      appId: string,
+      options?: {
+        kind?: 'file' | 'directory'
+        title?: string
+        filters?: Array<{ name: string; extensions: string[] }>
+      }
+    ) => remoteApps.pickPath(appId, options)
+  )
+  ipcMain.handle('agent:remote-apps:open-external', (_event, appId: string, url: string) =>
+    remoteApps.openExternal(appId, url)
   )
   ipcMain.handle('agent:design:read-fig', (_event, canvasId: string) => design.readFig(canvasId))
   ipcMain.handle('agent:design:write-fig', (_event, canvasId: string, bytes: Uint8Array) =>

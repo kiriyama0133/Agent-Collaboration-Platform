@@ -14,14 +14,17 @@ export {
   clampAgentLimits,
   clampAppSettings,
   clampProviderConfig,
+  clampServerConfig,
   DEFAULT_AGENT_LIMITS,
   DEFAULT_APP_SETTINGS,
   DEFAULT_PROVIDER_CONFIG,
+  DEFAULT_SERVER_CONFIG,
   mergeAppSettings,
   SETTINGS_GROUPS,
   type AgentLimits,
   type AppSettings,
   type ProviderConfig,
+  type ServerConfig,
   type SettingsBridge,
   type SettingsGroup,
 } from './settings'
@@ -31,6 +34,15 @@ export type {
   PluginToolInvokeResult,
   PluginsBridge,
 } from './plugins'
+export type {
+  InstalledRemoteAppDto,
+  RemoteAppInstallResult,
+  RemoteAppManifestDto,
+  RemoteAppPermissionTag,
+  RemoteAppPlatformTag,
+  RemoteAppRegistryItemDto,
+  RemoteAppsBridge,
+} from './remoteApps'
 export type {
   DesignCanvasManifest,
   DesignCanvasMetaRecord,

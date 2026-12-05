@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   Accordion,
   ArkDialog,
   Badge,
   Button,
+  Drawer,
   SearchInput,
   Switch,
   Tabs,
@@ -12,20 +13,36 @@ import {
   type AccordionSection,
   type TabItem,
 } from '@agent/design-system'
+import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
 import type { McpPluginDescriptorDto } from '@agent/api-client'
+import type { InstalledRemoteAppDto } from '@agent/platform'
 import type { McpServerRecord } from '@agent/tools'
-import { AlertCircle, PackagePlus, Plug, Plus, Settings2, Trash2, Wrench, X } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  BookOpen,
+  Blocks,
+  Download,
+  PackagePlus,
+  Plug,
+  Plus,
+  RotateCcw,
+  Settings2,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-vue-next'
 import {
   useToolsCatalog,
   type BuiltinPluginEntry,
   type UpsertMcpPayload,
 } from '../composables/useToolsCatalog'
+import { useRemoteAppsCatalog } from '../composables/useRemoteAppsCatalog'
 import PluginConfigDialog from './PluginConfigDialog.vue'
 
 const { t } = useI18n()
 
-const activeTab = ref<'builtin' | 'mcp'>('builtin')
+const activeTab = ref<'builtin' | 'apps' | 'mcp'>('builtin')
 const dialogOpen = ref(false)
 const dialogMode = ref<'builtin' | 'mcp'>('builtin')
 const activeBuiltin = ref<BuiltinPluginEntry | undefined>(undefined)
@@ -41,11 +58,19 @@ const installErrorMessage = ref('')
 // 卸载/移除确认弹窗状态
 type PendingRemoveTarget =
   | { kind: 'builtin'; id: string; name: string }
+  | { kind: 'remote-app'; id: string; name: string }
   | { kind: 'mcp'; id: string; name: string }
 
 const confirmRemoveOpen = ref(false)
 const removingTool = ref(false)
 const pendingRemove = ref<PendingRemoveTarget | null>(null)
+
+// 微应用 README 详情抽屉 & OTA 安装状态
+const readmeOpen = ref(false)
+const readmeTitle = ref('')
+const readmeContent = ref('')
+const otaUrl = ref('')
+const installingOta = ref(false)
 
 const {
   searchQuery,
@@ -53,6 +78,7 @@ const {
   availableBuiltin,
   installedMcp,
   availablePlugins,
+  refreshBackendPlugins,
   installDroppedFile,
   saveBuiltinPlugin,
   toggleBuiltinPlugin,
@@ -62,8 +88,28 @@ const {
   removeMcpServer,
 } = useToolsCatalog()
 
+let mcpLoadedOnce = false
+watch(activeTab, (tab) => {
+  if (tab === 'mcp' && !mcpLoadedOnce) {
+    mcpLoadedOnce = true
+    void refreshBackendPlugins()
+  }
+})
+
+const {
+  hasRemoteAppsBridge,
+  filteredRemoteApps,
+  installDroppedRemoteApp,
+  installRemoteAppFromUrl,
+  toggleRemoteApp,
+  rollbackRemoteApp,
+  uninstallRemoteApp,
+  readRemoteAppReadme,
+} = useRemoteAppsCatalog(() => installedBuiltin.value, searchQuery)
+
 const tabItems = computed<TabItem[]>(() => [
   { value: 'builtin', label: t('tools.tabs.builtin'), icon: Wrench },
+  { value: 'apps', label: '扩展微应用', icon: Blocks },
   { value: 'mcp', label: t('tools.tabs.mcp'), icon: Plug },
 ])
 
@@ -177,6 +223,18 @@ async function confirmRemove() {
       return
     }
 
+    if (target.kind === 'remote-app') {
+      const removed = await uninstallRemoteApp(target.id)
+      confirmRemoveOpen.value = false
+      pendingRemove.value = null
+      if (removed) {
+        toaster.success({ title: `已卸载扩展微应用「${target.name}」` })
+      } else {
+        toaster.error({ title: `卸载「${target.name}」失败` })
+      }
+      return
+    }
+
     const removed = removeMcpServer(target.id)
     confirmRemoveOpen.value = false
     pendingRemove.value = null
@@ -218,6 +276,20 @@ async function handleDrop(event: DragEvent) {
   const file = event.dataTransfer?.files?.[0]
   if (!file) return
 
+  // 若用户在「扩展微应用」页签拖入，优先按微应用安装；否则先按工具插件尝试，未找到 manifest.json 自动回退微应用安装
+  if (activeTab.value === 'apps') {
+    const appResult = await installDroppedRemoteApp(file)
+    if (appResult.ok) {
+      toaster.success({
+        title: `已安装扩展微应用「${appResult.app.manifest.name}」v${appResult.app.activeVersion}`,
+      })
+      return
+    }
+    installErrorMessage.value = appResult.error
+    installErrorOpen.value = true
+    return
+  }
+
   const result = await installDroppedFile(file)
   if (result.ok) {
     activeTab.value = 'builtin'
@@ -232,8 +304,57 @@ async function handleDrop(event: DragEvent) {
     return
   }
 
+  // 智能识别：若是含 app.manifest.json 的扩展微应用包，自动走微应用安装通道
+  if (result.error.includes('manifest.json')) {
+    const appResult = await installDroppedRemoteApp(file)
+    if (appResult.ok) {
+      activeTab.value = 'apps'
+      toaster.success({
+        title: `已安装扩展微应用「${appResult.app.manifest.name}」v${appResult.app.activeVersion}`,
+      })
+      return
+    }
+  }
+
   installErrorMessage.value = result.error
   installErrorOpen.value = true
+}
+
+async function openRemoteReadme(app: InstalledRemoteAppDto) {
+  readmeTitle.value = `${app.manifest.name} v${app.activeVersion}`
+  const md = await readRemoteAppReadme(app.id)
+  readmeContent.value = md || `> 该微应用未附带 \`README.md\`。\n\n${app.manifest.description}`
+  readmeOpen.value = true
+}
+
+async function handleRollbackRemoteApp(app: InstalledRemoteAppDto) {
+  const result = await rollbackRemoteApp(app.id)
+  if (result.ok) {
+    toaster.success({
+      title: `已回滚「${result.app.manifest.name}」至 v${result.app.activeVersion}`,
+    })
+  } else {
+    toaster.error({ title: '回滚失败', description: result.error })
+  }
+}
+
+async function handleOtaInstall() {
+  const url = otaUrl.value.trim()
+  if (!url || installingOta.value) return
+  installingOta.value = true
+  try {
+    const result = await installRemoteAppFromUrl(url)
+    if (result.ok) {
+      otaUrl.value = ''
+      toaster.success({
+        title: `OTA 安装成功：「${result.app.manifest.name}」v${result.app.activeVersion}`,
+      })
+    } else {
+      toaster.error({ title: 'OTA 安装失败', description: result.error })
+    }
+  } finally {
+    installingOta.value = false
+  }
 }
 
 function handleSaveMcp(payload: UpsertMcpPayload) {
@@ -507,6 +628,152 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
           </template>
         </Accordion>
 
+        <!-- 扩展微应用 Tab（动态安装 / OTA 升级 / 回滚 / README 详情） -->
+        <div v-else-if="activeTab === 'apps'" class="space-y-4">
+          <div
+            v-if="hasRemoteAppsBridge"
+            class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3"
+          >
+            <input
+              v-model="otaUrl"
+              type="url"
+              placeholder="输入微应用 .zip 的 OTA 下载地址（或直接拖入 .dist 文件夹 / .zip 包）"
+              class="min-w-[240px] flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+              @keydown.enter="handleOtaInstall"
+            />
+            <Button size="sm" :disabled="!otaUrl.trim() || installingOta" @click="handleOtaInstall">
+              <Download class="size-3.5" />
+              {{ installingOta ? '安装中…' : 'OTA 安装 / 更新' }}
+            </Button>
+          </div>
+
+          <p
+            v-if="filteredRemoteApps.length === 0"
+            class="rounded-xl border border-dashed border-border bg-card/50 py-10 text-center text-xs text-muted-foreground"
+          >
+            {{
+              hasRemoteAppsBridge
+                ? '暂无已安装的扩展微应用，直接将打包产物（.dist 目录或 .zip 包）拖入此窗口即可安装。'
+                : '扩展微应用的本地安装与 OTA 更新需在桌面端环境中运行。'
+            }}
+          </p>
+
+          <div v-else class="grid gap-3 md:grid-cols-2">
+            <div
+              v-for="app in filteredRemoteApps"
+              :key="app.id"
+              class="flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-border/80"
+            >
+              <div class="flex items-start gap-3">
+                <div
+                  class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/50"
+                >
+                  <img
+                    v-if="app.manifest.nav.icon && /^(data:|https?:|\/)/.test(app.manifest.nav.icon)"
+                    :src="app.manifest.nav.icon"
+                    :alt="app.manifest.name"
+                    class="size-6 object-contain"
+                  />
+                  <Blocks v-else class="size-5 text-primary" />
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="truncate text-sm font-semibold text-foreground">{{ app.manifest.name }}</span>
+                    <div class="flex shrink-0 items-center gap-1">
+                      <Badge variant="secondary">v{{ app.activeVersion }}</Badge>
+                      <Badge variant="outline">ABI {{ app.manifest.hostApiVersion }}</Badge>
+                    </div>
+                  </div>
+                  <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    {{ app.manifest.description }}
+                  </p>
+                  <div class="mt-1.5 flex flex-wrap items-center gap-1">
+                    <Badge
+                      v-for="platform in app.manifest.platforms"
+                      :key="platform"
+                      variant="secondary"
+                      class="text-[10px]"
+                    >
+                      {{ platform }}
+                    </Badge>
+                    <Badge
+                      v-for="perm in app.manifest.permissions"
+                      :key="perm"
+                      variant="outline"
+                      class="font-mono text-[10px]"
+                    >
+                      {{ perm }}
+                    </Badge>
+                  </div>
+                  <div
+                    class="mt-1 truncate font-mono text-[10px] text-muted-foreground/80"
+                    :title="app.guid"
+                  >
+                    GUID: {{ app.guid }}
+                  </div>
+                  <div
+                    v-if="app.manifest.dependencies?.length"
+                    class="mt-1 flex flex-wrap items-center gap-1"
+                  >
+                    <Badge
+                      v-for="dep in app.manifest.dependencies"
+                      :key="`${dep.id}:${dep.guid}`"
+                      variant="outline"
+                      class="font-mono text-[10px] text-amber-600 dark:text-amber-400"
+                      :title="`前置插件: ${dep.name ?? dep.id} · GUID: ${dep.guid}`"
+                    >
+                      requires {{ dep.id }}
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                <span class="truncate font-mono text-[11px] text-muted-foreground">{{ app.id }}</span>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <Switch
+                    :model-value="app.enabled"
+                    :aria-label="app.enabled ? '禁用微应用' : '启用微应用'"
+                    @update:model-value="toggleRemoteApp(app.id)"
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="h-8 w-8"
+                    title="查看 README 文档"
+                    @click="openRemoteReadme(app)"
+                  >
+                    <BookOpen class="size-3.5" />
+                  </Button>
+                  <Button
+                    v-if="app.previousVersion"
+                    variant="ghost"
+                    size="icon"
+                    class="h-8 w-8"
+                    :title="`回滚至 v${app.previousVersion}`"
+                    @click="handleRollbackRemoteApp(app)"
+                  >
+                    <RotateCcw class="size-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="h-8 w-8 text-muted-foreground hover:text-destructive"
+                    title="卸载微应用"
+                    @click="
+                      pendingRemove = { kind: 'remote-app', id: app.id, name: app.manifest.name };
+                      confirmRemoveOpen = true
+                    "
+                  >
+                    <Trash2 class="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- MCP 工具 Tab -->
         <Accordion
           v-else
@@ -609,6 +876,13 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
       @save-builtin="handleSaveBuiltin"
       @save-mcp="handleSaveMcp"
     />
+
+    <!-- 微应用 README 详情抽屉 -->
+    <Drawer v-model:open="readmeOpen" side="right" size="lg" :title="readmeTitle">
+      <div class="prose prose-sm dark:prose-invert max-w-none p-4">
+        <MarkdownRender :content="readmeContent" />
+      </div>
+    </Drawer>
 
     <!-- 插件安装失败错误提示弹窗 -->
     <ArkDialog.Root

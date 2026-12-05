@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:desktop": "vite build --mode desktop",
+    "pack:remote": "kiriyama-pack-remote --manifest ./app.manifest.ts --out ./.dist --zip",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "lint": "oxlint -c ../../.oxlintrc.json --deny-warnings src"
@@ -16,6 +17,8 @@
     "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
     "@agent/locales": "workspace:*",
+    "@agent/platform": "workspace:*",
+    "@kiriyama-agent/remote-sdk": "workspace:*",
     "@ark-ui/vue": "^5.10.0",
     "katex": "^0.19.1",
     "lucide-vue-next": "^0.475.0",

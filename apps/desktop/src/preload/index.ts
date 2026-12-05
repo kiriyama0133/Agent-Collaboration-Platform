@@ -9,6 +9,7 @@ import type {
   PluginInstallResult,
   PluginToolInvokeResult,
   PluginsBridge,
+  RemoteAppsBridge,
   ShellOutputEvent,
   ShellRequest,
   ShellTransport,
@@ -70,11 +71,31 @@ const design: DesignStorageBridge = {
     ipcRenderer.invoke('agent:design:delete-fig', canvasId),
 }
 
+const remoteApps: RemoteAppsBridge = {
+  list: () => ipcRenderer.invoke('agent:remote-apps:list'),
+  installFromPath: (sourcePath) => ipcRenderer.invoke('agent:remote-apps:install', sourcePath),
+  installFromUrl: (downloadUrl, expectedSha256) =>
+    ipcRenderer.invoke('agent:remote-apps:install-url', downloadUrl, expectedSha256),
+  rollback: (appId) => ipcRenderer.invoke('agent:remote-apps:rollback', appId),
+  setEnabled: (appId, enabled) => ipcRenderer.invoke('agent:remote-apps:set-enabled', appId, enabled),
+  uninstall: (appId) => ipcRenderer.invoke('agent:remote-apps:uninstall', appId),
+  readReadme: (appId) => ipcRenderer.invoke('agent:remote-apps:read-readme', appId),
+  checkUpdates: (registryUrl) => ipcRenderer.invoke('agent:remote-apps:check-updates', registryUrl),
+  readPrivateFile: (appId, relativePath) =>
+    ipcRenderer.invoke('agent:remote-apps:read-private', appId, relativePath),
+  writePrivateFile: (appId, relativePath, content) =>
+    ipcRenderer.invoke('agent:remote-apps:write-private', appId, relativePath, content),
+  pickPath: (appId, options) => ipcRenderer.invoke('agent:remote-apps:pick-path', appId, options),
+  openExternal: (appId, url) => ipcRenderer.invoke('agent:remote-apps:open-external', appId, url),
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+}
+
 const agentBridge = {
   fs: (request: FsRequest) => ipcRenderer.invoke('agent:fs', request),
   shell,
   projects: (request: ProjectRequest) => ipcRenderer.invoke('agent:projects', request),
   plugins,
+  remoteApps,
   design,
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('agent:settings:get'),

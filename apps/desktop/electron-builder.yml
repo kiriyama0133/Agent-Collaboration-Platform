@@ -12,26 +12,13 @@ files:
 asarUnpack:
   - resources/**
 extraResources:
-  # 生产环境加载的前端产物：先在仓库根跑 pnpm build:desktop，再打包桌面端。
-  # host 在根，两个微应用在 /remotes/<name>，由主进程的本地静态服务同源提供
+  # 生产环境只内置纯基座（host-app + remote-Tools）；其余业务微应用（Chat / Agent / Design 等）通过动态安装与 OTA 分发
   - from: ../host-app/dist
     to: web
     filter:
       - '**/*'
-  - from: ../remote-Chat/dist
-    to: web/remotes/chat
-    filter:
-      - '**/*'
-  - from: ../remote-Agent/dist
-    to: web/remotes/agent
-    filter:
-      - '**/*'
   - from: ../remote-Tools/dist
     to: web/remotes/tools
-    filter:
-      - '**/*'
-  - from: ../remote-Design/dist
-    to: web/remotes/design
     filter:
       - '**/*'
 win:

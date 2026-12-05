@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { type Component, defineAsyncComponent, defineComponent, h, ref } from 'vue'
-import { Avatar, Button, Skeleton, TitleBar, Toaster } from '@agent/design-system'
+import {
+  computed,
+  type Component,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  ref,
+} from 'vue'
+import { Badge, Button, Skeleton, TitleBar, Toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { hasDesktopBridge, type DesktopWindowControls } from '@agent/platform'
+import { hasDesktopBridge, type DesktopWindowControls, type InstalledRemoteAppDto } from '@agent/platform'
+import { resolveRemoteNavLabel, type DockRegion, type RemoteHostContext } from '@kiriyama-agent/remote-sdk'
 import {
   MessageSquare,
   Bot,
@@ -13,52 +21,187 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  Puzzle,
+  Sparkles,
+  Terminal,
+  Database,
+  Globe,
+  Layers,
+  Code2,
 } from 'lucide-vue-next'
-import { globalStore } from '@agent/app-state'
 import { useSidebarLayout } from './composables/useSidebarLayout'
+import { useDynamicRemotes } from './composables/useDynamicRemotes'
+import { useShellSlotRegistry } from './composables/useShellSlotRegistry'
 import { hostConfig } from './config'
-import SettingsPanel from './components/SettingsPanel.vue'
+import SettingsPanel, { type HostSettingsExtensionTab } from './components/SettingsPanel.vue'
 import SidebarOutlet from './components/SidebarOutlet.vue'
 import RemoteBoundary from './components/RemoteBoundary.vue'
+import RemoteHostProvider from './components/RemoteHostProvider.vue'
 
-type MicroAppKey = 'chat' | 'agent' | 'design' | 'tools' | 'workflow' | 'knowledge'
+type BuiltinAppKey = 'tools'
 
-interface NavItem {
-  key: MicroAppKey
-  labelKey: string
-  icon: Component
+interface ResolvedNavItem {
+  key: string
+  label: string
+  iconComponent?: Component
+  iconUrl?: string
+  badge: string | number | null
+  section: 'primary' | 'bottom'
+  order: number
 }
 
-const { t } = useI18n()
+const LUCIDE_ICON_MAP: Record<string, Component> = {
+  'message-square': MessageSquare,
+  bot: Bot,
+  'pen-tool': PenTool,
+  wrench: Wrench,
+  workflow: Workflow,
+  'book-open': BookOpen,
+  puzzle: Puzzle,
+  sparkles: Sparkles,
+  terminal: Terminal,
+  database: Database,
+  globe: Globe,
+  layers: Layers,
+  'code-2': Code2,
+}
 
-const navItems: NavItem[] = [
-  { key: 'chat', labelKey: 'nav.chat', icon: MessageSquare },
-  { key: 'agent', labelKey: 'nav.agent', icon: Bot },
-  { key: 'design', labelKey: 'nav.design', icon: PenTool },
-  { key: 'tools', labelKey: 'nav.tools', icon: Wrench },
-  { key: 'workflow', labelKey: 'nav.workflow', icon: Workflow },
-  { key: 'knowledge', labelKey: 'nav.knowledge', icon: BookOpen },
+const { t, locale } = useI18n()
+
+/** 基座仅保留工具与微应用市场入口；其余业务应用（Chat / Agent / OpenPencil 等）全部由动态微应用提供 */
+const builtinNavItems: Array<{ key: BuiltinAppKey; labelKey: string; icon: Component; order: number }> = [
+  { key: 'tools', labelKey: 'nav.tools', icon: Wrench, order: 90 },
 ]
 
-const activeApp = ref<MicroAppKey>('chat')
+const activeApp = ref<string>('tools')
 const remoteRenderKey = ref(0)
 const settingsOpen = ref(false)
+const settingsTab = ref<string>('preferences')
 const { isCollapsed, toggleSidebar } = useSidebarLayout()
+
+let disposeAppRef: ((appId: string) => void) | undefined
+
+const {
+  installedApps: dynamicApps,
+  loadExposedComponent,
+  rollbackApp,
+} = useDynamicRemotes((appId) => {
+  disposeAppRef?.(appId)
+  if (activeApp.value === appId) {
+    remoteRenderKey.value += 1
+  }
+})
+
+const shellSlots = useShellSlotRegistry({
+  isSidebarCollapsed: isCollapsed,
+  navigate: switchActiveApp,
+  openSettings: (section) => {
+    if (section) settingsTab.value = section
+    settingsOpen.value = true
+  },
+  getInstalledApp: (appId) => dynamicApps.value.find((item) => item.id === appId),
+})
+
+disposeAppRef = shellSlots.disposeApp
+
+async function switchActiveApp(
+  targetAppId: string,
+  params?: Record<string, unknown>,
+  sourceAppId?: string
+): Promise<boolean> {
+  if (targetAppId === activeApp.value) {
+    if (params) {
+      await shellSlots.notifyActivate(targetAppId, { params, sourceAppId })
+    }
+    return true
+  }
+
+  const allowed = await shellSlots.canDeactivate(activeApp.value, targetAppId)
+  if (!allowed) return false
+
+  activeApp.value = targetAppId
+  await shellSlots.notifyActivate(targetAppId, { params, sourceAppId })
+  return true
+}
+
+const enabledDynamicApps = computed(() =>
+  dynamicApps.value.filter((item) => item.enabled)
+)
+
+const activeDynamicApp = computed<InstalledRemoteAppDto | undefined>(() =>
+  enabledDynamicApps.value.find((item) => item.id === activeApp.value)
+)
+
+const activeHostContext = computed(() => shellSlots.getHostContext(activeApp.value))
+const activeSidebarSlotComponent = computed(() => shellSlots.getSlotComponent(activeApp.value, 'sidebar'))
+const activeNavActionsSlotComponent = computed(() =>
+  shellSlots.getSlotComponent(activeApp.value, 'nav-actions')
+)
+
+function resolveIcon(rawIcon: string | undefined): { iconComponent?: Component; iconUrl?: string } {
+  if (!rawIcon) return { iconComponent: Puzzle }
+  if (rawIcon.startsWith('lucide:')) {
+    const key = rawIcon.slice('lucide:'.length).trim().toLowerCase()
+    return { iconComponent: LUCIDE_ICON_MAP[key] ?? Puzzle }
+  }
+  if (/^(data:|https?:|\/)/.test(rawIcon)) {
+    return { iconUrl: rawIcon }
+  }
+  return { iconComponent: LUCIDE_ICON_MAP[rawIcon.toLowerCase()] ?? Puzzle }
+}
+
+const navItems = computed<ResolvedNavItem[]>(() => {
+  const dynamicIds = new Set(enabledDynamicApps.value.map((item) => item.id))
+  const list: ResolvedNavItem[] = builtinNavItems
+    .filter((item) => !dynamicIds.has(item.key))
+    .map((item) => {
+      const override = shellSlots.getNavMetaOverride(item.key)
+      return {
+        key: item.key,
+        label: override.label ?? t(item.labelKey),
+        iconComponent: override.icon ? resolveIcon(override.icon).iconComponent : item.icon,
+        iconUrl: override.icon ? resolveIcon(override.icon).iconUrl : undefined,
+        badge: shellSlots.getNavBadge(item.key),
+        section: 'primary',
+        order: item.order,
+      }
+    })
+
+  for (const app of enabledDynamicApps.value) {
+    const override = shellSlots.getNavMetaOverride(app.id)
+    const icon = resolveIcon(override.icon ?? app.manifest.nav.icon)
+    list.push({
+      key: app.id,
+      label:
+        override.label ??
+        resolveRemoteNavLabel(app.manifest.nav, locale.value, app.manifest.name, (key) => t(key)),
+      iconComponent: icon.iconComponent,
+      iconUrl: icon.iconUrl,
+      badge: shellSlots.getNavBadge(app.id),
+      section: app.manifest.nav.section ?? 'primary',
+      order: app.manifest.nav.order ?? 100,
+    })
+  }
+
+  return list.toSorted((a, b) => a.order - b.order)
+})
+
+const primaryNavItems = computed(() => navItems.value.filter((item) => item.section !== 'bottom'))
+const bottomNavItems = computed(() => navItems.value.filter((item) => item.section === 'bottom'))
 
 /**
  * 桌面壳用无边框窗口，标题栏由前端自绘；浏览器里没有这个通道，整条栏不渲染。
- * 桥的形状在 @agent/fs/bridge 里定义，这里只取 window 这一段。
  */
 const windowControls: DesktopWindowControls | undefined = hasDesktopBridge()
   ? (window as { agentBridge?: { window?: DesktopWindowControls } }).agentBridge?.window
   : undefined
 
-/** 各微应用向侧栏容器注入的内容组件；未注册的应用侧栏留空 */
-const sidebarLoaders: Partial<Record<MicroAppKey, () => Promise<{ default: Component }>>> = {
-  chat: () => import('remote_chat/ChatSidebar'),
-  agent: () => import('remote_agent/AgentSidebar'),
-  design: () => import('remote_design/DesignSidebar'),
-}
+const activeSidebarLoader = computed<(() => Promise<{ default: Component }>) | undefined>(() => {
+  const dynamic = activeDynamicApp.value
+  if (!dynamic) return undefined
+  const sidebarExpose = dynamic.manifest.exposes.sidebar
+  return sidebarExpose ? () => loadExposedComponent(dynamic, sidebarExpose) : undefined
+})
 
 function navItemClass(active: boolean) {
   return [
@@ -72,7 +215,6 @@ function navItemClass(active: boolean) {
 
 const skeletonBar = (width: string) => h(Skeleton, { class: `h-4 ${width}` })
 
-// 远端 chunk 还没到时的预渲染骨架：形状对齐 ChatApp，切换时不会先白一下再变
 const RemoteLoadingState = defineComponent({
   name: 'RemoteLoadingState',
   setup() {
@@ -89,21 +231,13 @@ const RemoteLoadingState = defineComponent({
               skeletonBar('w-4/5'),
               skeletonBar('w-2/3'),
             ]),
-            h('div', { class: 'flex justify-end' }, [
-              h(Skeleton, { class: 'h-9 w-28 rounded-2xl' }),
-            ]),
-            h('div', { class: 'space-y-2.5' }, [skeletonBar('w-full'), skeletonBar('w-3/4')]),
           ]),
-        ]),
-        h('div', { class: 'shrink-0 border-t border-border p-3' }, [
-          h(Skeleton, { class: 'mx-auto h-10 w-full max-w-3xl rounded-xl' }),
         ]),
       ])
   },
 })
 
-/** 远端加载失败兜底：只有应用名与 origin 不同，骨架和重试按钮共用一份 */
-function createRemoteErrorState(name: string, origin: string) {
+function createRemoteErrorState(name: string, origin: string, rollbackTarget?: InstalledRemoteAppDto) {
   return defineComponent({
     name: 'RemoteErrorState',
     setup: () => () =>
@@ -116,57 +250,39 @@ function createRemoteErrorState(name: string, origin: string) {
         [
           h('p', { class: 'text-sm font-medium text-foreground' }, t('remote.errorTitle', { name, url: origin })),
           h('p', { class: 'text-xs text-muted-foreground' }, t('remote.errorHint')),
-          h(
-            Button,
-            {
-              variant: 'default',
-              size: 'sm',
-              onClick: () => {
-                remoteRenderKey.value += 1
+          h('div', { class: 'flex items-center gap-2' }, [
+            h(
+              Button,
+              {
+                variant: 'default',
+                size: 'sm',
+                onClick: () => {
+                  remoteRenderKey.value += 1
+                },
               },
-            },
-            () => t('remote.retry')
-          ),
+              () => t('remote.retry')
+            ),
+            ...(rollbackTarget?.previousVersion
+              ? [
+                  h(
+                    Button,
+                    {
+                      variant: 'outline',
+                      size: 'sm',
+                      onClick: async () => {
+                        const ok = await rollbackApp(rollbackTarget.id)
+                        if (ok) remoteRenderKey.value += 1
+                      },
+                    },
+                    () => `回滚到 v${rollbackTarget.previousVersion}`
+                  ),
+                ]
+              : []),
+          ]),
         ]
       ),
   })
 }
-
-// Agent 是左右两栏布局，骨架也照这个形状来，切换时不会先闪一个单栏
-const AgentLoadingState = defineComponent({
-  name: 'AgentLoadingState',
-  setup: () => () =>
-    h('div', { class: 'flex h-full w-full flex-col bg-background' }, [
-      h('div', { class: 'flex h-12 shrink-0 items-center border-b border-border px-4' }, skeletonBar('w-32')),
-      h('div', { class: 'flex min-h-0 flex-1' }, [
-        h(
-          'div',
-          { class: 'w-64 shrink-0 space-y-1.5 border-e border-border p-2' },
-          Array.from({ length: 7 }, (_, index) => skeletonBar(index % 3 === 0 ? 'w-2/3' : 'w-full'))
-        ),
-        h('div', { class: 'flex-1 space-y-2.5 p-4' }, [
-          skeletonBar('w-1/2'),
-          skeletonBar('w-5/6'),
-          skeletonBar('w-2/3'),
-          skeletonBar('w-3/4'),
-        ]),
-      ]),
-    ]),
-})
-
-const RemoteChatApp = defineAsyncComponent({
-  loader: () => import('remote_chat/ChatApp'),
-  loadingComponent: RemoteLoadingState,
-  errorComponent: createRemoteErrorState(t('nav.chat'), hostConfig.remoteChatOrigin),
-  delay: 100,
-})
-
-const RemoteAgentApp = defineAsyncComponent({
-  loader: () => import('remote_agent/AgentApp'),
-  loadingComponent: AgentLoadingState,
-  errorComponent: createRemoteErrorState(t('nav.agent'), hostConfig.remoteAgentOrigin),
-  delay: 100,
-})
 
 const RemoteToolsApp = defineAsyncComponent({
   loader: () => import('remote_tools/ToolsApp'),
@@ -175,12 +291,154 @@ const RemoteToolsApp = defineAsyncComponent({
   delay: 100,
 })
 
-const RemoteDesignApp = defineAsyncComponent({
-  loader: () => import('remote_design/DesignApp'),
-  loadingComponent: RemoteLoadingState,
-  errorComponent: createRemoteErrorState(t('nav.design'), hostConfig.remoteDesignOrigin),
-  delay: 100,
+const dynamicAsyncCache = new Map<string, Component>()
+
+const activeDynamicComponent = computed<Component | null>(() => {
+  const app = activeDynamicApp.value
+  if (!app) return null
+  const cacheKey = `${app.id}@${app.activeVersion}`
+  let comp = dynamicAsyncCache.get(cacheKey)
+  if (!comp) {
+    comp = defineAsyncComponent({
+      // 必须直接返回裸 Vue 组件（不能包一层无 __esModule 标记的 { default }，否则 Vue 会视为空组件选项而白屏）
+      loader: async () => (await loadExposedComponent(app, app.manifest.exposes.app)).default,
+      loadingComponent: RemoteLoadingState,
+      errorComponent: createRemoteErrorState(app.manifest.name, app.entryPath, app),
+      delay: 100,
+    })
+    dynamicAsyncCache.set(cacheKey, comp)
+  }
+  return comp
 })
+
+const settingsExtensions = computed<HostSettingsExtensionTab[]>(() => {
+  const result: HostSettingsExtensionTab[] = []
+  const seenTabIds = new Set<string>()
+
+  // 1. 动态 registerSettingsSection 注册的设置页签
+  for (const entry of shellSlots.registeredSettingsSections.value) {
+    seenTabIds.add(entry.tabId)
+    result.push({
+      tabId: entry.tabId,
+      appId: entry.appId,
+      label: entry.label,
+      icon: resolveIcon(entry.icon).iconComponent,
+      component: entry.component,
+      hostContext: shellSlots.getHostContext(entry.appId),
+    })
+  }
+
+  // 2. 清单静态声明了 exposes.settings 的微应用（按需懒加载）
+  for (const app of enabledDynamicApps.value) {
+    const settingsExpose = app.manifest.exposes.settings
+    if (!settingsExpose) continue
+    const tabId = `remote:${app.id}:${app.manifest.settingsTab?.id ?? 'settings'}`
+    if (seenTabIds.has(tabId)) continue
+    seenTabIds.add(tabId)
+
+    const cacheKey = `${app.id}@${app.activeVersion}:settings`
+    let comp = dynamicAsyncCache.get(cacheKey)
+    if (!comp) {
+      comp = defineAsyncComponent({
+        loader: async () => (await loadExposedComponent(app, settingsExpose)).default,
+        loadingComponent: RemoteLoadingState,
+        errorComponent: createRemoteErrorState(app.manifest.name, app.entryPath, app),
+        delay: 100,
+      })
+      dynamicAsyncCache.set(cacheKey, comp)
+    }
+
+    const label = app.manifest.settingsTab
+      ? resolveRemoteNavLabel(
+          { label: app.manifest.settingsTab.label },
+          locale.value,
+          app.manifest.name
+        )
+      : app.manifest.name
+
+    result.push({
+      tabId,
+      appId: app.id,
+      label,
+      icon: resolveIcon(app.manifest.settingsTab?.icon ?? app.manifest.nav.icon).iconComponent,
+      component: comp,
+      hostContext: shellSlots.getHostContext(app.id),
+    })
+  }
+
+  return result
+})
+
+interface ResolvedDockItem {
+  widgetKey: string
+  appId: string
+  region: DockRegion
+  order: number
+  component: Component
+  hostContext: RemoteHostContext
+}
+
+const allDockItems = computed<ResolvedDockItem[]>(() => {
+  const result: ResolvedDockItem[] = []
+  const seenKeys = new Set<string>()
+
+  // 1. 运行时动态 registerDockWidget 注册的组件（含常驻 global 与应用级 active-app）
+  for (const w of shellSlots.registeredDockWidgets.value) {
+    if ((w.scope ?? 'global') !== 'global' && w.appId !== activeApp.value) continue
+    seenKeys.add(w.widgetKey)
+    result.push({
+      widgetKey: w.widgetKey,
+      appId: w.appId,
+      region: w.region,
+      order: w.order ?? 100,
+      component: w.component,
+      hostContext: shellSlots.getHostContext(w.appId),
+    })
+  }
+
+  // 2. 清单静态声明的常驻/应用级 dockWidgets（启动即可挂载，无需先点开微应用）
+  for (const app of enabledDynamicApps.value) {
+    for (const w of app.manifest.dockWidgets ?? []) {
+      if (w.scope !== 'global' && app.id !== activeApp.value) continue
+      const widgetKey = `dock:${app.id}:${w.id}`
+      if (seenKeys.has(widgetKey)) continue
+      seenKeys.add(widgetKey)
+
+      const cacheKey = `${app.id}@${app.activeVersion}:dock:${w.id}`
+      let comp = dynamicAsyncCache.get(cacheKey)
+      if (!comp) {
+        comp = defineAsyncComponent({
+          loader: async () => (await loadExposedComponent(app, w.expose)).default,
+          delay: 0,
+        })
+        dynamicAsyncCache.set(cacheKey, comp)
+      }
+      result.push({
+        widgetKey,
+        appId: app.id,
+        region: w.region,
+        order: w.order ?? 100,
+        component: comp,
+        hostContext: shellSlots.getHostContext(app.id),
+      })
+    }
+  }
+
+  return result.toSorted((a, b) => a.order - b.order)
+})
+
+const topLeftWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'top-left'))
+const topCenterWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'top-center'))
+const topRightWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'top-right'))
+const hasTopDockBar = computed(
+  () => topLeftWidgets.value.length > 0 || topCenterWidgets.value.length > 0 || topRightWidgets.value.length > 0
+)
+const bottomLeftWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'bottom-left'))
+const bottomRightWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'bottom-right'))
+
+const activeNavLabel = computed(
+  () => navItems.value.find((item) => item.key === activeApp.value)?.label ?? activeApp.value
+)
 </script>
 
 <template>
@@ -192,90 +450,171 @@ const RemoteDesignApp = defineAsyncComponent({
       icon="/favicon.ico"
     />
 
-    <div class="flex min-h-0 flex-1 overflow-hidden">
-      <!-- 左侧分栏：支持手动收缩展开与 768px 响应式断点自动折叠 -->
-      <aside
-      class="flex shrink-0 flex-col border-r border-border bg-card p-3 transition-[width] duration-200 ease-in-out"
-      :class="isCollapsed ? 'w-16' : 'w-56'"
+    <!-- 顶部固定高度扩展菜单栏（h-7 / 28px，与底部状态栏等高，支持微应用常驻或激活期组件挂载） -->
+    <header
+      v-if="hasTopDockBar"
+      class="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/90 px-3 text-[11px]"
     >
-      <div class="space-y-2">
-        <!-- 侧边栏收缩/展开按钮 -->
-        <div
-          class="flex items-center pb-1"
-          :class="isCollapsed ? 'justify-center' : 'justify-end'"
-        >
-          <Button
-            variant="ghost"
-            size="icon"
-            class="h-8 w-8 cursor-pointer text-muted-foreground hover:text-foreground"
-            :title="t(isCollapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar')"
-            :aria-label="t(isCollapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar')"
-            @click="toggleSidebar"
+      <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+        <RemoteHostProvider v-for="w in topLeftWidgets" :key="w.widgetKey" :context="w.hostContext">
+          <component :is="w.component" />
+        </RemoteHostProvider>
+      </div>
+      <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+        <RemoteHostProvider v-for="w in topCenterWidgets" :key="w.widgetKey" :context="w.hostContext">
+          <component :is="w.component" />
+        </RemoteHostProvider>
+      </div>
+      <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+        <RemoteHostProvider v-for="w in topRightWidgets" :key="w.widgetKey" :context="w.hostContext">
+          <component :is="w.component" />
+        </RemoteHostProvider>
+      </div>
+    </header>
+
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <aside
+        class="flex shrink-0 flex-col border-r border-border bg-card p-3 transition-[width] duration-200 ease-in-out"
+        :class="isCollapsed ? 'w-16' : 'w-56'"
+      >
+        <div class="space-y-2">
+          <!-- 侧边栏头部：微应用动态注册的 nav-actions 插槽 + 收缩按钮 -->
+          <div
+            class="flex items-center gap-1 pb-1"
+            :class="isCollapsed ? 'justify-center' : 'justify-between'"
           >
-            <PanelLeftOpen v-if="isCollapsed" class="size-4" />
-            <PanelLeftClose v-else class="size-4" />
-          </Button>
+            <div v-if="!isCollapsed" class="flex min-w-0 flex-1 items-center gap-1">
+              <RemoteHostProvider :key="`nav-actions:${activeApp}`" :context="activeHostContext">
+                <component :is="activeNavActionsSlotComponent" v-if="activeNavActionsSlotComponent" />
+              </RemoteHostProvider>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              class="h-8 w-8 shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"
+              :title="t(isCollapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar')"
+              :aria-label="t(isCollapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar')"
+              @click="toggleSidebar"
+            >
+              <PanelLeftOpen v-if="isCollapsed" class="size-4" />
+              <PanelLeftClose v-else class="size-4" />
+            </Button>
+          </div>
+
+          <!-- 微应用主导航列表 -->
+          <nav class="space-y-1">
+            <button
+              v-for="item in primaryNavItems"
+              :key="item.key"
+              type="button"
+              :title="item.label"
+              :class="navItemClass(activeApp === item.key)"
+              @click="void switchActiveApp(item.key)"
+            >
+              <img
+                v-if="item.iconUrl"
+                :src="item.iconUrl"
+                :alt="item.label"
+                class="size-4 shrink-0 object-contain"
+              />
+              <component :is="item.iconComponent" v-else class="size-4 shrink-0" />
+              <span v-if="!isCollapsed" class="min-w-0 flex-1 truncate text-left">{{ item.label }}</span>
+              <Badge
+                v-if="!isCollapsed && item.badge !== null"
+                variant="secondary"
+                class="h-4 px-1.5 text-[10px]"
+              >
+                {{ item.badge }}
+              </Badge>
+            </button>
+          </nav>
         </div>
 
-        <!-- 微应用导航列表 -->
-        <nav class="space-y-1">
+        <!-- 当前微应用的侧栏共享容器：优先渲染动态 registerSlotComponent('sidebar')，回退到 manifest.exposes.sidebar -->
+        <div
+          v-show="!isCollapsed"
+          class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border pt-2"
+        >
+          <RemoteHostProvider :key="`sidebar:${activeApp}`" :context="activeHostContext">
+            <component :is="activeSidebarSlotComponent" v-if="activeSidebarSlotComponent" class="h-full" />
+            <SidebarOutlet v-else :loader="activeSidebarLoader" />
+          </RemoteHostProvider>
+        </div>
+
+        <!-- 底部导航：动态 bottom 区微应用 + 设置入口 + 账号占位 -->
+        <div class="mt-2 space-y-2 border-t border-border pt-2">
           <button
-            v-for="item in navItems"
+            v-for="item in bottomNavItems"
             :key="item.key"
             type="button"
-            :title="t(item.labelKey)"
+            :title="item.label"
             :class="navItemClass(activeApp === item.key)"
-            @click="activeApp = item.key"
+            @click="void switchActiveApp(item.key)"
           >
-            <component :is="item.icon" class="size-4 shrink-0" />
-            <span v-if="!isCollapsed" class="truncate">{{ t(item.labelKey) }}</span>
+            <img
+              v-if="item.iconUrl"
+              :src="item.iconUrl"
+              :alt="item.label"
+              class="size-4 shrink-0 object-contain"
+            />
+            <component :is="item.iconComponent" v-else class="size-4 shrink-0" />
+            <span v-if="!isCollapsed" class="min-w-0 flex-1 truncate text-left">{{ item.label }}</span>
           </button>
-        </nav>
-      </div>
 
-      <!-- 两条分割线之间：当前微应用的侧栏内容，加载期用骨架屏占位 -->
-      <div
-        v-show="!isCollapsed"
-        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border pt-2"
-      >
-        <SidebarOutlet :loader="sidebarLoaders[activeApp]" />
-      </div>
-
-      <!-- 底部导航：设置入口 + 账号占位 -->
-      <div class="mt-2 space-y-2 border-t border-border pt-2">
-        <button
-          type="button"
-          :title="t('nav.settings')"
-          :aria-label="t('nav.settings')"
-          :class="navItemClass(false)"
-          @click="settingsOpen = true"
-        >
-          <Settings class="size-4 shrink-0" />
-          <span v-if="!isCollapsed" class="truncate">{{ t('nav.settings') }}</span>
-        </button>
-
-        <div class="flex items-center justify-center pb-1">
-          <Avatar
-            :src="globalStore.user?.avatarUrl"
-            :fallback="globalStore.user?.username ?? t('nav.login')"
-          />
+          <button
+            type="button"
+            :title="t('nav.settings')"
+            :aria-label="t('nav.settings')"
+            :class="navItemClass(false)"
+            @click="settingsOpen = true"
+          >
+            <Settings class="size-4 shrink-0" />
+            <span v-if="!isCollapsed" class="truncate">{{ t('nav.settings') }}</span>
+          </button>
         </div>
-      </div>
-    </aside>
+      </aside>
 
-    <!-- 右侧分栏：微应用内容页，不再留内边距，避免出现一圈异色边框 -->
-    <main class="flex flex-1 flex-col overflow-hidden bg-background">
-      <!-- 按 activeApp 重新挂载边界：切走时把上一个远端的错误状态一起丢掉 -->
-      <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="remoteRenderKey += 1">
-        <RemoteChatApp v-if="activeApp === 'chat'" :key="remoteRenderKey" class="h-full w-full" />
-        <RemoteAgentApp v-else-if="activeApp === 'agent'" :key="remoteRenderKey" class="h-full w-full" />
-        <RemoteDesignApp v-else-if="activeApp === 'design'" :key="remoteRenderKey" class="h-full w-full" />
-        <RemoteToolsApp v-else-if="activeApp === 'tools'" :key="remoteRenderKey" class="h-full w-full" />
-      </RemoteBoundary>
-    </main>
+      <!-- 右侧内容页：通过 RemoteHostProvider 注入宿主上下文，通过 RemoteBoundary 隔离渲染错误 -->
+      <main class="flex flex-1 flex-col overflow-hidden bg-background">
+        <RemoteHostProvider :key="`host:${activeApp}:${remoteRenderKey}`" :context="activeHostContext">
+          <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="remoteRenderKey += 1">
+            <component
+              :is="activeDynamicComponent"
+              v-if="activeDynamicComponent"
+              :key="`${activeApp}:${activeDynamicApp?.activeVersion}:${remoteRenderKey}`"
+              class="h-full w-full"
+            />
+            <RemoteToolsApp v-else-if="activeApp === 'tools'" :key="remoteRenderKey" class="h-full w-full" />
+          </RemoteBoundary>
+        </RemoteHostProvider>
+      </main>
     </div>
 
-    <SettingsPanel v-model:open="settingsOpen" />
+    <!-- 底部固定高度状态栏（h-7 / 28px，类似 VS Code Status Bar，支持微应用常驻组件） -->
+    <footer
+      class="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-border bg-card px-3 text-[11px] text-muted-foreground select-none"
+    >
+      <div class="flex min-w-0 items-center gap-3 overflow-hidden">
+        <span class="truncate font-medium text-foreground/80">{{ activeNavLabel }}</span>
+        <span v-if="activeDynamicApp" class="font-mono text-[10px] text-muted-foreground">
+          v{{ activeDynamicApp.activeVersion }}
+        </span>
+        <RemoteHostProvider v-for="w in bottomLeftWidgets" :key="w.widgetKey" :context="w.hostContext">
+          <component :is="w.component" />
+        </RemoteHostProvider>
+      </div>
+      <div class="flex min-w-0 items-center gap-3 overflow-hidden">
+        <RemoteHostProvider v-for="w in bottomRightWidgets" :key="w.widgetKey" :context="w.hostContext">
+          <component :is="w.component" />
+        </RemoteHostProvider>
+      </div>
+    </footer>
+
+    <SettingsPanel
+      v-model:open="settingsOpen"
+      v-model:tab="settingsTab"
+      :extensions="settingsExtensions"
+    />
 
     <Toaster />
   </div>

@@ -498,7 +498,6 @@ export function useToolsCatalog() {
 
   onMounted(() => {
     void refreshDesktopPlugins()
-    void refreshBackendPlugins()
   })
 
   return {

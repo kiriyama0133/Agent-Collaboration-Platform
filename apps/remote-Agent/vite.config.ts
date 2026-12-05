@@ -14,9 +14,10 @@ export default defineConfig(({ mode }) => {
       : loadEnv(mode, envDir)
   const remoteAgentOrigin = env.VITE_REMOTE_AGENT_URL || 'http://localhost:3002'
 
+  const isPortable = mode === 'desktop' || mode === 'remote-pack'
   return {
     envDir,
-    base: mode === 'desktop' ? '/remotes/agent/' : '/',
+    base: isPortable ? './' : '/',
     plugins: [
       vue(),
       tailwindcss(),
@@ -26,6 +27,8 @@ export default defineConfig(({ mode }) => {
         exposes: {
           './AgentApp': './src/components/AgentApp.vue',
           './AgentSidebar': './src/components/AgentSidebar.vue',
+          './AgentTopDock': './src/components/AgentTopDock.vue',
+          './AgentSettings': './src/components/AgentSettings.vue',
           './App': './src/App.vue',
         },
         // @agent/fs 故意没有列进来：它持有 OPFS 的 Workspace 单例，一旦宿主也开始用它，
@@ -46,7 +49,13 @@ export default defineConfig(({ mode }) => {
           '@agent/app-state': {
             singleton: true,
           },
+          '@agent/design-system': {
+            singleton: true,
+          },
           '@agent/tools': {
+            singleton: true,
+          },
+          '@kiriyama-agent/remote-sdk': {
             singleton: true,
           },
         },

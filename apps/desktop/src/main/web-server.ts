@@ -21,6 +21,7 @@ const CONTENT_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
   '.wasm': 'application/wasm',
+  '.md': 'text/markdown; charset=utf-8',
 }
 
 export interface WebServer {
@@ -28,13 +29,25 @@ export interface WebServer {
   close(): Promise<void>
 }
 
+export interface WebServerOptions {
+  /**
+   * Overlay 路由钩子：请求 `/remotes/<appId>/<subpath>` 时优先查询 `<userData>/apps/<appId>/<activeVersion>/`，
+   * 返回 null 时回退到只读基座目录（`extraResources/web`）。
+   */
+  resolveRemoteDir?: (appId: string) => string | null
+}
+
 /**
- * 生产包里的前端产物走本地 http 而不是 `file://`：ESM 模块和联邦 remoteEntry
- * 在 file 协议下会被当作跨源请求直接拒掉。只监听回环地址，端口交给系统分配。
+ * 本地回环静态服务：
+ * - 生产包提供 host-app 与内置 remotes；
+ * - 无论 dev 还是生产，均支持 Overlay 路由提供 `<userData>/apps/` 中动态安装与 OTA 升级的微应用。
  */
-export async function startWebServer(root: string): Promise<WebServer> {
+export async function startWebServer(
+  root: string,
+  options: WebServerOptions = {}
+): Promise<WebServer> {
   const server = createServer((request, response) => {
-    void serve(root, request, response)
+    void serve(root, options, request, response)
   })
 
   await new Promise<void>((resolve, reject) => {
@@ -53,30 +66,75 @@ export async function startWebServer(root: string): Promise<WebServer> {
   }
 }
 
-async function serve(root: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
-  const file = resolveFile(root, request.url ?? '/')
-  const info = file ? await stat(file).catch(() => null) : null
-
-  if (!file || !info?.isFile()) {
-    response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not Found')
+async function serve(
+  root: string,
+  options: WebServerOptions,
+  request: IncomingMessage,
+  response: ServerResponse
+): Promise<void> {
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+      'Access-Control-Allow-Headers': '*',
+    })
+    response.end()
     return
   }
 
-  response.writeHead(200, {
-    'Content-Type': CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
+  const rawUrl = request.url ?? '/'
+  const resolved = resolveOverlayOrBase(root, options, rawUrl)
+  const info = resolved ? await stat(resolved.file).catch(() => null) : null
+
+  if (!resolved || !info?.isFile()) {
+    response.writeHead(404, { 'Access-Control-Allow-Origin': '*' })
+    response.end('Not found')
+    return
+  }
+
+  const headers: Record<string, string | number> = {
+    'Content-Type': CONTENT_TYPES[extname(resolved.file)] ?? 'application/octet-stream',
     'Content-Length': info.size,
-  })
-  createReadStream(file).pipe(response)
+    'Access-Control-Allow-Origin': '*',
+  }
+  if (resolved.isOverlay) {
+    // 动态安装与 OTA 切换版本后立即生效，避免旧缓存残留
+    headers['Cache-Control'] = 'no-cache'
+  }
+
+  response.writeHead(200, headers)
+  createReadStream(resolved.file).pipe(response)
 }
 
-/** 目录请求落到 index.html；越出根的路径直接判不存在 */
-function resolveFile(root: string, url: string): string | null {
-  const pathname = new URL(url, 'http://127.0.0.1').pathname
-  const relative = decodeURIComponent(pathname).replace(/^\/+/, '')
-  const target = join(root, relative)
+function resolveOverlayOrBase(
+  baseRoot: string,
+  options: WebServerOptions,
+  rawUrl: string
+): { file: string; isOverlay: boolean } | null {
+  const pathname = decodeURIComponent(rawUrl.split('?')[0] ?? '/')
 
+  if (options.resolveRemoteDir && pathname.startsWith('/remotes/')) {
+    const rest = pathname.slice('/remotes/'.length)
+    const slashIdx = rest.indexOf('/')
+    if (slashIdx > 0) {
+      const appId = rest.slice(0, slashIdx)
+      const subPath = rest.slice(slashIdx + 1)
+      const overlayRoot = options.resolveRemoteDir(appId)
+      if (overlayRoot) {
+        const candidate = resolveInsideRoot(overlayRoot, `/${subPath}`)
+        if (candidate) return { file: candidate, isOverlay: true }
+      }
+    }
+  }
+
+  const fallback = resolveInsideRoot(baseRoot, pathname)
+  return fallback ? { file: fallback, isOverlay: false } : null
+}
+
+function resolveInsideRoot(root: string, pathname: string): string | null {
+  const target = pathname === '/' ? '/index.html' : pathname
+  const full = join(root, target)
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`
-  if (target !== root && !target.startsWith(prefix)) return null
-
-  return relative === '' || relative.endsWith('/') ? join(target, 'index.html') : target
+  if (!full.startsWith(prefix)) return null
+  return full
 }

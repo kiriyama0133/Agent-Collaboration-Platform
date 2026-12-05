@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { setApiBaseUrl } from '@agent/api-client'
 import {
   DEFAULT_APP_SETTINGS,
   mergeAppSettings,
@@ -30,6 +31,7 @@ async function load() {
   error.value = null
   try {
     state.value = await transport.get()
+    setApiBaseUrl(state.value.server?.serverUrl ?? '')
     loaded = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -53,6 +55,7 @@ async function update(patch: Partial<AppSettings>) {
   error.value = null
   try {
     state.value = await transport.update(patch)
+    setApiBaseUrl(state.value.server?.serverUrl ?? '')
   } catch (cause) {
     state.value = previous
     error.value = cause instanceof Error ? cause.message : String(cause)

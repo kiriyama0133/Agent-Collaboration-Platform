@@ -6,8 +6,14 @@ import { createFileSystemBackend, createShellBackend } from './file-system'
 import { registerIpcHandlers, trackWindowState } from './ipc'
 import { createPluginManager } from './plugins'
 import { createProjectHandler } from './projects'
+import { createRemoteAppManager } from './remoteApps'
 import { openSettings } from './settings'
-import { closeStaticServer, createMainWindow } from './window'
+import {
+  closeStaticServer,
+  createMainWindow,
+  ensureStaticServer,
+  getStaticServerOrigin,
+} from './window'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -34,6 +40,10 @@ async function bootstrap(): Promise<void> {
 
   const plugins = createPluginManager(db)
   const design = createDesignStorage()
+  const remoteApps = createRemoteAppManager(db, getStaticServerOrigin, () => mainWindow)
+
+  // dev 与生产均启动本地回环静态服务，支持 Overlay 提供 <userData>/apps/ 中的动态微应用
+  await ensureStaticServer({ resolveRemoteDir: remoteApps.resolveRemoteDir })
 
   registerIpcHandlers(
     backend,
@@ -41,7 +51,8 @@ async function bootstrap(): Promise<void> {
     createProjectHandler(db, () => mainWindow),
     settings,
     plugins,
-    design
+    design,
+    remoteApps
   )
 
   app.on('browser-window-created', (_, window) => {

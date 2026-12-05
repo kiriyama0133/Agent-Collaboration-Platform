@@ -34,6 +34,13 @@ export interface ProviderConfig {
 
 export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = { endpoint: '', modelId: '', apiKey: '' }
 
+/** 后端服务器地址配置（留空则回退至环境变量 VITE_API_BASE_URL 或同源反代） */
+export interface ServerConfig {
+  serverUrl: string
+}
+
+export const DEFAULT_SERVER_CONFIG: ServerConfig = { serverUrl: '' }
+
 /** 地址、模型名、key 都不该长到离谱：这是用户手输的，也是最容易被粘错的地方 */
 const PROVIDER_FIELD_MAX = 500
 
@@ -41,10 +48,11 @@ export interface AppSettings {
   agent: AgentLimits
   shell: ShellLimits
   provider: ProviderConfig
+  server: ServerConfig
 }
 
 /** 分组的唯一清单：磁盘上的行、IPC 的 patch、zod 的表都按它对齐 */
-export const SETTINGS_GROUPS = ['agent', 'shell', 'provider'] as const
+export const SETTINGS_GROUPS = ['agent', 'shell', 'provider', 'server'] as const
 
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 
@@ -52,6 +60,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   agent: DEFAULT_AGENT_LIMITS,
   shell: DEFAULT_SHELL_LIMITS,
   provider: DEFAULT_PROVIDER_CONFIG,
+  server: DEFAULT_SERVER_CONFIG,
 } satisfies AppSettings
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -80,6 +89,7 @@ export function mergeAppSettings(current: AppSettings, patch?: Partial<AppSettin
     agent: clampAgentLimits({ ...current.agent, ...patch?.agent }),
     shell: clampShellLimits({ ...current.shell, ...patch?.shell }),
     provider: clampProviderConfig({ ...current.provider, ...patch?.provider }),
+    server: clampServerConfig({ ...current.server, ...patch?.server }),
   }
 }
 
@@ -89,11 +99,17 @@ export function clampAppSettings(input?: Partial<AppSettings> | null): AppSettin
     agent: clampAgentLimits(input?.agent),
     shell: clampShellLimits(input?.shell),
     provider: clampProviderConfig(input?.provider),
+    server: clampServerConfig(input?.server),
   }
 }
 
 function text(value: unknown, fallback: string): string {
   return typeof value === 'string' ? value.trim().slice(0, PROVIDER_FIELD_MAX) : fallback
+}
+
+export function clampServerConfig(input?: Partial<ServerConfig> | null): ServerConfig {
+  const raw = text(input?.serverUrl, DEFAULT_SERVER_CONFIG.serverUrl).replace(/\/+$/, '')
+  return { serverUrl: raw }
 }
 
 export function clampProviderConfig(input?: Partial<ProviderConfig> | null): ProviderConfig {

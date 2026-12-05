@@ -1,0 +1,55 @@
+{
+  "name": "@kiriyama-agent/remote-sdk",
+  "version": "0.1.0",
+  "description": "Official SDK for building Kiriyama Agent dynamically installable and OTA-updatable Vite + Vue micro-frontend apps.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "bin": {
+    "kiriyama-pack-remote": "./scripts/pack-remote.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./manifest": "./src/manifest.ts",
+    "./state": "./src/state.ts",
+    "./ui": "./src/ui.ts",
+    "./vite": "./src/vite.ts"
+  },
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src scripts",
+    "pack:remote": "node ./scripts/pack-remote.mjs"
+  },
+  "dependencies": {
+    "@agent/app-state": "workspace:*",
+    "@agent/design-system": "workspace:*",
+    "@kiriyama-agent/tool-sdk": "workspace:*",
+    "esbuild": "^0.25.12",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@module-federation/vite": "^1.2.0",
+    "@tailwindcss/vite": "^4.0.0",
+    "@vitejs/plugin-vue": "^5.2.0",
+    "pinia": "^3.0.1",
+    "vite": "^6.0.0",
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "@module-federation/vite": { "optional": true },
+    "@tailwindcss/vite": { "optional": true },
+    "@vitejs/plugin-vue": { "optional": true },
+    "vite": { "optional": true }
+  },
+  "devDependencies": {
+    "@module-federation/vite": "^1.2.10",
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/node": "^25.9.12",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "pinia": "^3.0.1",
+    "typescript": "~5.7.3",
+    "vite": "^6.2.0",
+    "vue": "^3.5.13",
+    "vue-tsc": "^2.2.4"
+  }
+}

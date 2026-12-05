@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from '@agent/locales'
 import { toaster } from '@agent/design-system'
-import type { ProviderConfig } from '@agent/platform'
+import type { ProviderConfig, SettingsBridge } from '@agent/platform'
 import {
   HubConnectionTimeoutError,
   configureAiProvider,
@@ -17,7 +17,11 @@ import {
   findProvider,
   type ModelProviderId,
 } from '../constants/modelProviders'
-import { getSettingsBridge } from './useAppSettings'
+
+function getSettingsBridge(): SettingsBridge | undefined {
+  if (typeof window === 'undefined') return undefined
+  return (window as { agentBridge?: { settings?: SettingsBridge } }).agentBridge?.settings
+}
 
 function normalizeEndpoint(endpoint: string): string {
   return endpoint.trim().toLowerCase().replace(/\/+$/, '')

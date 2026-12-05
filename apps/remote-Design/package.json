@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:desktop": "vite build --mode desktop",
+    "pack:remote": "kiriyama-pack-remote --manifest ./app.manifest.ts --out ./.dist --zip",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "lint": "oxlint -c ../../.oxlintrc.json --deny-warnings src"
@@ -19,6 +20,7 @@
     "@agent/openpencil-ui": "workspace:*",
     "@agent/platform": "workspace:*",
     "@agent/tools": "workspace:*",
+    "@kiriyama-agent/remote-sdk": "workspace:*",
     "@kiriyama-agent/tool-sdk": "workspace:*",
     "@open-pencil/canvaskit": "^0.17.0",
     "@open-pencil/core": "^0.17.0",

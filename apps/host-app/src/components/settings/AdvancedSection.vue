@@ -2,10 +2,8 @@
 import { computed, onMounted } from 'vue'
 import { ArkAccordion, NumberInput } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { ChevronDown, Repeat2, RotateCcw, Terminal } from 'lucide-vue-next'
+import { ChevronDown, RotateCcw, Terminal } from 'lucide-vue-next'
 import {
-  AGENT_LIMITS_BOUNDS,
-  DEFAULT_AGENT_LIMITS,
   DEFAULT_SHELL_LIMITS,
   SHELL_LIMITS_BOUNDS,
   type ShellLimits,
@@ -56,8 +54,6 @@ const fields = computed<LimitField[]>(() => [
   },
 ])
 
-const maxRounds = computed(() => settings.value.agent.maxRounds)
-
 const itemTrigger =
   'group flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-sm font-medium text-foreground outline-none transition-colors hover:bg-accent/50'
 const chevron = 'size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180'
@@ -66,69 +62,13 @@ function commitShell(key: NumericKey, value: number) {
   if (!Number.isFinite(value)) return
   void update({ shell: { ...settings.value.shell, [key]: value } as ShellLimits })
 }
-
-function commitRounds(value: number) {
-  if (!Number.isFinite(value)) return
-  void update({ agent: { maxRounds: value } })
-}
 </script>
 
 <template>
   <div class="space-y-5 px-6 py-5">
     <p class="text-xs leading-relaxed text-muted-foreground">{{ t('settings.advanced.description') }}</p>
 
-    <ArkAccordion.Root v-if="available" multiple :default-value="['agent']" class="space-y-2">
-      <ArkAccordion.Item value="agent" class="overflow-hidden rounded-xl border border-border bg-background">
-        <ArkAccordion.ItemTrigger :class="itemTrigger">
-          <Repeat2 class="size-4 shrink-0 text-muted-foreground" />
-          <span class="flex-1 text-left">{{ t('settings.advanced.agent.title') }}</span>
-          <ChevronDown :class="chevron" />
-        </ArkAccordion.ItemTrigger>
-
-        <ArkAccordion.ItemContent>
-          <div class="space-y-4 border-t border-border px-4 py-4">
-            <p class="text-xs leading-relaxed text-muted-foreground">
-              {{ t('settings.advanced.agent.description') }}
-            </p>
-
-            <label class="flex items-start justify-between gap-6">
-              <span class="min-w-0 space-y-1">
-                <span class="block text-sm text-foreground">{{ t('settings.advanced.agent.maxRounds') }}</span>
-                <span class="block text-xs leading-relaxed text-muted-foreground">
-                  {{ t('settings.advanced.agent.maxRoundsHint') }}
-                </span>
-              </span>
-              <span class="flex shrink-0 items-center gap-1.5 pt-0.5">
-                <NumberInput
-                  :model-value="maxRounds"
-                  :min="AGENT_LIMITS_BOUNDS.maxRounds.min"
-                  :max="AGENT_LIMITS_BOUNDS.maxRounds.max"
-                  :step="1"
-                  class="w-28"
-                  @commit="commitRounds"
-                />
-                <span class="w-8 text-xs text-muted-foreground">{{ t('settings.advanced.agent.rounds') }}</span>
-              </span>
-            </label>
-
-            <div class="flex items-center justify-between gap-3 pt-1">
-              <span v-if="saving" class="text-xs text-muted-foreground">{{ t('settings.advanced.saving') }}</span>
-              <span v-else-if="error" class="min-w-0 truncate text-xs text-destructive">{{ error }}</span>
-              <span v-else class="min-w-0" />
-
-              <button
-                type="button"
-                class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                @click="update({ agent: DEFAULT_AGENT_LIMITS })"
-              >
-                <RotateCcw class="size-3.5" />
-                {{ t('settings.advanced.reset') }}
-              </button>
-            </div>
-          </div>
-        </ArkAccordion.ItemContent>
-      </ArkAccordion.Item>
-
+    <ArkAccordion.Root v-if="available" multiple :default-value="['shell']" class="space-y-2">
       <ArkAccordion.Item value="shell" class="overflow-hidden rounded-xl border border-border bg-background">
         <ArkAccordion.ItemTrigger :class="itemTrigger">
           <Terminal class="size-4 shrink-0 text-muted-foreground" />

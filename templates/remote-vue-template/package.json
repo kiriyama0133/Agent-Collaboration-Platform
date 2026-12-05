@@ -1,0 +1,26 @@
+{
+  "name": "kiriyama-remote-vue-template",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --configLoader runner",
+    "build": "vite build --mode remote-pack --configLoader runner",
+    "pack:remote": "kiriyama-pack-remote --manifest ./app.manifest.ts --out ./.dist --zip",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@kiriyama-agent/remote-sdk": "workspace:*",
+    "pinia": "^3.0.1",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@module-federation/vite": "^1.2.10",
+    "@tailwindcss/vite": "^4.0.9",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "tailwindcss": "^4.0.9",
+    "typescript": "~5.7.3",
+    "vite": "^6.2.0",
+    "vue-tsc": "^2.2.4"
+  }
+}

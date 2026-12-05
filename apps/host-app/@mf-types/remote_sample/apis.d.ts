@@ -1,0 +1,3 @@
+
+    export type RemoteKeys = 'remote_sample/App' | 'remote_sample/Sidebar' | 'remote_sample/Settings' | 'remote_sample/StatusWidget';
+    type PackageType<T> = T extends 'remote_sample/StatusWidget' ? typeof import('remote_sample/StatusWidget') :T extends 'remote_sample/Settings' ? typeof import('remote_sample/Settings') :T extends 'remote_sample/Sidebar' ? typeof import('remote_sample/Sidebar') :T extends 'remote_sample/App' ? typeof import('remote_sample/App') :any;

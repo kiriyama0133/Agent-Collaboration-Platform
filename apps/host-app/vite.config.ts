@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
@@ -14,18 +15,17 @@ export default defineConfig(({ mode }) => {
       : loadEnv(mode, envDir)
 
   const hostAppOrigin = env.VITE_HOST_APP_URL || 'http://localhost:3000'
-  const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
-  const remoteAgentOrigin = env.VITE_REMOTE_AGENT_URL || 'http://localhost:3002'
   const remoteToolsOrigin = env.VITE_REMOTE_TOOLS_URL || 'http://localhost:3003'
-  const remoteDesignOrigin = env.VITE_REMOTE_DESIGN_URL || 'http://localhost:3004'
-
-  const remoteChatEntry = env.VITE_REMOTE_CHAT_ENTRY || `${remoteChatOrigin}/remoteEntry.js`
-  const remoteAgentEntry = env.VITE_REMOTE_AGENT_ENTRY || `${remoteAgentOrigin}/remoteEntry.js`
   const remoteToolsEntry = env.VITE_REMOTE_TOOLS_ENTRY || `${remoteToolsOrigin}/remoteEntry.js`
-  const remoteDesignEntry = env.VITE_REMOTE_DESIGN_ENTRY || `${remoteDesignOrigin}/remoteEntry.js`
 
   return {
     envDir,
+    resolve: {
+      alias: {
+        // 允许根目录 tools/openpencil-plugin 等外部插件源码解析工作区内的 @kiriyama-agent/tool-sdk
+        '@kiriyama-agent/tool-sdk': resolve(__dirname, '../packages/tool-sdk/src/index.ts'),
+      },
+    },
     plugins: [
       vue(),
       tailwindcss(),
@@ -33,32 +33,12 @@ export default defineConfig(({ mode }) => {
         name: 'host_app',
         filename: 'remoteEntry.js',
         remotes: {
-          remote_chat: {
-            type: 'module',
-            name: 'remote_chat',
-            entry: remoteChatEntry,
-            entryGlobalName: 'remote_chat',
-            shareScope: 'default',
-          },
-          remote_agent: {
-            type: 'module',
-            name: 'remote_agent',
-            entry: remoteAgentEntry,
-            entryGlobalName: 'remote_agent',
-            shareScope: 'default',
-          },
+          // 基座仅内置工具与微应用市场；其余业务微应用（Chat / Agent / Design 等）全部动态安装与 OTA 更新
           remote_tools: {
             type: 'module',
             name: 'remote_tools',
             entry: remoteToolsEntry,
             entryGlobalName: 'remote_tools',
-            shareScope: 'default',
-          },
-          remote_design: {
-            type: 'module',
-            name: 'remote_design',
-            entry: remoteDesignEntry,
-            entryGlobalName: 'remote_design',
             shareScope: 'default',
           },
         },
@@ -78,7 +58,13 @@ export default defineConfig(({ mode }) => {
           '@agent/app-state': {
             singleton: true,
           },
+          '@agent/design-system': {
+            singleton: true,
+          },
           '@agent/tools': {
+            singleton: true,
+          },
+          '@kiriyama-agent/remote-sdk': {
             singleton: true,
           },
         },

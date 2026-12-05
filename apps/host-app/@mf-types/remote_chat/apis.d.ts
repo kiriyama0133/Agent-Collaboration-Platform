@@ -1,3 +1,3 @@
 
-    export type RemoteKeys = 'remote_chat/ChatApp' | 'remote_chat/ChatSidebar' | 'remote_chat/App';
-    type PackageType<T> = T extends 'remote_chat/App' ? typeof import('remote_chat/App') :T extends 'remote_chat/ChatSidebar' ? typeof import('remote_chat/ChatSidebar') :T extends 'remote_chat/ChatApp' ? typeof import('remote_chat/ChatApp') :any;
+    export type RemoteKeys = 'remote_chat/ChatApp' | 'remote_chat/ChatSidebar' | 'remote_chat/ChatTopDock' | 'remote_chat/ChatSettings' | 'remote_chat/App';
+    type PackageType<T> = T extends 'remote_chat/App' ? typeof import('remote_chat/App') :T extends 'remote_chat/ChatSettings' ? typeof import('remote_chat/ChatSettings') :T extends 'remote_chat/ChatTopDock' ? typeof import('remote_chat/ChatTopDock') :T extends 'remote_chat/ChatSidebar' ? typeof import('remote_chat/ChatSidebar') :T extends 'remote_chat/ChatApp' ? typeof import('remote_chat/ChatApp') :any;

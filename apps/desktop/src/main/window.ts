@@ -3,16 +3,15 @@ import { connect } from 'node:net'
 import { BrowserWindow, shell } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import appIcon from '../../resources/icon.png?asset'
-import { startWebServer, type WebServer } from './web-server'
+import { startWebServer, type WebServer, type WebServerOptions } from './web-server'
 
 /** 前端 dev server（host-app）；可用 AGENT_WEB_URL 覆盖，方便指向别的实例 */
 const DEV_HOST_URL = 'http://localhost:3000'
 
 /**
- * host 与两个 remote 的 dev 端口，与 host-app/.env 一致。
- * `pnpm dev:desktop` 是并行启动的，host 先就绪时页面一加载就去拉 remoteEntry，所以要先等端口都开门。
+ * 基座 dev 端口：仅等待 host-app (3000) 与 remote-Tools (3003)，其余业务微应用均为动态安装。
  */
-const DEV_PORTS = [3000, 3001, 3002, 3003, 3004]
+const DEV_PORTS = [3000, 3003]
 
 const DEV_LOAD_ATTEMPTS = 40
 const DEV_LOAD_DELAY_MS = 300
@@ -20,17 +19,26 @@ const DEV_PROBE_TIMEOUT_MS = 1_000
 
 let staticServer: WebServer | null = null
 
+export async function ensureStaticServer(options: WebServerOptions = {}): Promise<WebServer> {
+  staticServer ??= await startWebServer(join(process.resourcesPath, 'web'), options)
+  return staticServer
+}
+
+export function getStaticServerOrigin(): string {
+  return staticServer?.origin ?? ''
+}
+
 /**
  * 窗口该加载哪个地址：dev 用 host 的 dev server，生产用本地静态服务提供打包产物
- * （resources/web 由 electron-builder 从三个应用的 dist 拼出来）。
+ * （resources/web 由 electron-builder 从基座应用的 dist 拼出来）。
  */
 async function appUrl(): Promise<string> {
   const override = process.env['AGENT_WEB_URL']
   if (override) return override
   if (is.dev) return DEV_HOST_URL
 
-  staticServer ??= await startWebServer(join(process.resourcesPath, 'web'))
-  return staticServer.origin
+  const server = await ensureStaticServer()
+  return server.origin
 }
 
 /** 只在 dev 用：host 没起来就等一会儿再来，别让一个空白窗口变成启动失败 */

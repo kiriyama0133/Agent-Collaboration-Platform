@@ -454,4 +454,4 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
     startNew: () => void;
     reset: () => void;
     refreshConversations: () => Promise<ConversationDto[]>;
-}, "open" | "stop" | "reset" | "send" | "restore" | "startNew" | "refreshConversations">>;
+}, "reset" | "stop" | "open" | "send" | "restore" | "startNew" | "refreshConversations">>;

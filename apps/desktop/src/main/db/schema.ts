@@ -54,7 +54,25 @@ export const toolPlugins = sqliteTable('tool_plugins', {
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
 })
 
+/**
+ * 动态安装的扩展微应用表（文件落在 userData/apps/<id>/<version>/，支持原子升级与一键回滚）。
+ */
+export const remoteApps = sqliteTable('remote_apps', {
+  id: text('id').primaryKey(),
+  federationName: text('federation_name').notNull(),
+  guid: text('guid').notNull(),
+  name: text('name').notNull(),
+  activeVersion: text('active_version').notNull(),
+  previousVersion: text('previous_version'),
+  installRoot: text('install_root').notNull(),
+  manifestJson: text('manifest_json').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  installedAt: integer('installed_at', { mode: 'timestamp_ms' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+})
+
 export type ProjectRow = typeof projects.$inferSelect
 export type SettingRow = typeof settings.$inferSelect
 export type McpServerRow = typeof mcpServers.$inferSelect
 export type ToolPluginRow = typeof toolPlugins.$inferSelect
+export type RemoteAppRow = typeof remoteApps.$inferSelect

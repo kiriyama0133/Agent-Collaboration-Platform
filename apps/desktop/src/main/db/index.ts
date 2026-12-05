@@ -51,6 +51,20 @@ CREATE TABLE IF NOT EXISTS tool_plugins (
   installed_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS remote_apps (
+  id TEXT PRIMARY KEY NOT NULL,
+  federation_name TEXT NOT NULL,
+  guid TEXT NOT NULL,
+  name TEXT NOT NULL,
+  active_version TEXT NOT NULL,
+  previous_version TEXT,
+  install_root TEXT NOT NULL,
+  manifest_json TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  installed_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `
 
 function createClient() {

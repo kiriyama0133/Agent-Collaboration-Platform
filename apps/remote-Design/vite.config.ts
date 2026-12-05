@@ -1,11 +1,13 @@
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { federation } from '@module-federation/vite'
 import { openPencil } from '@open-pencil/core/node/vite'
 
+const currentDir = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const coreRequire = createRequire(require.resolve('@open-pencil/core/package.json'))
 const taffyEntry = coreRequire.resolve('@open-pencil/taffy')
@@ -19,18 +21,19 @@ export default defineConfig(({ mode }) => {
       : loadEnv(mode, envDir)
   const remoteDesignOrigin = env.VITE_REMOTE_DESIGN_URL || 'http://localhost:3004'
 
+  const isPortable = mode === 'desktop' || mode === 'remote-pack'
   return {
     envDir,
-    base: mode === 'desktop' ? '/remotes/design/' : '/',
+    base: isPortable ? './' : '/',
     resolve: {
       dedupe: ['vue', 'pinia', '@open-pencil/vue', '@open-pencil/core'],
       alias: {
-        unifont: resolve(__dirname, 'src/shims/unifont.ts'),
+        unifont: resolve(currentDir, 'src/shims/unifont.ts'),
         // pnpm 严格隔离下 @open-pencil/taffy 是 @open-pencil/core 的间接依赖，
         // 排除预构建后显式指回其真实 dist 入口，保证 ./taffy.wasm 同目录命中
         '@open-pencil/taffy': taffyEntry,
         // 允许根目录 tools/openpencil-plugin 直接解析工作区内的 @kiriyama-agent/tool-sdk
-        '@kiriyama-agent/tool-sdk': resolve(__dirname, '../packages/tool-sdk/src/index.ts'),
+        '@kiriyama-agent/tool-sdk': resolve(currentDir, '../packages/tool-sdk/src/index.ts'),
       },
     },
     plugins: [
@@ -43,6 +46,7 @@ export default defineConfig(({ mode }) => {
         exposes: {
           './DesignApp': './src/components/DesignApp.vue',
           './DesignSidebar': './src/components/DesignSidebar.vue',
+          './DesignSettings': './src/components/DesignSettings.vue',
           './App': './src/App.vue',
         },
         shared: {
@@ -61,7 +65,13 @@ export default defineConfig(({ mode }) => {
           '@agent/app-state': {
             singleton: true,
           },
+          '@agent/design-system': {
+            singleton: true,
+          },
           '@agent/tools': {
+            singleton: true,
+          },
+          '@kiriyama-agent/remote-sdk': {
             singleton: true,
           },
         },

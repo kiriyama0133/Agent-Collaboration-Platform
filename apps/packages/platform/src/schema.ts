@@ -16,6 +16,7 @@ export const SETTINGS_SCHEMAS = {
     maxOutputChars: z.number().int(),
   }),
   provider: z.object({ endpoint: z.string(), modelId: z.string(), apiKey: z.string() }),
+  server: z.object({ serverUrl: z.string() }),
 } satisfies Record<SettingsGroup, z.ZodType>
 
 export function parseSettingsGroup<K extends SettingsGroup>(group: K, raw: unknown): AppSettings[K] | undefined {

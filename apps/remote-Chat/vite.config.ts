@@ -14,9 +14,10 @@ export default defineConfig(({ mode }) => {
       : loadEnv(mode, envDir)
   const remoteChatOrigin = env.VITE_REMOTE_CHAT_URL || 'http://localhost:3001'
 
+  const isPortable = mode === 'desktop' || mode === 'remote-pack'
   return {
     envDir,
-    base: mode === 'desktop' ? '/remotes/chat/' : '/',
+    base: isPortable ? './' : '/',
     plugins: [
       vue(),
       tailwindcss(),
@@ -26,6 +27,8 @@ export default defineConfig(({ mode }) => {
         exposes: {
           './ChatApp': './src/components/ChatApp.vue',
           './ChatSidebar': './src/components/ChatSidebar.vue',
+          './ChatTopDock': './src/components/ChatTopDock.vue',
+          './ChatSettings': './src/components/ChatSettings.vue',
           './App': './src/App.vue',
         },
         shared: {
@@ -42,6 +45,12 @@ export default defineConfig(({ mode }) => {
             singleton: true,
           },
           '@agent/app-state': {
+            singleton: true,
+          },
+          '@agent/design-system': {
+            singleton: true,
+          },
+          '@kiriyama-agent/remote-sdk': {
             singleton: true,
           },
         },

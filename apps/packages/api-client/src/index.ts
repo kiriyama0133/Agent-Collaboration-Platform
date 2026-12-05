@@ -1,4 +1,4 @@
-export { apiConfig, resolveUrl } from './config'
+export { apiConfig, getApiBaseUrl, resolveUrl, setApiBaseUrl } from './config'
 export { parseServerError, type ServerErrorDescription } from './errors'
 export { ApiError, request, type RequestOptions } from './http/client'
 export {

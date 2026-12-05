@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:desktop": "vite build --mode desktop",
+    "pack:remote": "kiriyama-pack-remote --manifest ./app.manifest.ts --out ./.dist --zip",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "lint": "oxlint -c ../../.oxlintrc.json --deny-warnings src"
@@ -20,6 +21,7 @@
     "@agent/platform": "workspace:*",
     "@agent/tool-snapdom": "workspace:*",
     "@agent/tools": "workspace:*",
+    "@kiriyama-agent/remote-sdk": "workspace:*",
     "lucide-vue-next": "^0.475.0",
     "markstream-vue": "^2.0.33",
     "monaco-editor": "^0.58.0",
