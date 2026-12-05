@@ -12,6 +12,7 @@ import {
   History,
   Loader2,
   MessageSquareText,
+  PenTool,
   Plus,
   Sparkles,
 } from 'lucide-vue-next'
@@ -178,7 +179,19 @@ function nameOf(path: string) {
             >
               {{ message.content }}
             </div>
-            <div v-if="message.references?.length" class="flex max-w-[85%] flex-wrap justify-end gap-1">
+            <div
+              v-if="message.references?.length || message.canvasReferences?.length"
+              class="flex max-w-[85%] flex-wrap justify-end gap-1"
+            >
+              <span
+                v-for="canvas in message.canvasReferences"
+                :key="canvas.id"
+                class="inline-flex max-w-[180px] items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] text-primary"
+                :title="`OpenPencil 画布：${canvas.name} (${canvas.id})`"
+              >
+                <PenTool class="size-2.5 shrink-0" />
+                <span class="truncate">{{ canvas.name }}</span>
+              </span>
               <span
                 v-for="path in message.references"
                 :key="path"

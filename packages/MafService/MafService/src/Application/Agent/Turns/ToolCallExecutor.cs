@@ -21,9 +21,12 @@ internal static class ToolCallExecutor
     internal static async IAsyncEnumerable<ChatStreamEvent> ExecuteAsync(
         TurnTranscript transcript,
         IReadOnlyList<IChatTool> tools,
+        bool supportsImageInput,
         ILogger logger,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        List<ChatMessage>? pendingImageMessages = null;
+
         foreach (var call in transcript.Calls)
         {
             var args = ToJson(call.Arguments);
@@ -31,19 +34,31 @@ internal static class ToolCallExecutor
 
             var outcome = await InvokeAsync(call, tools, logger, cancellationToken);
 
-            yield return ChatStreamEvents.ToolResult(call.CallId, call.Name, outcome.Result, outcome.ElapsedMs, outcome.Failed);
-            transcript.Steps.Add(new ChatTraceStep("tool", null, call.Name, args, outcome.Result, outcome.ElapsedMs, outcome.Failed));
+            var resultText = outcome.Result;
+            if (!supportsImageInput && outcome.Attachments is { Count: > 0 })
+            {
+                resultText = $"{resultText}\n[注意：当前模型不支持多模态图片输入，已省略图片字节；请依据节点快照、pencil_check_layout 或 SVG 文本继续检查]";
+            }
+
+            yield return ChatStreamEvents.ToolResult(call.CallId, call.Name, resultText, outcome.ElapsedMs, outcome.Failed);
+            transcript.Steps.Add(new ChatTraceStep("tool", null, call.Name, args, resultText, outcome.ElapsedMs, outcome.Failed));
             transcript.RecordToolResult(outcome.Failed);
 
             // 无论成功失败都要回填：缺了这条，模型下一轮会以为调用没发生
-            transcript.Messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, outcome.Result)]));
+            transcript.Messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, resultText)]));
 
-            // 工具产出的图片（截图）：tool 消息里只能放文本，image content 必须挂在一条用户消息上，
-            // 否则端点会把它当成一段 base64 字符串，模型"看不到"那张图
-            if (outcome.Attachments is { Count: > 0 })
+            // 工具产出的图片（截图）：tool 消息里只能放文本，image content 必须挂在用户消息上，
+            // 且必须等本轮所有 tool 消息全部落齐后再统一追加，否则在并行多工具调用时会在 tool 序列中间插入 user 消息触发 400。
+            if (supportsImageInput && outcome.Attachments is { Count: > 0 })
             {
-                transcript.Messages.Add(new ChatMessage(ChatRole.User, BuildImageContents(call.Name, outcome.Attachments)));
+                pendingImageMessages ??= [];
+                pendingImageMessages.Add(new ChatMessage(ChatRole.User, BuildImageContents(call.Name, outcome.Attachments)));
             }
+        }
+
+        if (pendingImageMessages is not null)
+        {
+            transcript.Messages.AddRange(pendingImageMessages);
         }
     }
 

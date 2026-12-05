@@ -247,6 +247,9 @@ importers:
       '@cogineai/mafs-browser':
         specifier: 0.1.0-alpha.0
         version: 0.1.0-alpha.0(zod@4.6.7)
+      '@kiriyama-agent/tool-sdk':
+        specifier: workspace:*
+        version: link:../tool-sdk
     devDependencies:
       typescript:
         specifier: ~5.7.3
@@ -260,6 +263,9 @@ importers:
       '@agent/platform':
         specifier: workspace:*
         version: link:../platform
+      '@kiriyama-agent/tool-sdk':
+        specifier: workspace:*
+        version: link:../tool-sdk
     devDependencies:
       '@types/node':
         specifier: ^25.9.12
@@ -321,6 +327,9 @@ importers:
 
   apps/packages/tool-sdk:
     dependencies:
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -567,6 +576,12 @@ importers:
       '@agent/design-system':
         specifier: workspace:*
         version: link:../packages/design-system
+      '@agent/fs':
+        specifier: workspace:*
+        version: link:../packages/fs
+      '@agent/fs-node':
+        specifier: workspace:*
+        version: link:../packages/fs-node
       '@agent/locales':
         specifier: workspace:*
         version: link:../packages/locales

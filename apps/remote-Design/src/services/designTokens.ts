@@ -1,7 +1,10 @@
+import type { SemanticTokenPaletteDto } from '../types/canvas'
+
 export interface SemanticColorToken {
   token: string
   cssVar: string
   hex: string
+  category: 'neutral' | 'brand' | 'status'
   description: string
 }
 
@@ -15,21 +18,22 @@ export interface RgbaColor {
 interface TokenSpec {
   token: string
   cssVar: string
+  category: 'neutral' | 'brand' | 'status'
   description: string
 }
 
 const TOKEN_SPECS: readonly TokenSpec[] = [
-  { token: '$bg', cssVar: '--background', description: 'Page / canvas base background' },
-  { token: '$surface', cssVar: '--card', description: 'Elevated card / panel surface' },
-  { token: '$surface-muted', cssVar: '--muted', description: 'Subtle secondary container surface' },
-  { token: '$border', cssVar: '--border', description: 'Default divider and card stroke' },
-  { token: '$primary', cssVar: '--primary', description: 'Primary brand accent / CTA fill' },
-  { token: '$primary-foreground', cssVar: '--primary-foreground', description: 'Text/icon on primary fill' },
-  { token: '$secondary', cssVar: '--secondary', description: 'Secondary button / badge fill' },
-  { token: '$accent', cssVar: '--accent', description: 'Hover / subtle highlighted surface' },
-  { token: '$foreground', cssVar: '--foreground', description: 'Primary headings and body text' },
-  { token: '$muted-foreground', cssVar: '--muted-foreground', description: 'Secondary captions and subtitles' },
-  { token: '$destructive', cssVar: '--destructive', description: 'Error / danger indicator' },
+  { token: '$bg', cssVar: '--background', category: 'neutral', description: 'Page / canvas base background' },
+  { token: '$surface', cssVar: '--card', category: 'neutral', description: 'Elevated card / panel surface' },
+  { token: '$surface-muted', cssVar: '--muted', category: 'neutral', description: 'Subtle secondary container surface' },
+  { token: '$border', cssVar: '--border', category: 'neutral', description: 'Default divider and card stroke' },
+  { token: '$foreground', cssVar: '--foreground', category: 'neutral', description: 'Primary headings and body text' },
+  { token: '$muted-foreground', cssVar: '--muted-foreground', category: 'neutral', description: 'Secondary captions and subtitles' },
+  { token: '$primary', cssVar: '--primary', category: 'brand', description: 'Host brand primary accent / CTA fill' },
+  { token: '$primary-foreground', cssVar: '--primary-foreground', category: 'brand', description: 'Text/icon on primary fill' },
+  { token: '$secondary', cssVar: '--secondary', category: 'neutral', description: 'Secondary button / badge fill' },
+  { token: '$accent', cssVar: '--accent', category: 'brand', description: 'Hover / subtle highlighted surface' },
+  { token: '$destructive', cssVar: '--destructive', category: 'status', description: 'Error / danger indicator' },
 ]
 
 function channelToHex(value: number): string {
@@ -91,9 +95,23 @@ export function listSemanticTokens(): SemanticColorToken[] {
       token: spec.token,
       cssVar: spec.cssVar,
       hex: rgbaToHex(rgba ?? undefined) ?? raw,
+      category: spec.category,
       description: spec.description,
     }
   })
+}
+
+export function getSemanticTokenPalette(): SemanticTokenPaletteDto {
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  const tokens = listSemanticTokens()
+  const primaryHex = tokens.find((item) => item.token === '$primary')?.hex ?? ''
+
+  return {
+    theme: isDark ? 'dark' : 'light',
+    note: `Tokens reflect the live host ${isDark ? 'dark' : 'light'} theme ($primary=${primaryHex}). Use neutral tokens ($bg, $surface, $surface-muted, $border, $foreground, $muted-foreground) for 85%+ of surfaces and reserve $primary strictly for primary CTAs/active states.`,
+    tokens,
+  }
 }
 
 export function resolveColorInput(input?: string): RgbaColor | null {

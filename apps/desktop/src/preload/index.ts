@@ -2,9 +2,12 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
   AppSettings,
+  DesignCanvasManifest,
+  DesignStorageBridge,
   DesktopPlatform,
   InstalledToolPluginDto,
   PluginInstallResult,
+  PluginToolInvokeResult,
   PluginsBridge,
   ShellOutputEvent,
   ShellRequest,
@@ -42,7 +45,29 @@ const plugins: PluginsBridge = {
     ipcRenderer.invoke('agent:plugins:update-config', pluginId, config),
   readSkill: (pluginId: string, skillName: string): Promise<string | null> =>
     ipcRenderer.invoke('agent:plugins:read-skill', pluginId, skillName),
+  invokeTool: (
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    workspaceDir?: string
+  ): Promise<PluginToolInvokeResult> =>
+    ipcRenderer.invoke('agent:plugins:invoke-tool', pluginId, toolName, args, workspaceDir),
+  readScript: (pluginId: string, relativePath: string): Promise<string | null> =>
+    ipcRenderer.invoke('agent:plugins:read-script', pluginId, relativePath),
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+}
+
+const design: DesignStorageBridge = {
+  loadManifest: (): Promise<DesignCanvasManifest | null> =>
+    ipcRenderer.invoke('agent:design:load-manifest'),
+  saveManifest: (manifest: DesignCanvasManifest): Promise<void> =>
+    ipcRenderer.invoke('agent:design:save-manifest', manifest),
+  readFig: (canvasId: string): Promise<Uint8Array | null> =>
+    ipcRenderer.invoke('agent:design:read-fig', canvasId),
+  writeFig: (canvasId: string, bytes: Uint8Array): Promise<void> =>
+    ipcRenderer.invoke('agent:design:write-fig', canvasId, bytes),
+  deleteFig: (canvasId: string): Promise<void> =>
+    ipcRenderer.invoke('agent:design:delete-fig', canvasId),
 }
 
 const agentBridge = {
@@ -50,6 +75,7 @@ const agentBridge = {
   shell,
   projects: (request: ProjectRequest) => ipcRenderer.invoke('agent:projects', request),
   plugins,
+  design,
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('agent:settings:get'),
     update: (patch: Partial<AppSettings>): Promise<AppSettings> =>

@@ -1,10 +1,18 @@
 import {
+  isToolAllowed,
   toOutcome,
   type AgentTool,
   type AgentToolDefinition,
   type AgentToolOutcome,
+  type ToolAppId,
   type ToolProvider,
+  type ToolVisibilityFilter,
 } from './contract'
+
+function normalizeFilter(target?: ToolAppId | ToolVisibilityFilter): ToolVisibilityFilter | undefined {
+  if (typeof target === 'string') return { appId: target }
+  return target
+}
 
 interface ProviderEntry {
   provider: ToolProvider
@@ -53,15 +61,17 @@ export class ToolRegistry {
   }
 
   /**
-   * 汇总所有已注册工具。
+   * 汇总所有允许在当前宿主平台与目标微前端使用的工具。
    * 同名工具冲突时直接抛错：绝不允许外部扩展（如未来的 MCP）静默覆盖内置工具。
    */
-  getTools(): AgentTool[] {
+  getTools(target?: ToolAppId | ToolVisibilityFilter): AgentTool[] {
+    const filter = normalizeFilter(target)
     const result: AgentTool[] = []
     const owners = new Map<string, string>()
 
     for (const [providerId, { provider }] of this.providers) {
       for (const tool of provider.getTools()) {
+        if (!isToolAllowed(tool, provider, filter)) continue
         const name = tool.definition.name
         const previousOwner = owners.get(name)
         if (previousOwner) {
@@ -75,22 +85,29 @@ export class ToolRegistry {
     return result
   }
 
-  getDefinitions(): AgentToolDefinition[] {
-    return this.getTools().map((tool) => tool.definition)
+  getDefinitions(target?: ToolAppId | ToolVisibilityFilter): AgentToolDefinition[] {
+    return this.getTools(target).map((tool) => tool.definition)
   }
 
-  get(name: string): AgentTool | undefined {
+  get(name: string, target?: ToolAppId | ToolVisibilityFilter): AgentTool | undefined {
+    const filter = normalizeFilter(target)
     for (const { provider } of this.providers.values()) {
-      const found = provider.getTools().find((tool) => tool.definition.name === name)
+      const found = provider
+        .getTools()
+        .find((tool) => tool.definition.name === name && isToolAllowed(tool, provider, filter))
       if (found) return found
     }
     return undefined
   }
 
-  async execute(name: string, args: Record<string, unknown>): Promise<AgentToolOutcome> {
-    const tool = this.get(name)
+  async execute(
+    name: string,
+    args: Record<string, unknown>,
+    target?: ToolAppId | ToolVisibilityFilter
+  ): Promise<AgentToolOutcome> {
+    const tool = this.get(name, target)
     if (!tool) {
-      throw new Error(`未注册的工具：${name}`)
+      throw new Error(`未注册或当前客户端无权调用的工具：${name}`)
     }
     return toOutcome(await tool.execute(args))
   }

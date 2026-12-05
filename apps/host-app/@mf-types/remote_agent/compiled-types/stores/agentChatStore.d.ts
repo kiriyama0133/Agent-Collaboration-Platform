@@ -1,6 +1,7 @@
 import type { ChatAttachmentDto, ConversationDto } from '@agent/api-client';
 import type { AgentFileChange, AgentImage } from '@agent/tools';
 import { type AgentPrompt, type AgentTurnContext } from '../services/agentTurn';
+import { type CanvasReference } from '../services/canvasMentions';
 export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error';
 export type AgentStepKind = 'thought' | 'tool';
 export type AgentStepStatus = 'running' | 'completed' | 'failed';
@@ -34,6 +35,8 @@ export interface AgentMessage {
     error?: string;
     /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
     references?: string[];
+    /** 用户消息引用的 OpenPencil 画布实例 */
+    canvasReferences?: CanvasReference[];
     /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
     attachments?: ChatAttachmentDto[];
 }
@@ -76,8 +79,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
         references?: string[]
-        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+        /** 用户消息引用的 OpenPencil 画布实例 */
          | undefined;
+        canvasReferences?: {
+            id: string;
+            name: string;
+        }[] | undefined;
         attachments?: {
             name: string;
             mediaType: string;
@@ -122,8 +129,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
         references?: string[]
-        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+        /** 用户消息引用的 OpenPencil 画布实例 */
          | undefined;
+        canvasReferences?: {
+            id: string;
+            name: string;
+        }[] | undefined;
         attachments?: {
             name: string;
             mediaType: string;
@@ -206,8 +217,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
         references?: string[]
-        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+        /** 用户消息引用的 OpenPencil 画布实例 */
          | undefined;
+        canvasReferences?: {
+            id: string;
+            name: string;
+        }[] | undefined;
         attachments?: {
             name: string;
             mediaType: string;
@@ -252,8 +267,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
         references?: string[]
-        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+        /** 用户消息引用的 OpenPencil 画布实例 */
          | undefined;
+        canvasReferences?: {
+            id: string;
+            name: string;
+        }[] | undefined;
         attachments?: {
             name: string;
             mediaType: string;
@@ -336,8 +355,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
         references?: string[]
-        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+        /** 用户消息引用的 OpenPencil 画布实例 */
          | undefined;
+        canvasReferences?: {
+            id: string;
+            name: string;
+        }[] | undefined;
         attachments?: {
             name: string;
             mediaType: string;
@@ -382,8 +405,12 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
         /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
          | undefined;
         references?: string[]
-        /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+        /** 用户消息引用的 OpenPencil 画布实例 */
          | undefined;
+        canvasReferences?: {
+            id: string;
+            name: string;
+        }[] | undefined;
         attachments?: {
             name: string;
             mediaType: string;
@@ -427,4 +454,4 @@ export declare const useAgentChatStore: import("pinia").StoreDefinition<"remote-
     startNew: () => void;
     reset: () => void;
     refreshConversations: () => Promise<ConversationDto[]>;
-}, "send" | "stop" | "open" | "restore" | "startNew" | "reset" | "refreshConversations">>;
+}, "open" | "stop" | "reset" | "send" | "restore" | "startNew" | "refreshConversations">>;

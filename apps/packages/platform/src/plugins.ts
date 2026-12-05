@@ -1,16 +1,40 @@
 /**
  * 桌面端自有工具插件桥接契约（存储在主进程 SQLite `tool_plugins` 表，文件落在 userData/plugins/<id>）。
  */
+export interface PluginToolInvokeResult {
+  content: string
+  change?: {
+    path: string
+    before: string
+    after: string
+  }
+  images?: Array<{
+    name: string
+    mediaType: string
+    dataUrl: string
+    size: number
+  }>
+}
+
 export interface InstalledToolPluginDto {
   id: string
   manifest: {
     id: string
+    guid?: string
     name: string
     version: string
     description: string
     icon?: string
     author?: string
     runtime: 'node' | 'browser'
+    platforms?: Array<'desktop' | 'browser'>
+    appIds?: string[]
+    dependencies?: Array<{
+      id: string
+      guid: string
+      name?: string
+      version?: string
+    }>
     config: Array<{
       key: string
       label: string
@@ -24,6 +48,8 @@ export interface InstalledToolPluginDto {
       name: string
       description: string
       file?: string
+      platforms?: Array<'desktop' | 'browser'>
+      appIds?: string[]
       parameters: Record<string, unknown>
     }>
     skills: Array<{
@@ -56,6 +82,15 @@ export interface PluginsBridge {
   ): Promise<InstalledToolPluginDto | null>
   /** 按需读取已安装插件随附的 Skill 文档（渐进式披露） */
   readSkill(pluginId: string, skillName: string): Promise<string | null>
+  /** 在主进程真正执行已启用 node 插件的工具脚本 */
+  invokeTool(
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    workspaceDir?: string
+  ): Promise<PluginToolInvokeResult>
+  /** 读取已启用 browser 插件包内的脚本文件，供渲染进程动态装载 */
+  readScript(pluginId: string, relativePath: string): Promise<string | null>
   /** 通过 Electron webUtils.getPathForFile 获取拖拽文件的真实本机路径 */
   getPathForFile(file: File): string
 }

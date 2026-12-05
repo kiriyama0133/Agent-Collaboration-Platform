@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => {
         // pnpm 严格隔离下 @open-pencil/taffy 是 @open-pencil/core 的间接依赖，
         // 排除预构建后显式指回其真实 dist 入口，保证 ./taffy.wasm 同目录命中
         '@open-pencil/taffy': taffyEntry,
+        // 允许根目录 tools/openpencil-plugin 直接解析工作区内的 @kiriyama-agent/tool-sdk
+        '@kiriyama-agent/tool-sdk': resolve(__dirname, '../packages/tool-sdk/src/index.ts'),
       },
     },
     plugins: [

@@ -10,15 +10,18 @@
     "./bridge": "./src/bridge/index.ts",
     "./opfs": "./src/opfs/index.ts",
     "./tools": "./src/tools/index.ts",
+    "./plugin": "./src/plugin.ts",
     "./archive": "./src/archive/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src"
+    "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src",
+    "pack:plugin": "kiriyama-pack-plugin --entry ./src/plugin.ts --out ./.dist --name fs"
   },
   "dependencies": {
     "@agent/platform": "workspace:*",
     "@agent/tools": "workspace:*",
+    "@kiriyama-agent/tool-sdk": "workspace:*",
     "@cogineai/mafs-browser": "0.1.0-alpha.0"
   },
   "devDependencies": {

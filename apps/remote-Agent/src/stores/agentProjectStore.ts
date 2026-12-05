@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { activateProject, getProjectStore, type AgentProject } from '@agent/fs'
+import { loadPinnedProjectIds, savePinnedProjectIds } from '../composables/usePinnedProjects'
 import { setProject } from '../services/agentSession'
 
 /**
@@ -10,12 +11,35 @@ import { setProject } from '../services/agentSession'
  */
 export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
   const projects = ref<AgentProject[]>([])
+  const pinnedIds = ref<Set<string>>(loadPinnedProjectIds())
   const currentId = ref<string>()
   const loading = ref(false)
   const ready = ref(false)
 
   const current = computed(() => projects.value.find((project) => project.id === currentId.value))
   const hasProject = computed(() => projects.value.length > 0)
+
+  const sortedProjects = computed(() =>
+    projects.value.toSorted((a, b) => {
+      const pinDiff = Number(pinnedIds.value.has(b.id)) - Number(pinnedIds.value.has(a.id))
+      if (pinDiff !== 0) return pinDiff
+      return Date.parse(b.createdAt) - Date.parse(a.createdAt)
+    })
+  )
+
+  function isPinned(id: string): boolean {
+    return pinnedIds.value.has(id)
+  }
+
+  function togglePin(id: string): boolean {
+    const next = new Set(pinnedIds.value)
+    const pinned = !next.has(id)
+    if (pinned) next.add(id)
+    else next.delete(id)
+    pinnedIds.value = next
+    savePinnedProjectIds(next)
+    return pinned
+  }
 
   /** 项目同时是会话的归属：打开它就把 agent 会话绑到它上面 */
   function open(id: string) {
@@ -59,15 +83,37 @@ export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
 
   async function remove(id: string) {
     await getProjectStore().remove(id)
+    if (pinnedIds.value.has(id)) {
+      const next = new Set(pinnedIds.value)
+      next.delete(id)
+      pinnedIds.value = next
+      savePinnedProjectIds(next)
+    }
     await refresh()
 
     if (currentId.value !== id) return
 
     // 删掉的是当前项目：顺手落到下一个，没有项目就清空，等界面重建
     currentId.value = undefined
-    const next = projects.value[0]
+    const next = sortedProjects.value[0]
     if (next) open(next.id)
   }
 
-  return { projects, currentId, current, hasProject, loading, ready, initialize, refresh, open, create, rename, remove }
+  return {
+    projects,
+    sortedProjects,
+    currentId,
+    current,
+    hasProject,
+    loading,
+    ready,
+    isPinned,
+    togglePin,
+    initialize,
+    refresh,
+    open,
+    create,
+    rename,
+    remove,
+  }
 })

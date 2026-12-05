@@ -329,7 +329,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
                     class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/50"
                   >
                     <img
-                      v-if="entry.manifest.icon"
+                      v-if="entry.manifest.icon && /^(data:|https?:|\/)/.test(entry.manifest.icon)"
                       :src="entry.manifest.icon"
                       :alt="entry.manifest.name"
                       class="size-6 object-contain"
@@ -348,6 +348,45 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
                     <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
                       {{ entry.manifest.description }}
                     </p>
+                    <div class="mt-1.5 flex flex-wrap items-center gap-1">
+                      <Badge
+                        v-for="platform in entry.manifest.platforms"
+                        :key="platform"
+                        variant="secondary"
+                        class="text-[10px]"
+                      >
+                        {{ platform }}
+                      </Badge>
+                      <Badge
+                        v-for="appId in entry.manifest.appIds"
+                        :key="appId"
+                        variant="outline"
+                        class="font-mono text-[10px]"
+                      >
+                        {{ appId }}
+                      </Badge>
+                    </div>
+                    <div
+                      v-if="entry.manifest.guid"
+                      class="mt-1 truncate font-mono text-[10px] text-muted-foreground/80"
+                      :title="entry.manifest.guid"
+                    >
+                      GUID: {{ entry.manifest.guid }}
+                    </div>
+                    <div
+                      v-if="entry.manifest.dependencies?.length"
+                      class="mt-1 flex flex-wrap items-center gap-1"
+                    >
+                      <Badge
+                        v-for="dep in entry.manifest.dependencies"
+                        :key="`${dep.id}:${dep.guid}`"
+                        variant="outline"
+                        class="font-mono text-[10px] text-amber-600 dark:text-amber-400"
+                        :title="`前置依赖: ${dep.name ?? dep.id} · GUID: ${dep.guid}`"
+                      >
+                        requires {{ dep.id }}
+                      </Badge>
+                    </div>
                   </div>
                 </div>
 
@@ -400,7 +439,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
                     class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/40"
                   >
                     <img
-                      v-if="entry.manifest.icon"
+                      v-if="entry.manifest.icon && /^(data:|https?:|\/)/.test(entry.manifest.icon)"
                       :src="entry.manifest.icon"
                       :alt="entry.manifest.name"
                       class="size-6 object-contain"
@@ -415,6 +454,45 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
                     <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
                       {{ entry.manifest.description }}
                     </p>
+                    <div class="mt-1.5 flex flex-wrap items-center gap-1">
+                      <Badge
+                        v-for="platform in entry.manifest.platforms"
+                        :key="platform"
+                        variant="secondary"
+                        class="text-[10px]"
+                      >
+                        {{ platform }}
+                      </Badge>
+                      <Badge
+                        v-for="appId in entry.manifest.appIds"
+                        :key="appId"
+                        variant="outline"
+                        class="font-mono text-[10px]"
+                      >
+                        {{ appId }}
+                      </Badge>
+                    </div>
+                    <div
+                      v-if="entry.manifest.guid"
+                      class="mt-1 truncate font-mono text-[10px] text-muted-foreground/80"
+                      :title="entry.manifest.guid"
+                    >
+                      GUID: {{ entry.manifest.guid }}
+                    </div>
+                    <div
+                      v-if="entry.manifest.dependencies?.length"
+                      class="mt-1 flex flex-wrap items-center gap-1"
+                    >
+                      <Badge
+                        v-for="dep in entry.manifest.dependencies"
+                        :key="`${dep.id}:${dep.guid}`"
+                        variant="outline"
+                        class="font-mono text-[10px] text-amber-600 dark:text-amber-400"
+                        :title="`前置依赖: ${dep.name ?? dep.id} · GUID: ${dep.guid}`"
+                      >
+                        requires {{ dep.id }}
+                      </Badge>
+                    </div>
                   </div>
                 </div>
 

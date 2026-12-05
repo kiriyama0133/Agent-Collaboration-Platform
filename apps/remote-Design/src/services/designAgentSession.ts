@@ -1,6 +1,8 @@
 import {
   createConversation,
   createConversationConnection,
+  fetchConversations,
+  fetchMessages,
   HubConnectionTimeoutError,
   parseServerError,
   registerClientTools,
@@ -8,6 +10,8 @@ import {
   streamChat,
   submitToolResult,
   type ChatStreamEvent,
+  type ConversationDto,
+  type ConversationMessageDto,
   type HubConnection,
 } from '@agent/api-client'
 import {
@@ -16,7 +20,7 @@ import {
   hasDesktopBridge,
   type AppSettings,
 } from '@agent/platform'
-import { toOutcome, toolRegistry, type AgentImage } from '@agent/tools'
+import { MICRO_APP_IDS, toOutcome, toolRegistry, type AgentImage } from '@agent/tools'
 import openPencilDesignSkill from '../../../../tools/openpencil-plugin/skills/openpencil-design/SKILL.md?raw'
 import { resetStyleGuideSession, setStyleGuideSession } from './designStyleGuides'
 import { ensureOpenPencilToolsRegistered } from './designTools'
@@ -74,6 +78,22 @@ export interface DesignAgentHandlers {
   delta(text: string): void
 }
 
+export function designAgentIdOf(canvasId: string): string {
+  return `openpencil:${canvasId}`
+}
+
+export async function listDesignConversations(canvasId: string): Promise<ConversationDto[]> {
+  const connection = await connect()
+  return fetchConversations(connection, { agentId: designAgentIdOf(canvasId) })
+}
+
+export async function loadDesignConversationMessages(
+  conversationId: string
+): Promise<ConversationMessageDto[]> {
+  const connection = await connect()
+  return fetchMessages(connection, conversationId)
+}
+
 export async function runDesignAgentTurn(
   canvasId: string,
   canvasName: string,
@@ -82,12 +102,12 @@ export async function runDesignAgentTurn(
   handlers: DesignAgentHandlers,
   signal?: AbortSignal
 ): Promise<string> {
-  const agentId = `openpencil:${canvasId}`
+  const agentId = designAgentIdOf(canvasId)
   const connection = await connect()
   if (signal?.aborted) return conversationId ?? ''
 
-  // 每次发送前按 agentId 同步最新工具清单，确保 openpencil 工具在服务端注册
-  await registerClientTools(connection, agentId, toolRegistry.getDefinitions())
+  // 仅上报声明允许注入到 remote-design 的工具，严禁将 remote-agent 的 fs/shell 等工具泄漏给画布会话
+  await registerClientTools(connection, agentId, toolRegistry.getDefinitions(MICRO_APP_IDS.design))
   if (signal?.aborted) return conversationId ?? ''
 
   const isFirstTurn = !conversationId
@@ -163,7 +183,7 @@ async function executeToolCall(
 
   handlers.toolStart(callId, name, args)
 
-  const tool = toolRegistry.get(name)
+  const tool = toolRegistry.get(name, MICRO_APP_IDS.design)
   let content: string
   let images: AgentImage[] | undefined
   let failed = false

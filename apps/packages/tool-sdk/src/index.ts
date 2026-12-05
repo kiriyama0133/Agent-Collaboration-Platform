@@ -1,4 +1,5 @@
 export { z } from 'zod'
+export { generatePluginGuid } from './guid'
 export {
   createStderrLogger,
   type ToolContext,
@@ -20,16 +21,22 @@ export {
 } from './define'
 export {
   parsePluginManifest,
+  pluginAppIdSchema,
   pluginConfigFieldSchema,
   pluginConfigFieldTypeSchema,
+  pluginDependencySchema,
   pluginManifestSchema,
+  pluginPlatformSchema,
   pluginRuntimeSchema,
   pluginSkillEntrySchema,
   pluginSkillModeSchema,
   pluginToolEntrySchema,
+  type PluginAppId,
   type PluginConfigField,
   type PluginConfigFieldType,
+  type PluginDependency,
   type PluginManifest,
+  type PluginPlatform,
   type PluginRuntime,
   type PluginSkillEntry,
   type PluginSkillMode,

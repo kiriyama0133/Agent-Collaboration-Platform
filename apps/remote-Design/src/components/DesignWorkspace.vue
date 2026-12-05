@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import {
@@ -130,6 +130,10 @@ async function handleImportFig(file: File) {
 
 onMounted(() => {
   void store.ensureHydrated()
+})
+
+onBeforeUnmount(() => {
+  void store.saveActiveCanvas()
 })
 </script>
 

@@ -1,6 +1,7 @@
 import { submitToolResult, streamChat, type ChatAttachmentDto, type ChatStreamEvent, type HubConnection } from '@agent/api-client'
 import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/tools'
 import { connect, getTool, resolveAgentLimits } from './agentSession'
+import type { CanvasReference } from './canvasMentions'
 
 export interface AgentTurnContext {
   /** 会话由 store 先建好：新建和恢复走同一条流，这里不再自己决定写进哪条 */
@@ -8,6 +9,8 @@ export interface AgentTurnContext {
   prompt: string
   /** @ 引用到的文件路径。只给路径不给内容：模型自己用工具读，免得一次提问塞进整份工作区 */
   references?: string[]
+  /** 引用的 OpenPencil 画布实例，供开发 Agent 读取结构或导出 SVG/PNG */
+  canvasReferences?: CanvasReference[]
   /** 随这条提问一起发的图片（粘贴 / 截图） */
   attachments?: ChatAttachmentDto[]
   filePath?: string
@@ -52,10 +55,11 @@ export async function streamAgentTurn(
   }
 }
 
-/** 一轮要发出去的东西：正文 + @ 引用的文件 + 图片。输入框和 store 都只认这个形状 */
+/** 一轮要发出去的东西：正文 + @ 引用的文件 + 引用的画布 + 图片。输入框和 store 都只认这个形状 */
 export interface AgentPrompt {
   text: string
   references: string[]
+  canvasReferences?: CanvasReference[]
   attachments: ChatAttachmentDto[]
 }
 
@@ -66,10 +70,21 @@ function buildPrompt(context: AgentTurnContext): string {
   if (context.references && context.references.length > 0) {
     notes.push(`[引用文件]\n${context.references.map((path) => `- ${path}`).join('\n')}`)
   }
+  if (context.canvasReferences && context.canvasReferences.length > 0) {
+    notes.push(
+      `[引用 OpenPencil 画布]\n${context.canvasReferences
+        .map((item) => `- ${item.name} (canvasId: ${item.id})`)
+        .join('\n')}\n请优先一次性调用 pencil_get_design_bundle 同步读取画布的完整层级结构树、语义 Token、SVG 代码与视觉预览图，无需逐个节点反复查询。`
+    )
+  }
   if (context.filePath) notes.push(`[当前打开的文件：${context.filePath}]`)
 
-  // 只发图片不发文字是合法的，但后端不接受空 prompt
-  const body = context.prompt.trim() || ((context.attachments?.length ?? 0) > 0 ? '（见附图）' : '')
+  // 只发图片或只引用画布是合法的，但后端不接受空 prompt
+  const body =
+    context.prompt.trim() ||
+    ((context.attachments?.length ?? 0) > 0 || (context.canvasReferences?.length ?? 0) > 0
+      ? '（见引用画布/附图）'
+      : '')
 
   return notes.length > 0 ? `${body}\n\n${notes.join('\n\n')}` : body
 }

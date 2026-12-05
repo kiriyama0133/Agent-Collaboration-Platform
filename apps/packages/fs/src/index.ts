@@ -19,6 +19,7 @@ export {
   writeTextFile,
 } from './operations'
 export { baseName, isRootPath, joinPath, normalizePath, parentPath } from './paths'
+export { isIgnoredName } from './ignore'
 export { MANIFEST_PATH, PROJECTS_DIR } from './layout'
 export { FileSystemError, toFileSystemError, type FileSystemErrorCode } from './errors'
 export { scopeFileSystem } from './scope'

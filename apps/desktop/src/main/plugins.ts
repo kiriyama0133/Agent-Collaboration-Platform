@@ -1,12 +1,24 @@
 import { execFile } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { app } from 'electron'
 import { asc, eq } from 'drizzle-orm'
-import { parsePluginManifest, type PluginManifest } from '@kiriyama-agent/tool-sdk'
-import type { InstalledToolPluginDto, PluginInstallResult } from '@agent/platform'
+import {
+  createStderrLogger,
+  normalizeToolResult,
+  parsePluginManifest,
+  type PluginManifest,
+  type ToolContext,
+  type ToolReturnValue,
+} from '@kiriyama-agent/tool-sdk'
+import type {
+  InstalledToolPluginDto,
+  PluginInstallResult,
+  PluginToolInvokeResult,
+} from '@agent/platform'
 import type { AppDatabase } from './db'
 import { toolPlugins, type ToolPluginRow } from './db/schema'
 
@@ -34,6 +46,13 @@ export interface PluginManager {
     config: Record<string, string | number | boolean>
   ): Promise<InstalledToolPluginDto | null>
   readSkill(pluginId: string, skillName: string): Promise<string | null>
+  invokeTool(
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    workspaceDir?: string
+  ): Promise<PluginToolInvokeResult>
+  readScript(pluginId: string, relativePath: string): Promise<string | null>
 }
 
 function toDto(row: ToolPluginRow): InstalledToolPluginDto {
@@ -258,7 +277,118 @@ export function createPluginManager(db: AppDatabase): PluginManager {
         return null
       }
     },
+
+    async invokeTool(
+      pluginId: string,
+      toolName: string,
+      args: Record<string, unknown>,
+      workspaceDir?: string
+    ): Promise<PluginToolInvokeResult> {
+      const existing = findRow(pluginId)
+      if (!existing) {
+        throw new Error(`插件 "${pluginId}" 未安装`)
+      }
+      if (!existing.enabled) {
+        throw new Error(`插件 "${pluginId}" 当前已禁用`)
+      }
+
+      const dto = toDto(existing)
+      if (dto.manifest.runtime !== 'node') {
+        throw new Error(`插件 "${pluginId}" 运行时为 "${dto.manifest.runtime}"，不能在主进程 Node 侧执行`)
+      }
+
+      const allowedPlatforms = dto.manifest.platforms ?? ['desktop', 'browser']
+      if (!allowedPlatforms.includes('desktop')) {
+        throw new Error(`插件 "${pluginId}" 未声明支持 desktop 平台`)
+      }
+
+      const toolEntry = dto.manifest.tools.find((item) => item.name === toolName)
+      if (!toolEntry) {
+        throw new Error(`插件 "${pluginId}" 未声明工具 "${toolName}"`)
+      }
+      const toolPlatforms = toolEntry.platforms ?? allowedPlatforms
+      if (!toolPlatforms.includes('desktop')) {
+        throw new Error(`工具 "${toolName}" 不支持 desktop 平台`)
+      }
+      if (!toolEntry.file) {
+        throw new Error(`Node 插件工具 "${toolName}" 缺少执行入口 file`)
+      }
+
+      const resolvedFile = resolve(existing.installDir, toolEntry.file)
+      if (!isPathInside(existing.installDir, resolvedFile)) {
+        throw new Error(`工具 "${toolName}" 脚本路径越界：${toolEntry.file}`)
+      }
+
+      const pluginRequire = createRequire(resolvedFile)
+      delete pluginRequire.cache[resolvedFile]
+      const loaded = pluginRequire(resolvedFile) as Record<string, unknown>
+
+      const context: ToolContext<Record<string, string | number | boolean>> = {
+        logger: createStderrLogger(`${pluginId}:${toolName}`),
+        config: dto.config,
+        signal: AbortSignal.timeout(60_000),
+        workspaceDir,
+      }
+
+      const rawOutput = await executeLoadedModule(loaded, toolName, args ?? {}, context)
+      return normalizeToolResult(rawOutput)
+    },
+
+    async readScript(pluginId: string, relativePath: string): Promise<string | null> {
+      const existing = findRow(pluginId)
+      if (!existing || !existing.enabled) return null
+
+      const resolvedFile = resolve(existing.installDir, relativePath)
+      if (!isPathInside(existing.installDir, resolvedFile)) return null
+
+      try {
+        return await readFile(resolvedFile, 'utf-8')
+      } catch {
+        return null
+      }
+    },
   }
+}
+
+async function executeLoadedModule(
+  loaded: Record<string, unknown>,
+  toolName: string,
+  args: Record<string, unknown>,
+  context: ToolContext<Record<string, string | number | boolean>>
+): Promise<ToolReturnValue> {
+  const candidates: unknown[] = [loaded[toolName], loaded.default, loaded]
+
+  for (const candidate of candidates) {
+    if (!candidate) continue
+
+    // 1. DefinedToolPlugin（包含 tools 数组）
+    if (typeof candidate === 'object' && 'tools' in candidate && Array.isArray((candidate as { tools?: unknown }).tools)) {
+      const found = (candidate as { tools: Array<{ name?: string; invoke?: unknown }> }).tools.find(
+        (item) => item?.name === toolName && typeof item.invoke === 'function'
+      )
+      if (found) {
+        return (found.invoke as (a: Record<string, unknown>, c: typeof context) => Promise<ToolReturnValue>)(args, context)
+      }
+    }
+
+    // 2. DefinedTool（带 invoke 方法）
+    if (typeof candidate === 'object' && 'invoke' in candidate && typeof (candidate as { invoke?: unknown }).invoke === 'function') {
+      return (candidate as { invoke: (a: Record<string, unknown>, c: typeof context) => Promise<ToolReturnValue> }).invoke(
+        args,
+        context
+      )
+    }
+
+    // 3. 直接导出的执行函数
+    if (typeof candidate === 'function') {
+      return (candidate as (a: Record<string, unknown>, c: typeof context) => Promise<ToolReturnValue> | ToolReturnValue)(
+        args,
+        context
+      )
+    }
+  }
+
+  throw new Error(`脚本中未找到工具 "${toolName}" 的可执行导出（支持 definePlugin / defineTool / 命名函数导出）`)
 }
 
 function sanitizePluginDirName(id: string): string {

@@ -9,7 +9,6 @@ import {
   type ConversationMessageDto,
   type HubConnection,
 } from '@agent/api-client'
-import { createFileSystemToolProvider } from '@agent/fs/tools'
 import {
   clampAgentLimits,
   DEFAULT_AGENT_LIMITS,
@@ -21,6 +20,7 @@ import {
 import {
   adaptSdkPluginToToolProvider,
   createStaticToolProvider,
+  MICRO_APP_IDS,
   toolRegistry,
   type AgentTool,
 } from '@agent/tools'
@@ -52,20 +52,19 @@ const terminal: TerminalRecorder = {
 
 /**
  * 注册内置工具提供者：
- * - fs：文件读写，与文件树、编辑器共用同一个项目根
  * - screenshot：DOM 截图，web 与桌面均可用
  * - shell：仅桌面桥提供 `shell` 时注册，web 端不暴露不存在的能力
  *
- * 未来外部微应用（如 MCP）只需向同一个单例 `toolRegistry` 注册自己的 ToolProvider，
+ * 文件系统工具（fs / fs-node）已抽离为独立插件，通过 remote-Tools 安装后经 `toolRegistry` 动态热装载，
  * 下方的 `onChange` 订阅会自动把最新工具清单同步给后端。
  */
 function registerBuiltinProviders(limits: ShellLimits = shellLimits): void {
   suppressRegistrySync = true
   try {
-    toolRegistry.register(createFileSystemToolProvider('readwrite', 'fs'))
     toolRegistry.register(
       adaptSdkPluginToToolProvider(snapdomPlugin, {
         providerId: 'screenshot',
+        appIds: [MICRO_APP_IDS.agent],
         getRootElement: () => document.querySelector('[data-agent-root]'),
       })
     )
@@ -73,7 +72,11 @@ function registerBuiltinProviders(limits: ShellLimits = shellLimits): void {
     const shell = hasDesktopBridge() ? window.agentBridge?.shell : undefined
     if (shell) {
       toolRegistry.register(
-        createStaticToolProvider('shell', createShellTools(shell, () => projectId, limits, terminal))
+        createStaticToolProvider(
+          'shell',
+          createShellTools(shell, () => projectId, limits, terminal),
+          { appIds: [MICRO_APP_IDS.agent], platforms: ['desktop'] }
+        )
       )
     } else {
       toolRegistry.unregister('shell')
@@ -89,7 +92,9 @@ registerBuiltinProviders()
 toolRegistry.onChange(() => {
   if (suppressRegistrySync || !projectId || !connectionPromise) return
   void connectionPromise
-    .then((connection) => registerClientTools(connection, projectId!, toolRegistry.getDefinitions()))
+    .then((connection) =>
+      registerClientTools(connection, projectId!, toolRegistry.getDefinitions(MICRO_APP_IDS.agent))
+    )
     .catch(() => undefined)
 })
 
@@ -125,7 +130,7 @@ export function connect(): Promise<HubConnection> {
 }
 
 export function getTool(name: string): AgentTool | undefined {
-  return toolRegistry.get(name)
+  return toolRegistry.get(name, MICRO_APP_IDS.agent)
 }
 
 /**
@@ -215,5 +220,5 @@ async function syncTools(connection: HubConnection): Promise<void> {
   // 声明里带着超时边界，每次上报前按当前设置重建，改完设置切个项目就能生效
   await refreshSettings()
 
-  return registerClientTools(connection, projectId, toolRegistry.getDefinitions())
+  return registerClientTools(connection, projectId, toolRegistry.getDefinitions(MICRO_APP_IDS.agent))
 }

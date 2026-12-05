@@ -19,13 +19,20 @@ public interface IChatProviderAdapter
 
     /// <summary>单次响应允许的输出 token 上限.</summary>
     int MaxOutputTokens { get; }
+
+    /// <summary>
+    /// 端点是否支持多模态图片输入（image_url / DataContent）。
+    /// DeepSeek 等纯文本端点收到 image_url 会直接返回 400，必须降级为文本提示。
+    /// </summary>
+    bool SupportsImageInput { get; }
 }
 
 public sealed record ChatProviderAdapter(
     string ProviderName,
     bool RequiresReasoningEcho,
     int InputTokenBudget,
-    int MaxOutputTokens) : IChatProviderAdapter;
+    int MaxOutputTokens,
+    bool SupportsImageInput = true) : IChatProviderAdapter;
 
 public interface IChatProviderAdapterResolver
 {

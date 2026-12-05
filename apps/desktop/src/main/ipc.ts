@@ -2,12 +2,17 @@ import { BrowserWindow, ipcMain } from 'electron'
 import type { FileSystemBackend } from '@agent/fs'
 import type { FsRequest, ProjectRequest, ProjectResult } from '@agent/fs/bridge'
 import { handleFsRequest, handleShellRequest, type ShellRunner } from '@agent/fs-node'
-import type { AppSettings, ShellRequest } from '@agent/platform'
+import type {
+  AppSettings,
+  DesignCanvasManifest,
+  DesignStorageBridge,
+  ShellRequest,
+} from '@agent/platform'
 import type { PluginManager } from './plugins'
 import type { SettingsStore } from './settings'
 
 /**
- * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理六条通道。
+ * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理、OpenPencil 画布存储七条通道。
  * 所有通道都由 preload 的 `agentBridge` 调用，渲染进程拿不到 ipcRenderer 本身。
  */
 export function registerIpcHandlers(
@@ -15,7 +20,8 @@ export function registerIpcHandlers(
   shell: ShellRunner,
   handleProject: (request: ProjectRequest) => Promise<ProjectResult>,
   settings: SettingsStore,
-  plugins: PluginManager
+  plugins: PluginManager,
+  design: DesignStorageBridge
 ): void {
   ipcMain.handle('agent:fs', (_event, request: FsRequest) => handleFsRequest(backend, request))
   ipcMain.handle('agent:shell', (_event, request: ShellRequest) => handleShellRequest(shell, request))
@@ -44,6 +50,25 @@ export function registerIpcHandlers(
   ipcMain.handle('agent:plugins:read-skill', (_event, pluginId: string, skillName: string) =>
     plugins.readSkill(pluginId, skillName)
   )
+  ipcMain.handle(
+    'agent:plugins:invoke-tool',
+    (_event, pluginId: string, toolName: string, args: Record<string, unknown>, workspaceDir?: string) =>
+      plugins.invokeTool(pluginId, toolName, args, workspaceDir)
+  )
+  ipcMain.handle('agent:plugins:read-script', (_event, pluginId: string, relativePath: string) =>
+    plugins.readScript(pluginId, relativePath)
+  )
+
+  // OpenPencil 画布原生磁盘持久化（<userData>/openpencil-canvases/*.fig）
+  ipcMain.handle('agent:design:load-manifest', () => design.loadManifest())
+  ipcMain.handle('agent:design:save-manifest', (_event, manifest: DesignCanvasManifest) =>
+    design.saveManifest(manifest)
+  )
+  ipcMain.handle('agent:design:read-fig', (_event, canvasId: string) => design.readFig(canvasId))
+  ipcMain.handle('agent:design:write-fig', (_event, canvasId: string, bytes: Uint8Array) =>
+    design.writeFig(canvasId, bytes)
+  )
+  ipcMain.handle('agent:design:delete-fig', (_event, canvasId: string) => design.deleteFig(canvasId))
 
   ipcMain.on('agent:window:minimize', (event) => windowOf(event.sender.id)?.minimize())
   ipcMain.on('agent:window:toggle-maximize', (event) => {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
-import { FolderClosed, Plus, X } from 'lucide-vue-next'
-import { Skeleton } from '@agent/design-system'
+import { Plus, X } from 'lucide-vue-next'
+import { ArkDialog, Button, Skeleton, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { detectRuntime } from '@agent/platform'
 import { useAgentProjectStore } from '../stores/agentProjectStore'
+import ProjectItem from './ProjectItem.vue'
 import '../bootstrap'
 
 /**
@@ -19,6 +20,7 @@ const isDesktop = detectRuntime().capabilities.storage === 'native'
 const creating = ref(false)
 const draft = ref('')
 const draftInput = ref<HTMLInputElement>()
+const pendingDelete = ref<{ id: string; name: string } | null>(null)
 
 onMounted(() => {
   void store.initialize()
@@ -61,6 +63,38 @@ async function commitCreate() {
   await store.create(name)
   cancelCreate()
 }
+
+async function handleRename(payload: { id: string; name: string }) {
+  try {
+    await store.rename(payload.id, payload.name)
+    toaster.success({ title: `已重命名为「${payload.name}」` })
+  } catch (error) {
+    toaster.error({
+      title: '重命名项目失败',
+      description: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+function handleTogglePin(id: string) {
+  const pinned = store.togglePin(id)
+  toaster.success({ title: pinned ? '已置顶项目' : '已取消置顶' })
+}
+
+async function confirmDelete() {
+  if (!pendingDelete.value) return
+  const target = pendingDelete.value
+  pendingDelete.value = null
+  try {
+    await store.remove(target.id)
+    toaster.success({ title: `已移除项目「${target.name}」` })
+  } catch (error) {
+    toaster.error({
+      title: '移除项目失败',
+      description: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
 </script>
 
 <template>
@@ -98,7 +132,7 @@ async function commitCreate() {
       </button>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-auto px-1.5">
+    <div class="min-h-0 flex-1 space-y-0.5 overflow-auto px-1.5">
       <div v-if="store.loading && store.projects.length === 0" class="space-y-1.5 px-1.5 py-2">
         <Skeleton v-for="row in 4" :key="row" class="h-7" :class="row % 2 === 0 ? 'w-4/5' : 'w-full'" />
       </div>
@@ -106,23 +140,49 @@ async function commitCreate() {
         {{ t('agent.sidebar.empty') }}
       </p>
       <template v-else>
-        <button
-          v-for="project in store.projects"
+        <ProjectItem
+          v-for="project in store.sortedProjects"
           :key="project.id"
-          type="button"
-          class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors"
-          :class="
-            project.id === store.currentId
-              ? 'bg-accent text-accent-foreground'
-              : 'text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground'
-          "
-          :title="project.name"
-          @click="store.open(project.id)"
-        >
-          <FolderClosed class="size-4 shrink-0" />
-          <span class="truncate">{{ project.name }}</span>
-        </button>
+          :project="project"
+          :active="project.id === store.currentId"
+          :pinned="store.isPinned(project.id)"
+          @select="store.open($event)"
+          @rename="handleRename"
+          @pin="handleTogglePin"
+          @delete="pendingDelete = $event"
+        />
       </template>
     </div>
+
+    <ArkDialog.Root
+      :open="pendingDelete !== null"
+      @open-change="
+        (details) => {
+          if (!details.open) pendingDelete = null
+        }
+      "
+    >
+      <Teleport to="body">
+        <ArkDialog.Backdrop class="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px]" />
+        <ArkDialog.Positioner class="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <ArkDialog.Content
+            class="w-full max-w-sm rounded-2xl border border-border bg-background p-5 shadow-xl outline-none"
+          >
+            <ArkDialog.Title class="text-sm font-semibold text-foreground">
+              确认移除项目？
+            </ArkDialog.Title>
+            <ArkDialog.Description class="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+              将从项目列表中移除「{{ pendingDelete?.name }}」{{
+                isDesktop ? '（不会删除本机磁盘上的原文件夹）。' : '并清理其工作区缓存。'
+              }}
+            </ArkDialog.Description>
+            <div class="mt-4 flex justify-end gap-2">
+              <Button variant="outline" size="sm" @click="pendingDelete = null">取消</Button>
+              <Button variant="destructive" size="sm" @click="confirmDelete">确认移除</Button>
+            </div>
+          </ArkDialog.Content>
+        </ArkDialog.Positioner>
+      </Teleport>
+    </ArkDialog.Root>
   </div>
 </template>

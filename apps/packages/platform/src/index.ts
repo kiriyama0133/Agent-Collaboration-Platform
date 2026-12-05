@@ -28,8 +28,14 @@ export {
 export type {
   InstalledToolPluginDto,
   PluginInstallResult,
+  PluginToolInvokeResult,
   PluginsBridge,
 } from './plugins'
+export type {
+  DesignCanvasManifest,
+  DesignCanvasMetaRecord,
+  DesignStorageBridge,
+} from './design'
 export type {
   RunCommandRequest,
   RunCommandResult,

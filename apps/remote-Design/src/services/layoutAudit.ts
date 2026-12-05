@@ -1,24 +1,10 @@
 import type { Editor } from '@open-pencil/core'
-
-export interface LayoutAuditIssue {
-  code:
-    | 'child-out-of-bounds'
-    | 'text-likely-overflow'
-    | 'overlapping-siblings'
-    | 'missing-parent'
-    | 'non-autolayout-container'
-  severity: 'warning' | 'info'
-  nodeId: string
-  nodeName: string
-  message: string
-}
-
-export interface LayoutAuditReport {
-  ok: boolean
-  nodeCount: number
-  issueCount: number
-  issues: LayoutAuditIssue[]
-}
+import type {
+  LayoutAuditIssueDto,
+  LayoutAuditOptions,
+  LayoutAuditReportDto,
+  TextMeasurementResult,
+} from '../types/canvas'
 
 interface Box {
   x: number
@@ -33,21 +19,134 @@ function overlapArea(a: Box, b: Box): number {
   return x * y
 }
 
-function containsBox(outer: Box, inner: Box): boolean {
+function containsCenter(outer: Box, inner: Box): boolean {
   const cx = inner.x + inner.w / 2
   const cy = inner.y + inner.h / 2
   return cx >= outer.x && cx <= outer.x + outer.w && cy >= outer.y && cy <= outer.y + outer.h
 }
 
+function isBoxInside(outer: Box, inner: Box, tolerance = 4): boolean {
+  return (
+    inner.x >= outer.x - tolerance &&
+    inner.y >= outer.y - tolerance &&
+    inner.x + inner.w <= outer.x + outer.w + tolerance &&
+    inner.y + inner.h <= outer.y + outer.h + tolerance
+  )
+}
+
+function isIntentionalLabelOnShape(
+  a: { type: string; x: number; y: number; width: number; height: number },
+  b: { type: string; x: number; y: number; width: number; height: number }
+): boolean {
+  const shapeTypes = new Set(['RECTANGLE', 'ELLIPSE'])
+  const labelTypes = new Set(['TEXT', 'VECTOR', 'STAR', 'POLYGON'])
+  const boxA: Box = { x: a.x, y: a.y, w: a.width, h: a.height }
+  const boxB: Box = { x: b.x, y: b.y, w: b.width, h: b.height }
+
+  if (shapeTypes.has(a.type) && labelTypes.has(b.type) && isBoxInside(boxA, boxB)) {
+    return true
+  }
+  if (shapeTypes.has(b.type) && labelTypes.has(a.type) && isBoxInside(boxB, boxA)) {
+    return true
+  }
+  return false
+}
+
+let measureCtx: CanvasRenderingContext2D | null | undefined
+
+function getMeasureContext(): CanvasRenderingContext2D | null {
+  if (measureCtx !== undefined) return measureCtx
+  if (typeof document === 'undefined') {
+    measureCtx = null
+    return null
+  }
+  const canvas = document.createElement('canvas')
+  measureCtx = canvas.getContext('2d')
+  return measureCtx
+}
+
 /**
- * 布局体检器：在 AI 截图自检前发现文字溢出、子元素越界、未嵌套进父 Frame 的浮层、
- * 以及非 Auto Layout 容器内的同级重叠，帮助模型主动修复版面问题。
+ * 文本精确度量：基于 Canvas 2D 字体测量计算单行/折行后的像素宽高，
+ * 避免 AI 盲猜按钮文字宽度或文本高度导致截断与溢出。
  */
-export function auditCurrentPageLayout(editor: Editor): LayoutAuditReport {
+export function measureTextMetrics(
+  text: string,
+  fontSize: number,
+  maxWidth?: number
+): TextMeasurementResult {
+  const safeFontSize = Math.max(8, fontSize || 14)
+  const lineHeight = Math.ceil(safeFontSize * 1.4)
+  const ctx = getMeasureContext()
+  if (ctx) {
+    ctx.font = `${safeFontSize}px Inter, system-ui, -apple-system, sans-serif`
+  }
+
+  const widthOf = (segment: string): number => {
+    if (ctx) return ctx.measureText(segment).width
+    let width = 0
+    for (const ch of segment) {
+      width += ch.charCodeAt(0) > 255 ? safeFontSize : safeFontSize * 0.58
+    }
+    return width
+  }
+
+  const paragraphs = (text || '').split('\n')
+  let totalLines = 0
+  let widest = 0
+
+  for (const paragraph of paragraphs) {
+    if (!paragraph) {
+      totalLines += 1
+      continue
+    }
+
+    const fullWidth = widthOf(paragraph)
+    if (!maxWidth || maxWidth <= 0 || fullWidth <= maxWidth) {
+      totalLines += 1
+      widest = Math.max(widest, fullWidth)
+      continue
+    }
+
+    // 逐字符/词折行统计，兼容中英文混排
+    let currentLine = ''
+    for (const ch of paragraph) {
+      const next = currentLine + ch
+      if (currentLine && widthOf(next) > maxWidth) {
+        widest = Math.max(widest, widthOf(currentLine))
+        totalLines += 1
+        currentLine = ch.trim() ? ch : ''
+      } else {
+        currentLine = next
+      }
+    }
+    if (currentLine) {
+      widest = Math.max(widest, widthOf(currentLine))
+      totalLines += 1
+    }
+  }
+
+  const lineCount = Math.max(1, totalLines)
+  return {
+    width: Math.ceil(widest + 2),
+    height: lineCount * lineHeight,
+    lineCount,
+    fontSize: safeFontSize,
+  }
+}
+
+/**
+ * 布局体检器：在 AI 视觉自检前发现文字溢出、子元素越界、未嵌套进父 Frame 的浮层、
+ * 以及非 Auto Layout 容器内的同级重叠；自动排除“文字/图标刻意叠在按钮底板上”的误报噪音，
+ * 并支持按规则与严重级别过滤。
+ */
+export function auditCurrentPageLayout(
+  editor: Editor,
+  options: LayoutAuditOptions = {}
+): LayoutAuditReportDto {
   editor.layOutStaleCurrentPage()
   const pageId = editor.state.currentPageId
   const layers = editor.getLayerTree()
-  const issues: LayoutAuditIssue[] = []
+  const issues: LayoutAuditIssueDto[] = []
 
   const topFrames = editor
     .getChildren(pageId)
@@ -56,26 +155,21 @@ export function auditCurrentPageLayout(editor: Editor): LayoutAuditReport {
   for (const { node } of layers) {
     if (!node.visible) continue
 
-    // 1. 检查文本是否可能超出自身宽度或高度
+    // 1. 精确文本溢出检测
     if (node.type === 'TEXT' && node.text) {
-      const fontSize = node.fontSize || 14
-      const approxCharWidth = fontSize * 0.62
-      const lines = node.text.split('\n')
-      const maxLineWidth = Math.max(...lines.map((line) => line.length * approxCharWidth))
-      const wrappedLines = Math.max(lines.length, Math.ceil(maxLineWidth / Math.max(node.width, 1)))
-      const estimatedHeight = wrappedLines * fontSize * 1.35
-      if (node.width < fontSize * 1.5 || estimatedHeight > node.height * 1.35 + 8) {
+      const metrics = measureTextMetrics(node.text, node.fontSize || 14, Math.max(node.width, 1))
+      if (node.width < (node.fontSize || 14) * 1.4 || metrics.height > node.height + 6) {
         issues.push({
           code: 'text-likely-overflow',
           severity: 'warning',
           nodeId: node.id,
           nodeName: node.name,
-          message: `Text "${node.text.slice(0, 24)}" may overflow its ${Math.round(node.width)}x${Math.round(node.height)} box (estimated height ~${Math.round(estimatedHeight)}px).`,
+          message: `Text "${node.text.slice(0, 24)}" may overflow its ${Math.round(node.width)}x${Math.round(node.height)} box (measured ~${metrics.width}x${metrics.height}px, ${metrics.lineCount} lines).`,
         })
       }
     }
 
-    // 2. 检查子元素是否超出父 Frame 边界
+    // 2. 子元素越界检测
     if (node.parentId && node.parentId !== pageId) {
       const parent = editor.getNode(node.parentId)
       if (parent && parent.type === 'FRAME') {
@@ -93,11 +187,11 @@ export function auditCurrentPageLayout(editor: Editor): LayoutAuditReport {
       }
     }
 
-    // 3. 检查顶层非 Frame 元素是否视觉上落在某个顶层 Frame 内但忘了设置 parentId
+    // 3. 漏传 parentId 的浮层检测
     if (node.parentId === pageId && node.type !== 'FRAME') {
       const box: Box = { x: node.x, y: node.y, w: node.width, h: node.height }
       const enclosing = topFrames.find((frame) =>
-        containsBox({ x: frame.x, y: frame.y, w: frame.width, h: frame.height }, box)
+        containsCenter({ x: frame.x, y: frame.y, w: frame.width, h: frame.height }, box)
       )
       if (enclosing) {
         issues.push({
@@ -110,7 +204,7 @@ export function auditCurrentPageLayout(editor: Editor): LayoutAuditReport {
       }
     }
 
-    // 4. 检查 Frame 容器（>= 2 个子节点）是否缺少 Auto Layout 或同级重叠
+    // 4. 容器 Auto Layout 建议与同级碰撞检测（排除合法的文字/图标压在按钮底板上）
     if (node.type === 'FRAME') {
       const children = editor.getChildren(node.id).filter((child) => child.visible)
       if (children.length >= 2 && node.layoutMode === 'NONE') {
@@ -126,6 +220,7 @@ export function auditCurrentPageLayout(editor: Editor): LayoutAuditReport {
           for (let j = i + 1; j < children.length; j += 1) {
             const a = children[i]
             const b = children[j]
+            if (isIntentionalLabelOnShape(a, b)) continue
             const area = overlapArea(
               { x: a.x, y: a.y, w: a.width, h: a.height },
               { x: b.x, y: b.y, w: b.width, h: b.height }
@@ -146,10 +241,17 @@ export function auditCurrentPageLayout(editor: Editor): LayoutAuditReport {
     }
   }
 
+  const allowedRules = options.rules?.length ? new Set(options.rules) : null
+  const filtered = issues.filter((issue) => {
+    if (options.minSeverity === 'warning' && issue.severity !== 'warning') return false
+    if (allowedRules && !allowedRules.has(issue.code)) return false
+    return true
+  })
+
   return {
-    ok: issues.filter((item) => item.severity === 'warning').length === 0,
+    ok: filtered.filter((item) => item.severity === 'warning').length === 0,
     nodeCount: layers.length,
-    issueCount: issues.length,
-    issues,
+    issueCount: filtered.length,
+    issues: filtered,
   }
 }

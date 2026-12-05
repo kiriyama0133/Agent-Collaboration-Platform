@@ -17,8 +17,13 @@ public sealed class ChatProviderAdapterResolver : IChatProviderAdapterResolver
 
         if (target.Contains("deepseek", StringComparison.Ordinal))
         {
-            // reasoning_content 回填会 400，只能丢
-            return new ChatProviderAdapter("deepseek", RequiresReasoningEcho: false, InputTokenBudget: 24_000, MaxOutputTokens: 8_192);
+            // DeepSeek 官方接口既禁止回填 reasoning_content，也不支持 image_url（收到会 400）
+            return new ChatProviderAdapter(
+                "deepseek",
+                RequiresReasoningEcho: false,
+                InputTokenBudget: 24_000,
+                MaxOutputTokens: 8_192,
+                SupportsImageInput: false);
         }
 
         if (target.Contains("anthropic", StringComparison.Ordinal) || model.StartsWith("claude", StringComparison.OrdinalIgnoreCase))

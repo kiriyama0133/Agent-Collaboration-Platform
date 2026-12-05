@@ -3,10 +3,15 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatAttachmentDto } from '@agent/api-client'
 import { ArkPopover, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { AtSign, FileText, SendHorizontal, Square, X } from 'lucide-vue-next'
+import { AtSign, Check, FileText, PenTool, SendHorizontal, Square, X } from 'lucide-vue-next'
 import { matchMentions, useFileMentions, type MentionFile } from '../../composables/useFileMentions'
 import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import type { AgentPrompt } from '../../services/agentTurn'
+import {
+  listReferenceableCanvases,
+  type CanvasMentionItem,
+  type CanvasReference,
+} from '../../services/canvasMentions'
 import AttachmentPreview from './AttachmentPreview.vue'
 import MentionMenu from './MentionMenu.vue'
 
@@ -18,10 +23,14 @@ const { files, loading, ensure, invalidate } = useFileMentions()
 
 const draft = ref('')
 const references = ref<MentionFile[]>([])
+const canvasReferences = ref<CanvasReference[]>([])
 const attachments = ref<ChatAttachmentDto[]>([])
 const textarea = ref<HTMLTextAreaElement>()
 
 const menuOpen = ref(false)
+const canvasMenuOpen = ref(false)
+const availableCanvases = ref<CanvasMentionItem[]>([])
+const loadingCanvases = ref(false)
 const query = ref('')
 const active = ref(0)
 
@@ -30,7 +39,11 @@ const positioning = { placement: 'top-start' as const, gutter: 6, sameWidth: tru
 
 const matches = computed(() => matchMentions(files.value, query.value))
 const canSend = computed(
-  () => !props.disabled && (draft.value.trim().length > 0 || attachments.value.length > 0)
+  () =>
+    !props.disabled &&
+    (draft.value.trim().length > 0 ||
+      attachments.value.length > 0 ||
+      canvasReferences.value.length > 0)
 )
 
 /** 本次补全要替换的 `@` 位置；-1 表示没有正在编辑的 token */
@@ -131,6 +144,33 @@ function removeReference(path: string) {
   textarea.value?.focus()
 }
 
+async function onCanvasMenuOpenChange(details: { open: boolean }) {
+  canvasMenuOpen.value = details.open
+  if (!details.open) return
+  loadingCanvases.value = true
+  try {
+    availableCanvases.value = await listReferenceableCanvases()
+  } finally {
+    loadingCanvases.value = false
+  }
+}
+
+function toggleCanvasReference(canvas: CanvasMentionItem) {
+  const exists = canvasReferences.value.some((item) => item.id === canvas.id)
+  if (exists) {
+    canvasReferences.value = canvasReferences.value.filter((item) => item.id !== canvas.id)
+  } else {
+    canvasReferences.value.push({ id: canvas.id, name: canvas.name })
+  }
+  canvasMenuOpen.value = false
+  textarea.value?.focus()
+}
+
+function removeCanvasReference(canvasId: string) {
+  canvasReferences.value = canvasReferences.value.filter((item) => item.id !== canvasId)
+  textarea.value?.focus()
+}
+
 function removeAttachment(index: number) {
   attachments.value = attachments.value.filter((_, current) => current !== index)
 }
@@ -220,16 +260,18 @@ function insertMention() {
 function submit() {
   const text = draft.value.trim()
   if (props.disabled) return
-  // 只发图片是合法的：正文为空时后端会收到一句占位说明
-  if (!text && attachments.value.length === 0) return
+  // 只发图片或只引用画布是合法的：正文为空时后端会收到一句占位说明
+  if (!text && attachments.value.length === 0 && canvasReferences.value.length === 0) return
 
   emit('submit', {
     text,
     references: references.value.map((file) => file.path),
+    canvasReferences: canvasReferences.value.length > 0 ? [...canvasReferences.value] : undefined,
     attachments: attachments.value,
   })
   draft.value = ''
   references.value = []
+  canvasReferences.value = []
   attachments.value = []
   close()
   void nextTick(autoGrow)
@@ -316,7 +358,25 @@ onMounted(autoGrow)
             />
           </div>
 
-          <div v-if="references.length > 0" class="flex flex-wrap gap-1 px-2 pt-2">
+          <div v-if="references.length > 0 || canvasReferences.length > 0" class="flex flex-wrap gap-1 px-2 pt-2">
+            <span
+              v-for="canvas in canvasReferences"
+              :key="canvas.id"
+              class="inline-flex max-w-[52%] items-center gap-1 rounded-md border border-primary/35 bg-primary/10 py-0.5 pe-0.5 ps-1.5 text-[11px] text-primary"
+            >
+              <PenTool class="size-3 shrink-0" />
+              <span class="truncate" :title="`OpenPencil 画布：${canvas.name} (${canvas.id})`">{{
+                canvas.name
+              }}</span>
+              <button
+                type="button"
+                class="ms-0.5 flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm opacity-70 transition-colors hover:bg-primary/20 hover:opacity-100"
+                title="移除画布引用"
+                @click="removeCanvasReference(canvas.id)"
+              >
+                <X class="size-2.5" />
+              </button>
+            </span>
             <span
               v-for="file in references"
               :key="file.path"
@@ -357,6 +417,64 @@ onMounted(autoGrow)
             >
               <AtSign class="size-3.5" />
             </button>
+            <ArkPopover.Root
+              :open="canvasMenuOpen"
+              :positioning="{ placement: 'top-start', gutter: 6 }"
+              @open-change="onCanvasMenuOpenChange"
+            >
+              <ArkPopover.Trigger as-child>
+                <button
+                  type="button"
+                  class="flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+                  :class="canvasReferences.length > 0 ? 'text-primary' : 'text-muted-foreground'"
+                  title="引用 OpenPencil 画布"
+                  :disabled="props.disabled"
+                >
+                  <PenTool class="size-3.5" />
+                </button>
+              </ArkPopover.Trigger>
+              <ArkPopover.Positioner class="z-50">
+                <ArkPopover.Content
+                  class="w-64 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none"
+                >
+                  <div class="mb-1 flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                    <span>引用 OpenPencil 画布</span>
+                    <span class="text-[10px] opacity-75">{{ availableCanvases.length }}</span>
+                  </div>
+                  <div v-if="loadingCanvases" class="px-2 py-3 text-center text-[11px] text-muted-foreground">
+                    正在读取画布列表…
+                  </div>
+                  <div
+                    v-else-if="availableCanvases.length === 0"
+                    class="px-2 py-3 text-center text-[11px] text-muted-foreground"
+                  >
+                    暂无可用画布，请先在 OpenPencil 中创建
+                  </div>
+                  <div v-else class="max-h-52 space-y-0.5 overflow-y-auto">
+                    <button
+                      v-for="canvas in availableCanvases"
+                      :key="canvas.id"
+                      type="button"
+                      class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground"
+                      @click="toggleCanvasReference(canvas)"
+                    >
+                      <PenTool class="size-3.5 shrink-0 text-primary" />
+                      <div class="min-w-0 flex-1">
+                        <div class="truncate font-medium text-foreground">{{ canvas.name }}</div>
+                        <div class="truncate text-[10px] text-muted-foreground">
+                          {{ canvas.active ? '当前激活画布' : canvas.id }}
+                          <template v-if="canvas.nodeCount !== undefined"> · {{ canvas.nodeCount }} 图层</template>
+                        </div>
+                      </div>
+                      <Check
+                        v-if="canvasReferences.some((item) => item.id === canvas.id)"
+                        class="size-3.5 shrink-0 text-primary"
+                      />
+                    </button>
+                  </div>
+                </ArkPopover.Content>
+              </ArkPopover.Positioner>
+            </ArkPopover.Root>
             <span class="hidden truncate text-[10.5px] text-muted-foreground/60 sm:inline">
               {{ t('agent.chat.hint') }}
             </span>

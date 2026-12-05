@@ -87,7 +87,7 @@ public sealed class ChatTurnRunner(
         var adapter = _adapterResolver.Resolve(config.Endpoint, model);
         var tools = await ResolveToolsAsync(connectionId, agentId, policy.AllowClientTools, mcpConfigs, cancellationToken);
         var options = BuildOptions(adapter, tools);
-        var trimmed = TrimToBudget(BuildMessages(messages), adapter.InputTokenBudget, conversationId, "history");
+        var trimmed = TrimToBudget(BuildMessages(messages, adapter.SupportsImageInput), adapter.InputTokenBudget, conversationId, "history");
 
         return new TurnSetup(
             model,
@@ -183,7 +183,7 @@ public sealed class ChatTurnRunner(
         transcript.Messages.Add(new ChatMessage(ChatRole.Assistant, BuildAssistantEcho(transcript, setup.Adapter)));
 
         await foreach (var streamEvent in ToolCallExecutor.ExecuteAsync(
-            transcript, setup.Tools, _logger, cancellationToken))
+            transcript, setup.Tools, setup.Adapter.SupportsImageInput, _logger, cancellationToken))
         {
             yield return streamEvent;
         }
@@ -284,20 +284,20 @@ public sealed class ChatTurnRunner(
         return trimmed;
     }
 
-    private static List<ChatMessage> BuildMessages(IReadOnlyList<ChatTurnMessage> messages)
+    private static List<ChatMessage> BuildMessages(IReadOnlyList<ChatTurnMessage> messages, bool supportsImageInput)
         => messages
             .Select(message => new ChatMessage(
                 string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase)
                     ? ChatRole.Assistant
                     : ChatRole.User,
-                BuildContents(message)))
+                BuildContents(message, supportsImageInput)))
             .ToList();
 
     /// <summary>
     /// 用户消息的正文加图片。data URL 必须先解码成字节再交给 <see cref="DataContent"/>：
     /// 把字符串整个塞进去，端点只会把它当一段文本，模型看到的就是一堆 base64。
     /// </summary>
-    private static List<AIContent> BuildContents(ChatTurnMessage message)
+    private static List<AIContent> BuildContents(ChatTurnMessage message, bool supportsImageInput)
     {
         var contents = new List<AIContent>(1 + (message.Attachments?.Count ?? 0));
 
@@ -306,12 +306,19 @@ public sealed class ChatTurnRunner(
             contents.Add(new TextContent(message.Text));
         }
 
-        foreach (var attachment in message.Attachments ?? [])
+        if (supportsImageInput)
         {
-            if (attachment.TryDecode() is { Length: > 0 } bytes)
+            foreach (var attachment in message.Attachments ?? [])
             {
-                contents.Add(new DataContent(bytes, attachment.MediaType));
+                if (attachment.TryDecode() is { Length: > 0 } bytes)
+                {
+                    contents.Add(new DataContent(bytes, attachment.MediaType));
+                }
             }
+        }
+        else if (message.Attachments is { Count: > 0 } && contents.Count == 0)
+        {
+            contents.Add(new TextContent("[用户附带了图片，但当前模型不支持多模态图片输入]"));
         }
 
         return contents;

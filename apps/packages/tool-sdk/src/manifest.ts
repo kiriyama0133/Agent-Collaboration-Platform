@@ -3,6 +3,14 @@ import { z } from 'zod'
 export const pluginRuntimeSchema = z.enum(['node', 'browser'])
 export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>
 
+/** 允许运行该插件/工具的宿主平台：desktop（Electron/Avalonia 等桌面壳）或 browser（纯 Web） */
+export const pluginPlatformSchema = z.enum(['desktop', 'browser'])
+export type PluginPlatform = z.infer<typeof pluginPlatformSchema>
+
+/** 允许注入的目标微前端客户端 ID（'*' 表示所有客户端通用） */
+export const pluginAppIdSchema = z.string().trim().min(1)
+export type PluginAppId = z.infer<typeof pluginAppIdSchema>
+
 export const pluginConfigFieldTypeSchema = z.enum(['string', 'number', 'boolean', 'secret'])
 export type PluginConfigFieldType = z.infer<typeof pluginConfigFieldTypeSchema>
 
@@ -24,6 +32,10 @@ export const pluginToolEntrySchema = z.object({
   description: z.string().trim().min(1),
   /** Node 插件必填：单文件 esbuild bundle 后的脚本相对路径，如 tools/scrape.cjs */
   file: z.string().trim().min(1).optional(),
+  /** 可选：单工具级平台约束（缺省继承插件级 platforms） */
+  platforms: z.array(pluginPlatformSchema).min(1).optional(),
+  /** 可选：单工具级客户端/微前端 ID 分流约束（缺省继承插件级 appIds；'*' 表示全客户端） */
+  appIds: z.array(pluginAppIdSchema).min(1).optional(),
   /** 标准 JSON Schema (type=object)，直接喂给 LLM */
   parameters: z.record(z.string(), z.unknown()),
 })
@@ -32,6 +44,20 @@ export type PluginToolEntry = z.infer<typeof pluginToolEntrySchema>
 
 export const pluginSkillModeSchema = z.enum(['on-demand', 'always'])
 export type PluginSkillMode = z.infer<typeof pluginSkillModeSchema>
+
+/**
+ * 前置插件依赖契约：
+ * - `id`: 前置插件 ID（如 com.kiriyama.fs）
+ * - `guid`: 前置插件打包产物或权威声明的 UUID，防止引用错误插件或错误版本
+ */
+export const pluginDependencySchema = z.object({
+  id: z.string().trim().min(1),
+  guid: z.string().uuid(),
+  name: z.string().trim().min(1).optional(),
+  version: z.string().trim().min(1).optional(),
+})
+
+export type PluginDependency = z.infer<typeof pluginDependencySchema>
 
 /**
  * 插件随附的 Skill 文档契约（渐进式披露）：
@@ -63,6 +89,8 @@ export type PluginSkillEntry = z.infer<typeof pluginSkillEntrySchema>
 export const pluginManifestSchema = z
   .object({
     id: z.string().trim().min(1),
+    /** 插件唯一 GUID（RFC 4122 UUID；打包脚本自动生成或由插件显式声明，用于版本与来源防错） */
+    guid: z.string().uuid().optional(),
     name: z.string().trim().min(1),
     version: z.string().trim().min(1),
     description: z.string().trim().min(1),
@@ -70,6 +98,12 @@ export const pluginManifestSchema = z
     author: z.string().optional(),
     /** node: 打包为 tools/*.cjs 在宿主 Node/主进程隔离执行；browser: 在渲染进程直接访问 DOM 执行 */
     runtime: pluginRuntimeSchema.default('node'),
+    /** 支持的宿主平台：['desktop'] / ['browser'] / ['desktop', 'browser'] */
+    platforms: z.array(pluginPlatformSchema).min(1).default(['desktop', 'browser']),
+    /** 允许注入的目标微前端客户端 ID 列表（默认 ['*'] 表示全客户端通用） */
+    appIds: z.array(pluginAppIdSchema).min(1).default(['*']),
+    /** 前置依赖插件列表（启用/安装时校验已安装且 GUID 匹配，缺失时 Toast 提醒用户） */
+    dependencies: z.array(pluginDependencySchema).default([]),
     config: z.array(pluginConfigFieldSchema).default([]),
     tools: z.array(pluginToolEntrySchema).default([]),
     skills: z.array(pluginSkillEntrySchema).default([]),

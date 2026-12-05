@@ -1,11 +1,13 @@
 {
   "id": "com.kiriyama.openpencil-studio",
   "name": "OpenPencil Design Tools",
-  "version": "1.0.0",
-  "description": "Inspect, draw, update, and export SVG/PNG vector assets from live OpenPencil canvas instances.",
+  "version": "1.2.0",
+  "description": "Multi-page vector design, Auto Layout, text measurement, component reuse, layout auditing, and PNG/SVG export for OpenPencil canvases.",
   "icon": "icon.svg",
   "author": "Kiriyama Agent",
   "runtime": "browser",
+  "platforms": ["desktop", "browser"],
+  "appIds": ["remote-design"],
   "config": [
     {
       "key": "defaultExportFormat",
@@ -25,7 +27,8 @@
   "tools": [
     {
       "name": "pencil_list_canvases",
-      "description": "List all local OpenPencil canvas instances and identify which canvas is currently active.",
+      "appIds": ["remote-design", "remote-agent"],
+      "description": "List all local OpenPencil canvas instances AND all pages inside the active canvas.",
       "parameters": {
         "type": "object",
         "properties": {},
@@ -33,37 +36,125 @@
       }
     },
     {
-      "name": "pencil_inspect_canvas",
-      "description": "Inspect the node tree, dimensions, layers, and current selection of the active or specified OpenPencil canvas.",
+      "name": "pencil_create_page",
+      "description": "Create a new Page inside the active OpenPencil document (and switch to it by default).",
       "parameters": {
         "type": "object",
         "properties": {
-          "canvasId": {
-            "type": "string",
-            "description": "Optional canvas ID. Omit to inspect the currently active canvas."
-          }
+          "name": { "type": "string", "description": "Optional name for the new page." },
+          "switchTo": { "type": "boolean", "description": "Whether to immediately switch to the new page (default true)." }
         },
         "additionalProperties": false
       }
     },
     {
-      "name": "pencil_upsert_nodes",
-      "description": "Create or update vector shapes, frames, text layers, or SVG path icons on an OpenPencil canvas.",
+      "name": "pencil_switch_page",
+      "description": "Switch the active Page (pageId) within the current canvas or switch to another Canvas instance (canvasId).",
       "parameters": {
         "type": "object",
         "properties": {
-          "canvasId": {
+          "canvasId": { "type": "string", "description": "Optional target canvas ID." },
+          "pageId": { "type": "string", "description": "Optional target page ID." }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_inspect_canvas",
+      "appIds": ["remote-design", "remote-agent"],
+      "description": "Inspect the full node tree, pages, content bounds, and current selection of the active OpenPencil canvas.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string", "description": "Optional active canvas ID." }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_get_design_bundle",
+      "appIds": ["remote-design", "remote-agent"],
+      "description": "One-shot design handoff tool: returns hierarchical nested node tree, semantic tokens, clean SVG markup, and optional PNG visual preview in a single call.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
+          "nodeId": { "type": "string" },
+          "includeSvg": { "type": "boolean" },
+          "includePreview": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_get_node",
+      "appIds": ["remote-design", "remote-agent"],
+      "description": "Read exact post-layout persisted state for one or more node IDs without fetching the whole canvas tree.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
+          "nodeIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["nodeIds"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_measure_text",
+      "description": "Measure exact rendered pixel width, height, and lineCount of text at a given fontSize and optional maxWidth.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" },
+          "fontSize": { "type": "number" },
+          "maxWidth": { "type": "number" }
+        },
+        "required": ["text", "fontSize"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_get_tokens",
+      "appIds": ["remote-design", "remote-agent"],
+      "description": "Get live semantic design tokens ($bg, $surface, $border, $primary, $foreground, etc.) along with theme mode and neutral vs brand guidance.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_get_style_guide",
+      "description": "Load a concise aesthetic & layout style guide on demand before drawing (cached per session).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "styleKey": {
             "type": "string",
-            "description": "Optional target canvas ID. Omit to edit the currently active canvas."
+            "enum": ["saas-clean", "dense-workbench", "editorial-showcase", "wireframe-sketch", "polish-antipatterns"]
           },
+          "forceReload": { "type": "boolean" }
+        },
+        "required": ["styleKey"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_upsert_nodes",
+      "description": "Create or update vector shapes, frames, text layers, or SVG paths on an OpenPencil canvas. Returns real post-layout read-back snapshots with warnings.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
           "nodes": {
             "type": "array",
-            "description": "Nodes to create (if id omitted or new) or update (if id matches an existing node).",
             "items": {
               "type": "object",
               "properties": {
                 "id": { "type": "string" },
-                "parentId": { "type": "string", "description": "Optional parent frame ID to nest this node inside." },
+                "parentId": { "type": "string" },
+                "coordinateSpace": { "type": "string", "enum": ["local", "absolute"] },
                 "type": { "type": "string", "enum": ["frame", "rect", "ellipse", "text", "path"] },
                 "name": { "type": "string" },
                 "x": { "type": "number" },
@@ -73,12 +164,15 @@
                 "fill": { "type": "string" },
                 "stroke": { "type": "string" },
                 "strokeWidth": { "type": "number" },
+                "strokeAlign": { "type": "string", "enum": ["INSIDE", "CENTER", "OUTSIDE"] },
                 "radius": { "type": "number" },
                 "opacity": { "type": "number" },
                 "text": { "type": "string" },
                 "fontSize": { "type": "number" },
                 "pathData": { "type": "string" },
+                "viewBox": { "type": "string" },
                 "layoutMode": { "type": "string", "enum": ["NONE", "HORIZONTAL", "VERTICAL"] },
+                "layoutPositioning": { "type": "string", "enum": ["AUTO", "ABSOLUTE"] },
                 "itemSpacing": { "type": "number" },
                 "padding": { "type": "number" },
                 "paddingTop": { "type": "number" },
@@ -97,87 +191,122 @@
       }
     },
     {
-      "name": "pencil_delete_nodes",
-      "description": "Delete one or more nodes by ID from an OpenPencil canvas.",
+      "name": "pencil_duplicate_node",
+      "description": "Deep-clone an existing node (and its children) one or more times with cumulative offsetX/offsetY.",
       "parameters": {
         "type": "object",
         "properties": {
-          "canvasId": {
-            "type": "string",
-            "description": "Optional target canvas ID. Omit to edit the active canvas."
-          },
-          "nodeIds": {
-            "type": "array",
-            "items": { "type": "string" },
-            "description": "IDs of nodes to remove."
-          }
+          "canvasId": { "type": "string" },
+          "nodeId": { "type": "string" },
+          "offsetX": { "type": "number" },
+          "offsetY": { "type": "number" },
+          "parentId": { "type": "string" },
+          "count": { "type": "number" }
+        },
+        "required": ["nodeId", "offsetX", "offsetY"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_arrange_grid",
+      "description": "Batch-arrange an array of existing nodes into a clean multi-column grid.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
+          "nodeIds": { "type": "array", "items": { "type": "string" } },
+          "columns": { "type": "number" },
+          "gapX": { "type": "number" },
+          "gapY": { "type": "number" },
+          "originX": { "type": "number" },
+          "originY": { "type": "number" },
+          "cellW": { "type": "number" },
+          "cellH": { "type": "number" }
+        },
+        "required": ["nodeIds", "columns", "gapX", "gapY"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_create_component",
+      "description": "Convert an existing frame or node into a reusable Component.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
+          "nodeId": { "type": "string" },
+          "name": { "type": "string" }
+        },
+        "required": ["nodeId"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_instantiate_component",
+      "description": "Create a reusable Instance of an existing Component at (x, y).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
+          "componentId": { "type": "string" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "parentId": { "type": "string" }
+        },
+        "required": ["componentId", "x", "y"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_delete_nodes",
+      "description": "Batch delete one or more nodes by ID from an OpenPencil canvas. Returns removedIds and skipped IDs with reasons.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
+          "nodeIds": { "type": "array", "items": { "type": "string" } }
         },
         "required": ["nodeIds"],
         "additionalProperties": false
       }
     },
     {
-      "name": "pencil_get_tokens",
-      "description": "Get live semantic design tokens ($bg, $surface, $border, $primary, $foreground, etc.) for the current theme.",
-      "parameters": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "pencil_get_style_guide",
-      "description": "Load a concise aesthetic & layout style guide on demand before drawing (cached per session).",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "styleKey": {
-            "type": "string",
-            "enum": ["saas-clean", "dense-workbench", "editorial-showcase", "wireframe-sketch", "polish-antipatterns"],
-            "description": "Style profile key matching the target UI surface."
-          },
-          "forceReload": {
-            "type": "boolean",
-            "description": "Set true only if you need the full style text again in this session."
-          }
-        },
-        "required": ["styleKey"],
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "pencil_check_layout",
-      "description": "Audit the current OpenPencil canvas for text overflow, out-of-bounds children, missing parentId nesting, overlapping siblings, or containers missing Auto Layout.",
+      "description": "Audit the current OpenPencil canvas for layout issues. Supports filtering by minSeverity or rules.",
       "parameters": {
         "type": "object",
         "properties": {
-          "canvasId": {
-            "type": "string",
-            "description": "Optional canvas ID. Omit to audit the active canvas."
-          }
+          "canvasId": { "type": "string" },
+          "minSeverity": { "type": "string", "enum": ["warning", "info"] },
+          "rules": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pencil_render_preview",
+      "appIds": ["remote-design", "remote-agent"],
+      "description": "Render a multimodal PNG visual preview of the full canvas (omit nodeId) or a specific card/frame (pass nodeId).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "canvasId": { "type": "string" },
+          "nodeId": { "type": "string" },
+          "scale": { "type": "number" }
         },
         "additionalProperties": false
       }
     },
     {
       "name": "pencil_export_asset",
-      "description": "Export an OpenPencil canvas (or a single node) as SVG markup or a PNG image for visual inspection or embedding in code. Omit nodeId to export the full composed canvas (recommended for visual review).",
+      "appIds": ["remote-design", "remote-agent"],
+      "description": "Export an OpenPencil canvas (or a single node) as SVG markup or a PNG image. Omit nodeId to export the full composed canvas.",
       "parameters": {
         "type": "object",
         "properties": {
-          "canvasId": {
-            "type": "string",
-            "description": "Optional canvas ID. Omit to export the active canvas."
-          },
-          "nodeId": {
-            "type": "string",
-            "description": "Optional node ID to export ONLY that single node and its nested children. Omit to export the entire canvas."
-          },
-          "format": {
-            "type": "string",
-            "enum": ["svg", "png"],
-            "description": "Export format: svg returns clean SVG markup; png returns a multimodal image."
-          }
+          "canvasId": { "type": "string" },
+          "nodeId": { "type": "string" },
+          "format": { "type": "string", "enum": ["svg", "png"] }
         },
         "additionalProperties": false
       }

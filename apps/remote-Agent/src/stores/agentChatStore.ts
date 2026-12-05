@@ -8,6 +8,7 @@ import type {
 } from '@agent/api-client'
 import type { AgentFileChange, AgentImage } from '@agent/tools'
 import { streamAgentTurn, type AgentPrompt, type AgentTurnContext, type AgentTurnHandlers } from '../services/agentTurn'
+import { captureActiveCanvasAttachment, type CanvasReference } from '../services/canvasMentions'
 import { COMMAND_TOOL_NAME } from '../services/shellTools'
 import * as session from '../services/agentSession'
 
@@ -46,6 +47,8 @@ export interface AgentMessage {
   error?: string
   /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
   references?: string[]
+  /** 用户消息引用的 OpenPencil 画布实例 */
+  canvasReferences?: CanvasReference[]
   /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
   attachments?: ChatAttachmentDto[]
 }
@@ -186,6 +189,17 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
     if (isRunning.value) return
     isRunning.value = true
 
+    // 若引用了当前活画布，顺带抓取一张 PNG 预览附图随本轮一起发送
+    const extraAttachments: ChatAttachmentDto[] = []
+    if (prompt.canvasReferences && prompt.canvasReferences.length > 0) {
+      for (const refCanvas of prompt.canvasReferences) {
+        // eslint-disable-next-line no-await-in-loop
+        const preview = await captureActiveCanvasAttachment(refCanvas)
+        if (preview) extraAttachments.push(preview)
+      }
+    }
+    const mergedAttachments = [...prompt.attachments, ...extraAttachments]
+
     messages.value.push({
       id: crypto.randomUUID(),
       role: 'user',
@@ -195,7 +209,8 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       steps: [],
       startedAt: Date.now(),
       references: prompt.references,
-      attachments: prompt.attachments,
+      canvasReferences: prompt.canvasReferences,
+      attachments: mergedAttachments,
     })
     messages.value.push({
       id: crypto.randomUUID(),
@@ -275,7 +290,8 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
           conversationId,
           prompt: prompt.text,
           references: prompt.references,
-          attachments: prompt.attachments,
+          canvasReferences: prompt.canvasReferences,
+          attachments: mergedAttachments,
         },
         handlers,
         controller.signal

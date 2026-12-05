@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import type { ChatTraceStepDto, ConversationDto, ConversationMessageDto } from '@agent/api-client'
 import {
   AgentTrace,
   Button,
+  Dropdown,
+  Skeleton,
   VirtualList,
   type AgentPhase,
   type AgentStep,
+  type DropdownItem,
 } from '@agent/design-system'
 import { MarkdownRender } from '@agent/design-system/markdown'
 import { globalStore } from '@agent/app-state'
-import { AlertCircle, Plus, Send, Sparkles, Square } from 'lucide-vue-next'
+import { AlertCircle, Check, History, Plus, Send, Sparkles, Square } from 'lucide-vue-next'
 import { useDesignStore } from '../stores/designStore'
-import { describeDesignAgentError, runDesignAgentTurn } from '../services/designAgentSession'
+import {
+  describeDesignAgentError,
+  listDesignConversations,
+  loadDesignConversationMessages,
+  runDesignAgentTurn,
+} from '../services/designAgentSession'
+import { resetStyleGuideSession, setStyleGuideSession } from '../services/designStyleGuides'
 
 interface DesignMessage {
   id: string
@@ -25,15 +35,51 @@ interface DesignMessage {
   error?: string
 }
 
+/** 回显历史用户消息时剥离前端自动拼接的画布上下文与首轮 Skill 块，避免界面出现大段系统提示 */
+function cleanUserPrompt(text: string): string {
+  const marker = '\n\n[当前 OpenPencil 画布：'
+  const idx = text.indexOf(marker)
+  return idx >= 0 ? text.slice(0, idx) : text
+}
+
+function toDesignSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
+  return (steps ?? []).map((step) => ({
+    id: crypto.randomUUID(),
+    kind: step.kind,
+    status: step.failed ? 'failed' : 'completed',
+    content: step.content ?? '',
+    toolName: step.toolName ?? undefined,
+    args: step.args,
+    result: step.result ?? undefined,
+    durationMs: step.durationMs,
+  }))
+}
+
+function toDesignMessage(dto: ConversationMessageDto): DesignMessage {
+  const isAssistant = dto.role === 'assistant'
+  return {
+    id: dto.id,
+    role: isAssistant ? 'assistant' : 'user',
+    content: isAssistant ? dto.text : cleanUserPrompt(dto.text),
+    status: 'done',
+    phase: 'finished',
+    steps: toDesignSteps(dto.steps),
+    startedAt: Date.parse(dto.createdAt) || Date.now(),
+  }
+}
+
 const store = useDesignStore()
 const isDark = computed(() => globalStore.theme === 'dark')
 const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
 
 const messages = ref<DesignMessage[]>([])
+const conversations = ref<ConversationDto[]>([])
 const conversationId = ref<string | null>(null)
+const loadingHistory = ref(false)
 const draft = ref('')
 const isRunning = ref(false)
 let activeAbort: AbortController | null = null
+let loadToken = 0
 
 function stopTurn() {
   activeAbort?.abort()
@@ -41,27 +87,108 @@ function stopTurn() {
 
 const suggestions = [
   '查看当前画布上有哪些图层',
-  '画一个紫色渐变圆角图标卡片并配上标题',
+  '用 saas-clean 风格画一个登录设置卡片',
   '把当前画布导出为干净的 SVG 代码',
 ]
 
 const keyOfMessage = (message: DesignMessage) => message.id
 
-// 切换画布实例时开启新的独立对话上下文
-watch(
-  () => store.activeCanvasId,
-  () => {
-    if (isRunning.value) return
-    messages.value = []
-    conversationId.value = null
+const historyItems = computed<DropdownItem[]>(() => {
+  const head: DropdownItem = { value: 'new', label: '新对话' }
+  if (conversations.value.length === 0) {
+    return [head, { value: 'empty', label: '当前画布暂无历史会话', disabled: true, separatorBefore: true }]
   }
-)
+  return [
+    head,
+    ...conversations.value.map<DropdownItem>((item, index) => ({
+      value: item.id,
+      label: item.title,
+      icon: item.id === conversationId.value ? Check : undefined,
+      separatorBefore: index === 0,
+    })),
+  ]
+})
+
+async function refreshCanvasConversations(canvasId: string): Promise<ConversationDto[]> {
+  try {
+    const list = await listDesignConversations(canvasId)
+    if (store.activeCanvasId === canvasId) {
+      conversations.value = list
+    }
+    return list
+  } catch {
+    return []
+  }
+}
+
+async function openHistoryConversation(id: string) {
+  if (isRunning.value || id === conversationId.value) return
+  const token = ++loadToken
+  loadingHistory.value = true
+  try {
+    const history = await loadDesignConversationMessages(id)
+    if (token !== loadToken) return
+    conversationId.value = id
+    setStyleGuideSession(id)
+    messages.value = history.map(toDesignMessage)
+  } finally {
+    if (token === loadToken) loadingHistory.value = false
+  }
+}
+
+async function restoreCanvasHistory(canvasId: string) {
+  const token = ++loadToken
+  loadingHistory.value = true
+  messages.value = []
+  conversationId.value = null
+  conversations.value = []
+
+  try {
+    const list = await listDesignConversations(canvasId)
+    if (token !== loadToken) return
+    conversations.value = list
+
+    const latest = list[0]
+    if (!latest) return
+
+    const history = await loadDesignConversationMessages(latest.id)
+    if (token !== loadToken) return
+    conversationId.value = latest.id
+    setStyleGuideSession(latest.id)
+    messages.value = history.map(toDesignMessage)
+  } catch {
+    // 后端未启动或离线时不阻塞画布编辑
+  } finally {
+    if (token === loadToken) loadingHistory.value = false
+  }
+}
 
 function startNewChat() {
   if (isRunning.value) return
+  if (conversationId.value) resetStyleGuideSession(conversationId.value)
   messages.value = []
   conversationId.value = null
 }
+
+function onHistorySelect(value: string) {
+  if (value === 'new') startNewChat()
+  else if (value !== 'empty') void openHistoryConversation(value)
+}
+
+// 切换画布实例时按 canvasId（AgentId = openpencil:<canvasId>）恢复该画布的历史会话
+watch(
+  () => store.activeCanvasId,
+  (nextCanvasId) => {
+    if (!nextCanvasId || isRunning.value) return
+    void restoreCanvasHistory(nextCanvasId)
+  }
+)
+
+onMounted(() => {
+  if (store.activeCanvasId) {
+    void restoreCanvasHistory(store.activeCanvasId)
+  }
+})
 
 async function submit(promptText?: string) {
   const text = (promptText ?? draft.value).trim()
@@ -164,6 +291,7 @@ async function submit(promptText?: string) {
     }
     reactiveAssistant.durationMs = Date.now() - reactiveAssistant.startedAt
     isRunning.value = false
+    void refreshCanvasConversations(canvas.id)
   }
 }
 </script>
@@ -175,20 +303,42 @@ async function submit(promptText?: string) {
         <Sparkles class="size-3.5 text-primary" />
         <span>Design Agent</span>
       </div>
-      <button
-        type="button"
-        class="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
-        :disabled="isRunning"
-        title="新对话"
-        @click="startNewChat"
-      >
-        <Plus class="size-3.5" />
-      </button>
+      <div class="flex items-center gap-0.5">
+        <Dropdown :items="historyItems" content-class="max-h-72 overflow-auto" @select="onHistorySelect">
+          <template #trigger>
+            <button
+              type="button"
+              class="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+              :disabled="isRunning"
+              title="历史会话"
+            >
+              <History class="size-3.5" />
+            </button>
+          </template>
+        </Dropdown>
+        <button
+          type="button"
+          class="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+          :disabled="isRunning"
+          title="新对话"
+          @click="startNewChat"
+        >
+          <Plus class="size-3.5" />
+        </button>
+      </div>
+    </div>
+
+    <!-- 加载历史会话骨架 -->
+    <div v-if="loadingHistory" class="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      <Skeleton class="ms-auto h-7 w-2/3 rounded-xl" />
+      <Skeleton class="h-3 w-11/12" />
+      <Skeleton class="h-3 w-4/5" />
+      <Skeleton class="h-3 w-3/5" />
     </div>
 
     <!-- 空状态 -->
     <div
-      v-if="messages.length === 0"
+      v-else-if="messages.length === 0"
       class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-3 text-center"
     >
       <div class="my-auto flex flex-col items-center gap-2 py-4">
@@ -197,7 +347,7 @@ async function submit(promptText?: string) {
         </div>
         <p class="text-xs font-semibold text-foreground">让 AI 直接绘制画布</p>
         <p class="text-[11px] leading-relaxed text-muted-foreground">
-          已接入 8 个 OpenPencil 工具与按需风格指南（SaaS / 工作台 / 品牌展示 / 线框），支持三阶段绘制、布局体检与视觉自检。
+          已接入 17 个 OpenPencil 工具与按需风格指南，支持多页管理、组件复用、网格排布、文本度量与可视化预览。
         </p>
 
         <div class="mt-1 flex w-full flex-col gap-1.5">

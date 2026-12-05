@@ -93,6 +93,7 @@ lerna-debug.log*
 
 # 构建与缓存输出
 dist/
+.dist/
 build/
 out/
 .turbo/

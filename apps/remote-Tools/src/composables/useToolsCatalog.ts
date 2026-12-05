@@ -16,6 +16,7 @@ import {
 } from '@agent/platform'
 import {
   parseMcpServerList,
+  syncInstalledPluginsToRegistry,
   validateMcpServerConfig,
   type McpServerRecord,
   type McpTransportType,
@@ -144,12 +145,24 @@ export function useToolsCatalog() {
     // 桌面端：SQLite tool_plugins 表为已安装插件的权威来源
     for (const dto of desktopPlugins.value) {
       desktopIds.add(dto.id)
+      const normalizedManifest: PluginManifest = {
+        ...dto.manifest,
+        platforms:
+          dto.manifest.platforms && dto.manifest.platforms.length > 0
+            ? dto.manifest.platforms
+            : dto.manifest.runtime === 'node'
+              ? ['desktop']
+              : ['desktop', 'browser'],
+        appIds:
+          dto.manifest.appIds && dto.manifest.appIds.length > 0 ? dto.manifest.appIds : ['*'],
+        dependencies: dto.manifest.dependencies ?? [],
+      }
       list.push({
-        manifest: dto.manifest,
+        manifest: normalizedManifest,
         installed: true,
         enabled: dto.enabled,
         config: {
-          ...defaultConfigOf(dto.manifest),
+          ...defaultConfigOf(normalizedManifest),
           ...dto.config,
         },
         source: 'desktop',
@@ -231,6 +244,7 @@ export function useToolsCatalog() {
     if (!pluginsBridge) return
     try {
       desktopPlugins.value = await pluginsBridge.list()
+      await syncInstalledPluginsToRegistry()
     } catch {
       // 静默兜底，避免阻塞页面初始化
     }
@@ -254,6 +268,50 @@ export function useToolsCatalog() {
     }
   }
 
+  function warnMissingDependencies(manifest: PluginManifest): boolean {
+    const deps = manifest.dependencies ?? []
+    if (deps.length === 0) return false
+
+    const issues: string[] = []
+    for (const dep of deps) {
+      const target = builtinPlugins.value.find((item) => item.manifest.id === dep.id)
+      const label = dep.name ? `${dep.name} (${dep.id})` : dep.id
+      if (!target || !target.installed || !target.enabled) {
+        issues.push(`请先安装并启用前置插件 ${label} · GUID: ${dep.guid}`)
+      } else if (target.manifest.guid !== dep.guid) {
+        issues.push(
+          `前置插件 ${label} GUID 不匹配（期望 ${dep.guid}，当前 ${target.manifest.guid ?? '无'}）`
+        )
+      }
+    }
+
+    if (issues.length > 0) {
+      toaster.warning({
+        title: `插件「${manifest.name}」存在前置依赖提醒`,
+        description: issues.join('；'),
+      })
+      return true
+    }
+    return false
+  }
+
+  function warnActiveDependents(targetId: string, actionLabel: string): void {
+    const dependents = builtinPlugins.value.filter(
+      (item) =>
+        item.installed &&
+        item.enabled &&
+        item.manifest.id !== targetId &&
+        item.manifest.dependencies.some((dep) => dep.id === targetId)
+    )
+    if (dependents.length === 0) return
+
+    const names = dependents.map((item) => `${item.manifest.name} (${item.manifest.id})`).join('、')
+    toaster.warning({
+      title: `已${actionLabel}前置插件 ${targetId}`,
+      description: `以下已启用插件依赖它并将暂停生效：${names}`,
+    })
+  }
+
   async function installDroppedFile(file: File): Promise<PluginInstallResult> {
     if (!pluginsBridge) {
       return { ok: false, error: t('tools.dropInstall.desktopOnly') }
@@ -269,6 +327,12 @@ export function useToolsCatalog() {
       const result = await pluginsBridge.installFromPath(sourcePath)
       if (result.ok) {
         await refreshDesktopPlugins()
+        const installedEntry = builtinPlugins.value.find(
+          (item) => item.manifest.id === result.plugin.id
+        )
+        if (installedEntry) {
+          warnMissingDependencies(installedEntry.manifest)
+        }
       }
       return result
     } catch (error) {
@@ -284,6 +348,11 @@ export function useToolsCatalog() {
     config: Record<string, string | number | boolean>,
     installed = true
   ): Promise<void> {
+    const targetEntry = builtinPlugins.value.find((item) => item.manifest.id === pluginId)
+    if (installed && targetEntry) {
+      warnMissingDependencies(targetEntry.manifest)
+    }
+
     if (pluginsBridge && desktopPlugins.value.some((p) => p.id === pluginId)) {
       const updated = await pluginsBridge.updateConfig(pluginId, { ...config })
       if (updated) {
@@ -308,8 +377,15 @@ export function useToolsCatalog() {
     const current = builtinPlugins.value.find((item) => item.manifest.id === pluginId)
     if (!current) return
 
+    const nextEnabled = !current.enabled
+    if (nextEnabled) {
+      warnMissingDependencies(current.manifest)
+    } else {
+      warnActiveDependents(pluginId, '禁用')
+    }
+
     if (pluginsBridge && current.source === 'desktop') {
-      await pluginsBridge.setEnabled(pluginId, !current.enabled)
+      await pluginsBridge.setEnabled(pluginId, nextEnabled)
       await refreshDesktopPlugins()
       return
     }
@@ -318,7 +394,7 @@ export function useToolsCatalog() {
       ...builtinStates.value,
       [pluginId]: {
         installed: current.installed,
-        enabled: !current.enabled,
+        enabled: nextEnabled,
         config: { ...current.config },
       },
     }
@@ -332,6 +408,8 @@ export function useToolsCatalog() {
     if (!current) {
       return { ok: false, error: '未找到该插件记录' }
     }
+
+    warnActiveDependents(pluginId, '卸载')
 
     if (pluginsBridge && current.source === 'desktop') {
       try {

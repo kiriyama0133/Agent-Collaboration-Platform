@@ -1,6 +1,7 @@
 import { app, BrowserWindow } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { openDatabase } from './db'
+import { createDesignStorage } from './design'
 import { createFileSystemBackend, createShellBackend } from './file-system'
 import { registerIpcHandlers, trackWindowState } from './ipc'
 import { createPluginManager } from './plugins'
@@ -32,8 +33,16 @@ async function bootstrap(): Promise<void> {
   })
 
   const plugins = createPluginManager(db)
+  const design = createDesignStorage()
 
-  registerIpcHandlers(backend, shell, createProjectHandler(db, () => mainWindow), settings, plugins)
+  registerIpcHandlers(
+    backend,
+    shell,
+    createProjectHandler(db, () => mainWindow),
+    settings,
+    plugins,
+    design
+  )
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

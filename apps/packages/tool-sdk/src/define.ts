@@ -1,6 +1,7 @@
 import { z, type ZodObject, type ZodRawShape } from 'zod'
 import type { ToolContext } from './context'
-import type { PluginManifest } from './manifest'
+import { generatePluginGuid } from './guid'
+import type { PluginAppId, PluginManifest, PluginPlatform } from './manifest'
 
 export interface ToolFileChange {
   path: string
@@ -29,6 +30,10 @@ export interface DefineToolOptions<
 > {
   name: string
   description: string
+  /** 可选：该工具允许运行的宿主平台（缺省继承所属插件的 platforms） */
+  platforms?: readonly PluginPlatform[]
+  /** 可选：该工具允许注入的客户端/微前端 ID（缺省继承所属插件的 appIds） */
+  appIds?: readonly PluginAppId[]
   parameters: ZodObject<TShape>
   execute(args: z.infer<ZodObject<TShape>>, context: ToolContext<TConfig>): Promise<ToolReturnValue> | ToolReturnValue
 }
@@ -39,6 +44,8 @@ export interface DefinedTool<
 > {
   readonly name: string
   readonly description: string
+  readonly platforms?: readonly PluginPlatform[]
+  readonly appIds?: readonly PluginAppId[]
   readonly parameters: ZodObject<TShape>
   /** 由 Zod Schema 自动生成的标准 JSON Schema (type=object)，可直接喂给 LLM */
   readonly jsonSchema: Record<string, unknown>
@@ -72,6 +79,8 @@ export function defineTool<
   return {
     name: options.name,
     description: options.description,
+    platforms: options.platforms ? [...options.platforms] : undefined,
+    appIds: options.appIds ? [...options.appIds] : undefined,
     parameters: options.parameters,
     jsonSchema,
     async invoke(rawArgs, context) {
@@ -95,7 +104,11 @@ export interface DefinedToolPlugin<TConfig extends Record<string, unknown> = Rec
 }
 
 export interface DefinePluginOptions<TConfig extends Record<string, unknown> = Record<string, unknown>> {
-  manifest: Omit<PluginManifest, 'tools' | 'skills'> & {
+  manifest: Omit<PluginManifest, 'guid' | 'tools' | 'skills' | 'platforms' | 'appIds' | 'dependencies'> & {
+    guid?: PluginManifest['guid']
+    platforms?: PluginManifest['platforms']
+    appIds?: PluginManifest['appIds']
+    dependencies?: PluginManifest['dependencies']
     tools?: PluginManifest['tools']
     skills?: PluginManifest['skills']
   }
@@ -104,7 +117,8 @@ export interface DefinePluginOptions<TConfig extends Record<string, unknown> = R
 
 /**
  * 将元数据契约与一组工具实现组装为完整插件：
- * 若 manifest 未手写 tools 数组，自动从 defineTool 推导 name / description / parameters JSON Schema。
+ * - 若未显式提供 `guid`，自动基于 `id@version` 生成确定性 RFC 4122 UUIDv5；
+ * - 若 manifest 未手写 tools 数组，自动从 defineTool 推导 name / description / platforms / appIds / parameters JSON Schema。
  */
 export function definePlugin<TConfig extends Record<string, unknown> = Record<string, unknown>>(
   options: DefinePluginOptions<TConfig>
@@ -115,12 +129,18 @@ export function definePlugin<TConfig extends Record<string, unknown> = Record<st
     registeredTools.map((tool) => ({
       name: tool.name,
       description: tool.description,
+      ...(tool.platforms ? { platforms: [...tool.platforms] } : {}),
+      ...(tool.appIds ? { appIds: [...tool.appIds] } : {}),
       parameters: tool.jsonSchema,
     }))
 
   return {
     manifest: {
       ...options.manifest,
+      guid: options.manifest.guid ?? generatePluginGuid(options.manifest.id, options.manifest.version),
+      platforms: options.manifest.platforms ?? ['desktop', 'browser'],
+      appIds: options.manifest.appIds ?? ['*'],
+      dependencies: options.manifest.dependencies ?? [],
       tools: manifestTools,
       skills: options.manifest.skills ?? [],
     },

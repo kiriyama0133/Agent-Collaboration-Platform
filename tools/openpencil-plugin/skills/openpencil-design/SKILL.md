@@ -1,7 +1,7 @@
 # OpenPencil Design Skill (Index + 3-Stage Workflow)
 
 ## Mandatory Rule: Load Style On Demand First
-Before drawing any complete UI, call **`pencil_get_style_guide(styleKey)`** once for the matching style below (do not guess or draw blind; each key is cached per session).
+Before drawing any complete UI, call **`pencil_get_style_guide(styleKey)`** once for the matching style below (cached per session).
 
 | `styleKey` | When to use |
 |---|---|
@@ -13,5 +13,5 @@ Before drawing any complete UI, call **`pencil_get_style_guide(styleKey)`** once
 
 ## 3-Stage Workflow & Core Disciplines
 1. **`design_skeleton`**: Call `pencil_inspect_canvas`, `pencil_get_tokens`, and `pencil_get_style_guide(styleKey)`. Build outer/section Frames with Auto Layout (`layoutMode`, `itemSpacing`, `padding`).
-2. **`design_content`**: Populate sections using strict **`parentId`** nesting and `$variableName` semantic tokens (no raw rainbow hexes).
-3. **`design_refine`**: Call **`pencil_check_layout`** to fix overflow/bounds/nesting, then **`pencil_export_asset({ format: "png" })`** (omit `nodeId` for full canvas) to visually inspect and refine.
+2. **`design_content`**: Use `pencil_measure_text` before sizing tight buttons/labels. Nest children with strict **`parentId`** (`coordinateSpace: "local"` default) and `$variableName` tokens. Inspect returned read-back receipts & `warnings[]` after every `pencil_upsert_nodes`.
+3. **`design_refine`**: Call **`pencil_check_layout(minSeverity: "warning")`** to fix real layout issues, then **`pencil_render_preview()`** (omit `nodeId` for full canvas, or pass a card `nodeId` to zoom in) to visually verify and refine.

@@ -15,25 +15,47 @@ export interface FileSystemBackend {
   project(projectId: string): Promise<FileSystem>
 }
 
-let createBackend: (() => Promise<FileSystemBackend>) | null = null
-let backendPending: Promise<FileSystemBackend> | null = null
-let appPending: Promise<FileSystem> | null = null
-let activeProjectId: string | null = null
-let projectPending: Promise<FileSystem> | null = null
+interface FileSystemProviderState {
+  createBackend: (() => Promise<FileSystemBackend>) | null
+  backendPending: Promise<FileSystemBackend> | null
+  appPending: Promise<FileSystem> | null
+  activeProjectId: string | null
+  projectPending: Promise<FileSystem> | null
+}
+
+const PROVIDER_STATE_KEY = Symbol.for('@agent/fs/provider-state')
+
+function getState(): FileSystemProviderState {
+  const host = globalThis as Record<PropertyKey, unknown>
+  let state = host[PROVIDER_STATE_KEY] as FileSystemProviderState | undefined
+  if (!state) {
+    state = {
+      createBackend: null,
+      backendPending: null,
+      appPending: null,
+      activeProjectId: null,
+      projectPending: null,
+    }
+    host[PROVIDER_STATE_KEY] = state
+  }
+  return state
+}
 
 export function registerFileSystem(create: () => Promise<FileSystemBackend>): void {
-  createBackend = create
-  backendPending = null
-  appPending = null
-  activeProjectId = null
-  projectPending = null
+  const state = getState()
+  state.createBackend = create
+  state.backendPending = null
+  state.appPending = null
+  state.activeProjectId = null
+  state.projectPending = null
 }
 
 /** 应用根：projects.json 与项目目录都挂在这一层，只在项目管理时用 */
 export async function getAppFileSystem(): Promise<FileSystem> {
+  const state = getState()
   const backend = await getBackend()
-  appPending ??= backend.app()
-  return appPending
+  state.appPending ??= backend.app()
+  return state.appPending
 }
 
 /**
@@ -41,36 +63,39 @@ export async function getAppFileSystem(): Promise<FileSystem> {
  * 切换后丢掉上一个项目的实例——同一时刻只可能有一个项目在用。
  */
 export function activateProject(projectId: string): void {
-  if (projectId === activeProjectId) return
-  activeProjectId = projectId
-  projectPending = null
+  const state = getState()
+  if (projectId === state.activeProjectId) return
+  state.activeProjectId = projectId
+  state.projectPending = null
 }
 
 export function activeProject(): string | null {
-  return activeProjectId
+  return getState().activeProjectId
 }
 
 /** 当前项目的文件根。工具、文件树、编辑器都只用这一个入口。 */
 export async function getFileSystem(): Promise<FileSystem> {
-  if (!activeProjectId) {
+  const state = getState()
+  if (!state.activeProjectId) {
     throw new FileSystemError('no_active_project', '尚未打开任何项目：先调 activateProject()')
   }
 
   const backend = await getBackend()
-  projectPending ??= backend.project(activeProjectId)
-  return projectPending
+  state.projectPending ??= backend.project(state.activeProjectId)
+  return state.projectPending
 }
 
 async function getBackend(): Promise<FileSystemBackend> {
-  if (!createBackend) throw notRegistered()
+  const state = getState()
+  if (!state.createBackend) throw notRegistered()
 
   // 失败的 promise 留在缓存里会让之后每次调用都立刻失败，清掉才能重试
-  backendPending ??= createBackend().catch((error: unknown) => {
-    backendPending = null
+  state.backendPending ??= state.createBackend().catch((error: unknown) => {
+    state.backendPending = null
     throw error
   })
 
-  return backendPending
+  return state.backendPending
 }
 
 function notRegistered(): FileSystemError {

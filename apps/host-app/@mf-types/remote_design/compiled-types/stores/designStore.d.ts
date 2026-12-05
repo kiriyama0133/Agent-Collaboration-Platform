@@ -21,6 +21,7 @@ export declare const useDesignStore: import("pinia").StoreDefinition<"openpencil
     activeCanvasId: import("vue").Ref<string, string>;
     activeCanvas: import("vue").ComputedRef<PersistedCanvasRecord | null>;
     ensureHydrated: () => Promise<void>;
+    saveActiveCanvas: () => Promise<void>;
     createCanvas: (name: string) => Promise<PersistedCanvasRecord>;
     selectCanvas: (canvasId: string) => Promise<void>;
     renameCanvas: (canvasId: string, newName: string) => void;
@@ -49,6 +50,7 @@ export declare const useDesignStore: import("pinia").StoreDefinition<"openpencil
     activeCanvasId: import("vue").Ref<string, string>;
     activeCanvas: import("vue").ComputedRef<PersistedCanvasRecord | null>;
     ensureHydrated: () => Promise<void>;
+    saveActiveCanvas: () => Promise<void>;
     createCanvas: (name: string) => Promise<PersistedCanvasRecord>;
     selectCanvas: (canvasId: string) => Promise<void>;
     renameCanvas: (canvasId: string, newName: string) => void;
@@ -77,6 +79,7 @@ export declare const useDesignStore: import("pinia").StoreDefinition<"openpencil
     activeCanvasId: import("vue").Ref<string, string>;
     activeCanvas: import("vue").ComputedRef<PersistedCanvasRecord | null>;
     ensureHydrated: () => Promise<void>;
+    saveActiveCanvas: () => Promise<void>;
     createCanvas: (name: string) => Promise<PersistedCanvasRecord>;
     selectCanvas: (canvasId: string) => Promise<void>;
     renameCanvas: (canvasId: string, newName: string) => void;
@@ -86,4 +89,4 @@ export declare const useDesignStore: import("pinia").StoreDefinition<"openpencil
     exportSvgMarkup: (nodeId?: string, includeSelectionFallback?: boolean) => string;
     exportPngDataUrl: (nodeId?: string, scale?: number, includeSelectionFallback?: boolean) => Promise<string>;
     exportFigBytes: () => Promise<Uint8Array>;
-}, "ensureHydrated" | "createCanvas" | "selectCanvas" | "renameCanvas" | "togglePinCanvas" | "deleteCanvas" | "importFigFromFile" | "exportSvgMarkup" | "exportPngDataUrl" | "exportFigBytes">>;
+}, "ensureHydrated" | "saveActiveCanvas" | "createCanvas" | "selectCanvas" | "renameCanvas" | "togglePinCanvas" | "deleteCanvas" | "importFigFromFile" | "exportSvgMarkup" | "exportPngDataUrl" | "exportFigBytes">>;
