@@ -315,7 +315,7 @@ const settingsExtensions = computed<HostSettingsExtensionTab[]>(() => {
   const result: HostSettingsExtensionTab[] = []
   const seenTabIds = new Set<string>()
 
-  // 1. 动态 registerSettingsSection 注册的设置页签
+  // 动态 registerSettingsSection 注册的设置页签
   for (const entry of shellSlots.registeredSettingsSections.value) {
     seenTabIds.add(entry.tabId)
     result.push({
@@ -328,7 +328,7 @@ const settingsExtensions = computed<HostSettingsExtensionTab[]>(() => {
     })
   }
 
-  // 2. 清单静态声明了 exposes.settings 的微应用（按需懒加载）
+  // 清单静态声明了 exposes.settings 的微应用（按需懒加载）
   for (const app of enabledDynamicApps.value) {
     const settingsExpose = app.manifest.exposes.settings
     if (!settingsExpose) continue

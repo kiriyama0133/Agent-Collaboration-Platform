@@ -30,8 +30,6 @@
 ### AI 聊天中心（`remote-Chat`）
 支持 SignalR 流式对话、思考过程与工具轨迹折叠展示（`AgentTrace`）、Markdown 富文本、LaTeX/KaTeX 数学公式渲染、会话置顶与多语言切换。
 
-![AI 聊天中心](./icon/md-1.png)
-
 ### Agent 协作工作区（`remote-Agent`）
 集成本地/OPFS 文件树、Monaco 多标签代码编辑器、可拖拽分栏的多模态 AI 助手（支持 `@` 文件引用、图片粘贴、页面截图回传、文件读写工具）以及桌面端本机 Shell 终端。
 
