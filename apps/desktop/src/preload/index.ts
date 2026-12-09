@@ -55,7 +55,10 @@ const plugins: PluginsBridge = {
     ipcRenderer.invoke('agent:plugins:invoke-tool', pluginId, toolName, args, workspaceDir),
   readScript: (pluginId: string, relativePath: string): Promise<string | null> =>
     ipcRenderer.invoke('agent:plugins:read-script', pluginId, relativePath),
-  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+  resolveLocalPath: async (file: File): Promise<string | null> => {
+    const path = webUtils.getPathForFile(file)
+    return path ? path : null
+  },
 }
 
 const design: DesignStorageBridge = {
@@ -87,7 +90,10 @@ const remoteApps: RemoteAppsBridge = {
     ipcRenderer.invoke('agent:remote-apps:write-private', appId, relativePath, content),
   pickPath: (appId, options) => ipcRenderer.invoke('agent:remote-apps:pick-path', appId, options),
   openExternal: (appId, url) => ipcRenderer.invoke('agent:remote-apps:open-external', appId, url),
-  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  resolveLocalPath: async (file: File): Promise<string | null> => {
+    const path = webUtils.getPathForFile(file)
+    return path ? path : null
+  },
 }
 
 const agentBridge = {

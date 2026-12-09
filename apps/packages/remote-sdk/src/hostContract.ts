@@ -65,10 +65,33 @@ export interface RemotePickPathOptions {
 }
 
 /**
- * 受控 IPC / Node.js 桥接契约：
- * - 严禁向微应用裸露原始 `ipcRenderer`；
- * - 所有调用均受 `app.manifest.json` 的 `permissions` 白名单与 Electron 主进程路径/超时门禁保护；
- * - 重度 Node.js 业务逻辑统一通过 `invokePluginTool` 委托给 `dependencies` 中声明的 `runtime: 'node'` 插件执行。
+ * 宿主运行时能力协商。
+ *
+ * 微应用过去只能靠 `manifest.platforms` 猜自己能做什么，而 `desktop` 这一个标签底下
+ * 藏着能力完全不同的多种壳（Storage 是 OPFS 还是磁盘、有没有 shell、拖入文件能不能拿到路径）。
+ * 这里把「能力」从「平台名」里拆出来，微应用按能力分支，不再按壳的名字分支。
+ */
+export interface RemoteCapabilities {
+  /** 文件持久化后端：`opfs` 为浏览器源私有存储，`native` 为宿主磁盘 */
+  readonly storage: 'opfs' | 'native'
+  /** 是否能执行本机命令（决定 run_command / 终端面板是否存在） */
+  readonly shell: boolean
+  /**
+   * 拖入的 File 能否解析出真实本机路径。
+   * WebKitGTK 没有 Electron `webUtils` 的等价扩展，此项为 false 时调用方应降级为上传内容。
+   */
+  readonly dropPath: boolean
+  /** 原生工具插件的实现宿主；null 表示当前壳不支持原生插件 */
+  readonly nativePluginHost: 'dotnet' | null
+  /** 微应用私有存储配额（字节）；null 表示不设上限 */
+  readonly privateStorageQuota: number | null
+}
+
+/**
+ * 受控原生桥接契约：
+ * - 严禁向微应用裸露宿主进程的原始调用权；
+ * - 所有调用均受 `app.manifest.json` 的 `permissions` 白名单与宿主路径/超时门禁保护；
+ * - 重度原生业务逻辑统一通过 `invokePluginTool` 委托给 `dependencies` 中声明的 `runtime: 'native'` 插件执行。
  */
 export interface RemoteIpcBridge {
   /** 当前是否运行在具备桌面原生 IPC 能力的宿主环境（纯浏览器为 false） */
@@ -76,8 +99,8 @@ export interface RemoteIpcBridge {
   /** 检查当前微应用是否已获授权某项原生能力 */
   hasPermission(permission: RemoteAppPermission): boolean
   /**
-   * 调用 `manifest.dependencies` 中声明的 `runtime: 'node'` 工具插件（需权限 `plugin:invoke`），
-   * 由 Electron 主进程隔离执行，自带路径穿越防护与超时控制。
+   * 调用 `manifest.dependencies` 中声明的 `runtime: 'native'` 工具插件（需权限 `plugin:invoke`），
+   * 由宿主进程隔离执行，自带路径穿越防护与超时控制。
    */
   invokePluginTool(
     pluginId: string,
@@ -102,7 +125,9 @@ export interface RemoteIpcBridge {
 export interface RemoteHostContext {
   readonly appId: string
   readonly isSidebarCollapsed: Readonly<Ref<boolean>>
-  /** 受控桌面原生 / Node.js 能力桥 */
+  /** 当前壳实际具备的能力；微应用按此分支，不要按平台名猜 */
+  readonly capabilities: RemoteCapabilities
+  /** 受控桌面原生 / 原生插件能力桥 */
   readonly ipc: RemoteIpcBridge
   /** 向宿主共享容器动态注册 Vue 组件（行为由组件自行定义）；返回清理函数 */
   registerSlotComponent(slot: ShellSlotName, component: Component): () => void
@@ -179,6 +204,13 @@ export function createStandaloneHostContext(appId: string): RemoteHostContext {
   return {
     appId,
     isSidebarCollapsed,
+    capabilities: {
+      storage: 'opfs',
+      shell: false,
+      dropPath: false,
+      nativePluginHost: null,
+      privateStorageQuota: null,
+    },
     ipc,
     registerSlotComponent: () => noop,
     registerDockWidget: () => noop,

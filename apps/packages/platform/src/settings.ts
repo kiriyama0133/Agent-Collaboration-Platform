@@ -123,7 +123,12 @@ export function clampProviderConfig(input?: Partial<ProviderConfig> | null): Pro
 
 /** preload 注入的设置通道；没有它说明这个平台不保存任何本机配置 */
 export interface SettingsBridge {
-  get(): Promise<AppSettings>
-  /** patch 只带要改的分组，返回夹好范围的完整设置——前端不自己算边界 */
-  update(patch: Partial<AppSettings>): Promise<AppSettings>
+  /**
+   * 读取**已存过**的分组。宿主只负责持久化，不负责知道默认值——
+   * 返回 `Partial` 是有意的：缺的组由前端用 `DEFAULT_APP_SETTINGS` 补齐，
+   * 这样默认值和 clamp 规则只有一份（`@agent/platform/schema`），不会在宿主侧再写一遍然后漂移。
+   */
+  get(): Promise<Partial<AppSettings>>
+  /** patch 只带要改的分组；返回持久化后的快照（同样是 `Partial`，缺的组由前端补） */
+  update(patch: Partial<AppSettings>): Promise<Partial<AppSettings>>
 }

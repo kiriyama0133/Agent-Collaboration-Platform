@@ -1,6 +1,8 @@
 /**
  * 桌面端自有工具插件桥接契约（存储在主进程 SQLite `tool_plugins` 表，文件落在 userData/plugins/<id>）。
  */
+
+import type { PackageUploadPayload } from './packageDrop'
 export interface PluginToolInvokeResult {
   content: string
   change?: {
@@ -26,7 +28,7 @@ export interface InstalledToolPluginDto {
     description: string
     icon?: string
     author?: string
-    runtime: 'node' | 'browser'
+    runtime: 'native' | 'browser'
     platforms?: Array<'desktop' | 'browser'>
     appIds?: string[]
     dependencies?: Array<{
@@ -74,6 +76,14 @@ export type PluginInstallResult =
 export interface PluginsBridge {
   list(): Promise<InstalledToolPluginDto[]>
   installFromPath(sourcePath: string): Promise<PluginInstallResult>
+  /**
+   * 从渲染进程读到的内容安装：宿主没有真实路径时的唯一通路。
+   *
+   * 拖入的 `File` 在 WebView 里不带路径，而原生 drop 事件又到不了 Avalonia
+   * （WebView 是独立原生子窗口）。所以内容由页面读出来、宿主落成暂存目录，
+   * 之后与 `installFromPath` 走同一个安装器。
+   */
+  installFromUpload(payload: PackageUploadPayload): Promise<PluginInstallResult>
   uninstall(pluginId: string): Promise<boolean>
   setEnabled(pluginId: string, enabled: boolean): Promise<InstalledToolPluginDto | null>
   updateConfig(
@@ -91,6 +101,13 @@ export interface PluginsBridge {
   ): Promise<PluginToolInvokeResult>
   /** 读取已启用 browser 插件包内的脚本文件，供渲染进程动态装载 */
   readScript(pluginId: string, relativePath: string): Promise<string | null>
-  /** 通过 Electron webUtils.getPathForFile 获取拖拽文件的真实本机路径 */
-  getPathForFile(file: File): string
+  /**
+   * 把拖入的 `File` 解析为宿主可见的真实本机路径。
+   *
+   * 沙箱里的 `File` 只是内容句柄，**不携带路径**。Electron 靠 `webUtils.getPathForFile`
+   * 的私有扩展同步取回，WebKitGTK 没有等价物，因此契约必须是异步的：
+   * 宿主在原生 drop 事件里拿到 URI 后预置一张缓存，命中时立即返回；
+   * 拿不到就返回 `null`，调用方降级为「把内容写进临时目录」。
+   */
+  resolveLocalPath(file: File): Promise<string | null>
 }

@@ -30,7 +30,8 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    state.value = await transport.get()
+    // 宿主只返回存过的分组，缺的组在这里补齐：默认值与 clamp 只有 schema 一份权威
+    state.value = mergeAppSettings(DEFAULT_APP_SETTINGS, await transport.get())
     setApiBaseUrl(state.value.server?.serverUrl ?? '')
     loaded = true
   } catch (cause) {
@@ -41,20 +42,22 @@ async function load() {
 }
 
 /**
- * 保存后立刻用主进程回传的值覆盖本地：clamp 规则只维护一份，
- * 前端再算一遍迟早两边不一致。
+ * 保存后立刻用宿主回传的快照合并本地。
+ *
+ * clamp 的权威在 `@agent/platform/schema`（`mergeAppSettings`）而不是宿主：
+ * 宿主换过一次实现（Electron → Avalonia），再把同一套边界规则抄一份到 C# 里必然漂移。
  */
 async function update(patch: Partial<AppSettings>) {
   const transport = getSettingsBridge()
   if (!transport || saving.value) return
 
   const previous = state.value
-  // 先夹一遍只为让输入框不要闪出一个非法值；真正的裁决在 update 的返回值
+  // 先夹一遍只为让输入框不要闪出一个非法值；真正的裁决在下面的 mergeAppSettings
   state.value = mergeAppSettings(previous, patch)
   saving.value = true
   error.value = null
   try {
-    state.value = await transport.update(patch)
+    state.value = mergeAppSettings(state.value, await transport.update(patch))
     setApiBaseUrl(state.value.server?.serverUrl ?? '')
   } catch (cause) {
     state.value = previous

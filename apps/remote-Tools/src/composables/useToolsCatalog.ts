@@ -1,4 +1,4 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   createConversationConnection,
   fetchMcpPlugins,
@@ -11,6 +11,7 @@ import { useI18n } from '@agent/locales'
 import {
   hasDesktopBridge,
   type InstalledToolPluginDto,
+  type PackageSource,
   type PluginInstallResult,
   type PluginsBridge,
 } from '@agent/platform'
@@ -23,6 +24,13 @@ import {
 } from '@agent/tools'
 import type { DefinedToolPlugin, PluginManifest } from '@kiriyama-agent/tool-sdk'
 import { snapdomPlugin } from '@agent/tool-snapdom'
+
+/**
+ * 宿主可以从设置面板直接导入插件（不必经过本页面的拖放）。
+ * 那条路径装完之后会广播这个事件，这里收到就重新拉一次列表——
+ * 否则两个入口看到的是同一份账本的两个版本。
+ */
+const PLUGINS_CHANGED_EVENT = 'agent:plugins-changed'
 
 const MCP_STORAGE_KEY = 'agent.remote-tools.mcp-servers.v1'
 const BUILTIN_STORAGE_KEY = 'agent.remote-tools.builtin-plugins.v1'
@@ -150,7 +158,7 @@ export function useToolsCatalog() {
         platforms:
           dto.manifest.platforms && dto.manifest.platforms.length > 0
             ? dto.manifest.platforms
-            : dto.manifest.runtime === 'node'
+            : dto.manifest.runtime === 'native'
               ? ['desktop']
               : ['desktop', 'browser'],
         appIds:
@@ -312,19 +320,17 @@ export function useToolsCatalog() {
     })
   }
 
-  async function installDroppedFile(file: File): Promise<PluginInstallResult> {
+  async function installDroppedPackage(source: PackageSource): Promise<PluginInstallResult> {
     if (!pluginsBridge) {
       return { ok: false, error: t('tools.dropInstall.desktopOnly') }
     }
 
-    const sourcePath = pluginsBridge.getPathForFile(file)
-    if (!sourcePath) {
-      return { ok: false, error: t('tools.dropInstall.noPath') }
-    }
-
     installingPlugin.value = true
     try {
-      const result = await pluginsBridge.installFromPath(sourcePath)
+      const result =
+        source.kind === 'path'
+          ? await pluginsBridge.installFromPath(source.path)
+          : await pluginsBridge.installFromUpload(source.upload)
       if (result.ok) {
         await refreshDesktopPlugins()
         const installedEntry = builtinPlugins.value.find(
@@ -496,8 +502,17 @@ export function useToolsCatalog() {
     return true
   }
 
+  function handlePluginsChanged(): void {
+    void refreshDesktopPlugins()
+  }
+
   onMounted(() => {
     void refreshDesktopPlugins()
+    window.addEventListener(PLUGINS_CHANGED_EVENT, handlePluginsChanged)
+  })
+
+  onUnmounted(() => {
+    window.removeEventListener(PLUGINS_CHANGED_EVENT, handlePluginsChanged)
   })
 
   return {
@@ -510,7 +525,7 @@ export function useToolsCatalog() {
     availablePlugins: filteredAvailablePlugins,
     refreshDesktopPlugins,
     refreshBackendPlugins,
-    installDroppedFile,
+    installDroppedPackage,
     saveBuiltinPlugin,
     toggleBuiltinPlugin,
     uninstallBuiltinPlugin,

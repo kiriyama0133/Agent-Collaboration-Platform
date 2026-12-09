@@ -96,6 +96,8 @@ dist/
 .dist/
 build/
 out/
+# Avalonia 外壳的界面产物：由 `pnpm build:desktop` 从前端 dist 同步而来
+apps/desktop-avalonia/wwwroot/
 .turbo/
 .next/
 .nuxt/

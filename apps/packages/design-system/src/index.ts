@@ -15,7 +15,6 @@ export {
 } from './components/ui/file-tree'
 export { SplitPane, type SplitterOrientation, type SplitterPanel } from './components/ui/splitter'
 export { Tabs, type TabItem } from './components/ui/tabs'
-export { TitleBar } from './components/ui/title-bar'
 export { VirtualList } from './components/ui/virtual-list'
 export { Toaster, toaster } from './components/ui/toast'
 export { SearchInput } from './components/ui/search-input'

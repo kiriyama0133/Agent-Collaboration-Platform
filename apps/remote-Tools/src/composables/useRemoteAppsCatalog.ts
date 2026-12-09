@@ -3,6 +3,7 @@ import { toaster } from '@agent/design-system'
 import {
   hasDesktopBridge,
   type InstalledRemoteAppDto,
+  type PackageSource,
   type RemoteAppInstallResult,
   type RemoteAppRegistryItemDto,
   type RemoteAppsBridge,
@@ -77,15 +78,15 @@ export function useRemoteAppsCatalog(
     }
   }
 
-  async function installDroppedRemoteApp(file: File): Promise<RemoteAppInstallResult> {
+  async function installDroppedRemoteApp(source: PackageSource): Promise<RemoteAppInstallResult> {
     if (!remoteAppsBridge) {
       return { ok: false, error: '动态微应用安装仅支持桌面端。' }
     }
-    const sourcePath = remoteAppsBridge.getPathForFile(file)
-    if (!sourcePath) {
-      return { ok: false, error: '未获取到拖入文件的本地路径。' }
-    }
-    const result = await remoteAppsBridge.installFromPath(sourcePath)
+
+    const result =
+      source.kind === 'path'
+        ? await remoteAppsBridge.installFromPath(source.path)
+        : await remoteAppsBridge.installFromUpload(source.upload)
     if (result.ok) {
       await refreshRemoteApps()
       notifyHostRemoteAppsChanged()

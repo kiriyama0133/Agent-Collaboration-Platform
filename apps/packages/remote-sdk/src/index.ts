@@ -21,6 +21,7 @@ export {
   REMOTE_HOST_CONTEXT_KEY,
   useRemoteHost,
   useRequiredRemoteHost,
+  type RemoteCapabilities,
   type RemoteDockWidget,
   type RemoteHostContext,
   type RemoteIpcBridge,

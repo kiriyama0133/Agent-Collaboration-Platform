@@ -73,19 +73,23 @@ dotnet run --project packages/MafService/MafService/src/WebApi
 
 ### 3. 启动前端 / 桌面端
 ```bash
-# 仅启动 Web 微前端（host-app + remote-Chat + remote-Agent + remote-Tools）
+# 仅启动 Web 微前端（host-app + remote-Tools 的 dev server）
 pnpm dev
 
-# 同时启动全部微前端 + Electron 桌面壳
+# 构建前端产物并启动 Avalonia 桌面外壳（产物 → wwwroot → 本地静态服务）
 pnpm dev:desktop
 ```
+
+桌面端不是「外壳连 dev server」的模式：`pnpm dev:desktop` 先跑
+`vite build --mode desktop`，把产物同步到 `apps/desktop-avalonia/wwwroot`，
+外壳再以本地 http origin 把它提供给 WebView。开发期调试界面请用 `pnpm dev` 在浏览器里改。
 
 ### 4. 常用命令
 ```bash
 pnpm run lint           # Oxlint 全量静态检查（0 warning 门禁）
 pnpm run typecheck:fe   # 前端全部工作区 TypeScript / vue-tsc 类型检查
 pnpm run build:fe       # 构建 Web 生产产物
-pnpm run build:desktop  # 构建桌面端同源前端产物
+pnpm run build:desktop  # 构建桌面端产物并同步到 Avalonia 的 wwwroot（不启动外壳）
 pnpm run new:service    # 脚手架：新增后端微服务
 ```
 

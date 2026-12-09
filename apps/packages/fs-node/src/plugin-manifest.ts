@@ -75,7 +75,7 @@ export const FS_NODE_MANIFEST_META = {
     'Desktop Node.js local filesystem plugin (list, read, write, edit, mkdir, delete) confined safely inside the active project workspace.',
   icon: 'icon.svg',
   author: 'Kiriyama Agent',
-  runtime: 'node' as const,
+  runtime: 'native' as const,
   platforms: ['desktop'] as PluginManifest['platforms'],
   appIds: ['remote-agent'] as PluginManifest['appIds'],
   dependencies: [FS_CORE_DEPENDENCY] as PluginManifest['dependencies'],

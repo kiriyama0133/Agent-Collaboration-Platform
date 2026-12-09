@@ -7,9 +7,9 @@ import {
   h,
   ref,
 } from 'vue'
-import { Badge, Button, Skeleton, TitleBar, Toaster } from '@agent/design-system'
+import { Badge, Button, Skeleton, Toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { hasDesktopBridge, type DesktopWindowControls, type InstalledRemoteAppDto } from '@agent/platform'
+import type { InstalledRemoteAppDto } from '@agent/platform'
 import { resolveRemoteNavLabel, type DockRegion, type RemoteHostContext } from '@kiriyama-agent/remote-sdk'
 import {
   MessageSquare,
@@ -188,13 +188,6 @@ const navItems = computed<ResolvedNavItem[]>(() => {
 
 const primaryNavItems = computed(() => navItems.value.filter((item) => item.section !== 'bottom'))
 const bottomNavItems = computed(() => navItems.value.filter((item) => item.section === 'bottom'))
-
-/**
- * 桌面壳用无边框窗口，标题栏由前端自绘；浏览器里没有这个通道，整条栏不渲染。
- */
-const windowControls: DesktopWindowControls | undefined = hasDesktopBridge()
-  ? (window as { agentBridge?: { window?: DesktopWindowControls } }).agentBridge?.window
-  : undefined
 
 const activeSidebarLoader = computed<(() => Promise<{ default: Component }>) | undefined>(() => {
   const dynamic = activeDynamicApp.value
@@ -443,13 +436,6 @@ const activeNavLabel = computed(
 
 <template>
   <div class="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
-    <TitleBar
-      v-if="windowControls"
-      :controls="windowControls"
-      title="Agent Workspace"
-      icon="/favicon.ico"
-    />
-
     <!-- 顶部固定高度扩展菜单栏（h-7 / 28px，与底部状态栏等高，支持微应用常驻或激活期组件挂载） -->
     <header
       v-if="hasTopDockBar"

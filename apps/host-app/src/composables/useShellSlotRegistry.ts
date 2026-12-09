@@ -1,6 +1,7 @@
 import { computed, reactive, shallowRef, type Component, type Ref } from 'vue'
 import { toaster } from '@agent/design-system'
 import {
+  detectRuntime,
   hasDesktopBridge,
   type InstalledRemoteAppDto,
   type PluginsBridge,
@@ -10,6 +11,7 @@ import {
   disposeRemoteStores,
   type DockRegion,
   type RemoteAppPermission,
+  type RemoteCapabilities,
   type RemoteDockWidget,
   type RemoteHostContext,
   type RemoteIpcBridge,
@@ -51,6 +53,38 @@ function getDesktopBridges(): { remoteApps?: RemoteAppsBridge; plugins?: Plugins
     window as { agentBridge?: { remoteApps?: RemoteAppsBridge; plugins?: PluginsBridge } }
   ).agentBridge
   return bridge ?? {}
+}
+
+/**
+ * 把 `@agent/platform` 的运行时判定转成微应用可见的能力集。
+ *
+ * 这两套类型刻意不合并：`RuntimeCapabilities` 描述「前端该怎么表现」（要不要刷新按钮、
+ * 工作区怎么导出），`RemoteCapabilities` 描述「微应用被允许做什么」，后者是受控契约，
+ * 不能跟着前者的字段增删漂移。
+ *
+ * `nativePluginHost` 优先读宿主自述的 `hostInfo`，没有才回落推断——因为「有桌面桥」
+ * 不必然意味着「这个壳能跑原生插件」。
+ */
+function detectRemoteCapabilities(): RemoteCapabilities {
+  const info = detectRuntime()
+  const bridge = (
+    window as {
+      agentBridge?: {
+        resolveLocalPath?: unknown
+        hostInfo?: { nativePluginHost?: 'dotnet' | null }
+      }
+    }
+  ).agentBridge
+
+  const declared = bridge?.hostInfo?.nativePluginHost
+
+  return {
+    storage: info.capabilities.storage,
+    shell: info.capabilities.shell,
+    dropPath: typeof bridge?.resolveLocalPath === 'function',
+    nativePluginHost: declared ?? (hasDesktopBridge() ? 'dotnet' : null),
+    privateStorageQuota: null,
+  }
 }
 
 export function useShellSlotRegistry(options: HostShellBridgeOptions) {
@@ -130,6 +164,7 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
     const context: RemoteHostContext = {
       appId,
       isSidebarCollapsed: options.isSidebarCollapsed,
+      capabilities: detectRemoteCapabilities(),
       ipc: buildIpcBridge(appId),
       registerSlotComponent(slot, component) {
         const state = ensureState(appId)

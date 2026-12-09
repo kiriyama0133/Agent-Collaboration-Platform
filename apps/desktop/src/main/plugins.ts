@@ -293,8 +293,8 @@ export function createPluginManager(db: AppDatabase): PluginManager {
       }
 
       const dto = toDto(existing)
-      if (dto.manifest.runtime !== 'node') {
-        throw new Error(`插件 "${pluginId}" 运行时为 "${dto.manifest.runtime}"，不能在主进程 Node 侧执行`)
+      if (dto.manifest.runtime !== 'native') {
+        throw new Error(`插件 "${pluginId}" 运行时为 "${dto.manifest.runtime}"，不能在主进程原生侧执行`)
       }
 
       const allowedPlatforms = dto.manifest.platforms ?? ['desktop', 'browser']
@@ -441,12 +441,12 @@ async function resolvePluginSourceDir(scanRoot: string): Promise<string | null> 
 }
 
 async function validateToolFiles(pluginDir: string, manifest: PluginManifest): Promise<string | null> {
-  if (manifest.runtime !== 'node') return null
+  if (manifest.runtime !== 'native') return null
 
   const checks: Array<{ name: string; file: string; resolvedFile: string }> = []
   for (const tool of manifest.tools) {
     if (!tool.file) {
-      return `Node 插件工具「${tool.name}」缺少必填字段 file（如 tools/index.cjs）。`
+      return `原生插件工具「${tool.name}」缺少必填字段 file（如 tools/index.cjs）。`
     }
     const resolvedFile = resolve(pluginDir, tool.file)
     if (!isPathInside(pluginDir, resolvedFile)) {

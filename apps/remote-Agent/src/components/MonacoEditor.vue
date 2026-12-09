@@ -1,6 +1,32 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as monaco from 'monaco-editor'
+import * as monaco from 'monaco-editor/editor'
+
+// 语言服务：补全 / 诊断 / 格式化
+import 'monaco-editor/language/json/monaco.contribution'
+import 'monaco-editor/language/css/monaco.contribution'
+import 'monaco-editor/language/html/monaco.contribution'
+import 'monaco-editor/language/typescript/monaco.contribution'
+
+// 语言注册 + 语法高亮
+import 'monaco-editor/languages/definitions/typescript/register'
+import 'monaco-editor/languages/definitions/javascript/register'
+import 'monaco-editor/languages/definitions/css/register'
+import 'monaco-editor/languages/definitions/html/register'
+import 'monaco-editor/languages/definitions/markdown/register'
+import 'monaco-editor/languages/definitions/scss/register'
+import 'monaco-editor/languages/definitions/less/register'
+import 'monaco-editor/languages/definitions/shell/register'
+import 'monaco-editor/languages/definitions/python/register'
+import 'monaco-editor/languages/definitions/csharp/register'
+import 'monaco-editor/languages/definitions/go/register'
+import 'monaco-editor/languages/definitions/rust/register'
+import 'monaco-editor/languages/definitions/java/register'
+import 'monaco-editor/languages/definitions/ini/register'
+import 'monaco-editor/languages/definitions/xml/register'
+import 'monaco-editor/languages/definitions/yaml/register'
+import 'monaco-editor/languages/definitions/sql/register'
+
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 import jsonWorker from 'monaco-editor/language/json/json.worker?worker'
 import cssWorker from 'monaco-editor/language/css/css.worker?worker'

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Contoso.Tools</RootNamespace>
+    <AssemblyName>Contoso.Tools</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Kiriyama.Agent.NativeToolSdk/Kiriyama.Agent.NativeToolSdk.csproj" />
+  </ItemGroup>
+
+</Project>

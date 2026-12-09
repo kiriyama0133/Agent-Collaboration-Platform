@@ -6,6 +6,13 @@
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" href="/icon.png" />
     <link rel="apple-touch-icon" href="/icon.png" />
+    <!--
+      必须排在所有 module script 之前：`@agent/platform` 的 detectRuntime() 会缓存
+      第一次判定的结果，而它只看 window.agentBridge 在不在。晚一步注入，
+      整个前端就会永久判定成「纯 Web」，磁盘能力全部退化成 OPFS。
+      在浏览器里直接打开时它会立刻返回（没有 invokeCSharpAction）。
+    -->
+    <script src="/host-bridge.js"></script>
     <title>Agent Collaboration Platform - Host App</title>
   </head>
   <body>
