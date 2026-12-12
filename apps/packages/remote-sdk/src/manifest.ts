@@ -22,7 +22,7 @@ export type RemoteAppNavSection = z.infer<typeof remoteAppNavSectionSchema>
  * 严禁向微应用裸露原始 ipcRenderer，所有原生能力必须在此显式声明并经宿主审批/门禁放行。
  */
 export const remoteAppPermissionSchema = z.enum([
-  /** 调用 manifest.dependencies 中声明的 runtime='native' 插件工具（经宿主进程隔离执行） */
+  /** 调用 manifest.dependencies 中声明的 runtime='node' 插件工具（经主进程隔离执行） */
   'plugin:invoke',
   /** 读写微应用专属私有目录 <userData>/app-data/<appId>/ */
   'storage:private',

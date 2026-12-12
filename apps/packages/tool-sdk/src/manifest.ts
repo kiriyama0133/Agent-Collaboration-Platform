@@ -1,16 +1,6 @@
 import { z } from 'zod'
 
-/**
- * 插件执行侧——描述「工具在哪里执行」，不描述「用什么语言写」。
- *
- * - `native`：由宿主进程原生执行。宿主是哪一种壳由壳自己决定（Avalonia 用 .NET ALC，
- *   历史上的 Electron 用 Node 子进程），插件作者只声明“我要宿主的权限”，不声明实现技术。
- * - `browser`：在 WebView / 浏览器运行时里执行，只能碰 DOM 与页面可见的能力。
- *
- * 之所以不再叫 `node`：这个名字把实现技术焊进了契约，换一次壳就要改一次枚举，
- * 而 `context.ts` 里本来就是按执行侧分叉的（`workspaceDir` 给 native 侧、`getRootElement` 给 browser 侧）。
- */
-export const pluginRuntimeSchema = z.enum(['native', 'browser'])
+export const pluginRuntimeSchema = z.enum(['node', 'browser'])
 export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>
 
 /** 允许运行该插件/工具的宿主平台：desktop（Electron/Avalonia 等桌面壳）或 browser（纯 Web） */
@@ -41,7 +31,8 @@ export const pluginToolEntrySchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().trim().min(1),
   /** Node 插件必填：单文件 esbuild bundle 后的脚本相对路径，如 tools/scrape.cjs */
-  file: z.string().trim().min(1).optional(),  /** 可选：单工具级平台约束（缺省继承插件级 platforms） */
+  file: z.string().trim().min(1).optional(),
+  /** 可选：单工具级平台约束（缺省继承插件级 platforms） */
   platforms: z.array(pluginPlatformSchema).min(1).optional(),
   /** 可选：单工具级客户端/微前端 ID 分流约束（缺省继承插件级 appIds；'*' 表示全客户端） */
   appIds: z.array(pluginAppIdSchema).min(1).optional(),
@@ -105,8 +96,8 @@ export const pluginManifestSchema = z
     description: z.string().trim().min(1),
     icon: z.string().optional(),
     author: z.string().optional(),
-    /** native: 由宿主进程原生隔离执行；browser: 在渲染进程直接访问 DOM 执行 */
-    runtime: pluginRuntimeSchema.default('native'),
+    /** node: 打包为 tools/*.cjs 在宿主 Node/主进程隔离执行；browser: 在渲染进程直接访问 DOM 执行 */
+    runtime: pluginRuntimeSchema.default('node'),
     /** 支持的宿主平台：['desktop'] / ['browser'] / ['desktop', 'browser'] */
     platforms: z.array(pluginPlatformSchema).min(1).default(['desktop', 'browser']),
     /** 允许注入的目标微前端客户端 ID 列表（默认 ['*'] 表示全客户端通用） */

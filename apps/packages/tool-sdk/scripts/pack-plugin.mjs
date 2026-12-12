@@ -7,7 +7,7 @@
  *   <out>/<folderName>/
  *   ├── manifest.json       # 通过 pluginManifestSchema 严格校验的清单
  *   ├── icon.svg            # 可选：manifest.icon 指定的图标文件
- *   ├── tools/index.cjs     # runtime="native" 时：esbuild 单文件 CJS bundle
+ *   ├── tools/index.cjs     # runtime="node" 时：esbuild 单文件 CJS bundle
  *   ├── index.js            # runtime="browser" 时：esbuild 单文件 ESM bundle
  *   ├── skills/...          # 可选：manifest.skills[].file 声明的 Markdown 技能文档
  *   └── README.md           # 可选
@@ -168,19 +168,18 @@ async function main() {
   }
 
   const rawManifest = plugin.manifest
-  // 契约轴是「在哪执行」，esbuild 的 platform/format 是「怎么构建」——两者不要混用一个变量名
-  const runtime = rawManifest.runtime === 'browser' ? 'browser' : 'native'
+  const runtime = rawManifest.runtime === 'browser' ? 'browser' : 'node'
   const platforms =
     Array.isArray(rawManifest.platforms) && rawManifest.platforms.length > 0
       ? rawManifest.platforms
-      : runtime === 'native'
+      : runtime === 'node'
         ? ['desktop']
         : ['desktop', 'browser']
   const appIds =
     Array.isArray(rawManifest.appIds) && rawManifest.appIds.length > 0 ? rawManifest.appIds : ['*']
 
-  if (runtime === 'native' && !platforms.includes('desktop')) {
-    console.error(`[tool-sdk] 契约错误: runtime="native" 插件必须包含 "desktop" 平台。`)
+  if (runtime === 'node' && !platforms.includes('desktop')) {
+    console.error(`[tool-sdk] 契约错误: runtime="node" 插件必须包含 "desktop" 平台。`)
     process.exit(1)
   }
 
@@ -191,18 +190,16 @@ async function main() {
   await mkdir(pluginOutDir, { recursive: true })
 
   // 2. 按 runtime 打包运行时脚本
-  //    native 侧仍产出 CJS，是因为宿主原生侧的加载器目前吃 CJS；换 NuGet 插件通道后这段会改成
-  //    「只校验产物、不负责打包」——CJS 是过渡期的产物格式，不是契约的一部分。
-  const entryBundleRel = runtime === 'native' ? 'tools/index.cjs' : 'index.js'
+  const entryBundleRel = runtime === 'node' ? 'tools/index.cjs' : 'index.js'
   const entryBundleAbs = join(pluginOutDir, entryBundleRel)
   await mkdir(dirname(entryBundleAbs), { recursive: true })
 
   await build({
     entryPoints: [entryPath],
     bundle: true,
-    platform: runtime === 'native' ? 'node' : 'browser',
-    format: runtime === 'native' ? 'cjs' : 'esm',
-    target: runtime === 'native' ? 'node20' : 'esnext',
+    platform: runtime === 'node' ? 'node' : 'browser',
+    format: runtime === 'node' ? 'cjs' : 'esm',
+    target: runtime === 'node' ? 'node20' : 'esnext',
     outfile: entryBundleAbs,
     minify: false,
     sourcemap: false,

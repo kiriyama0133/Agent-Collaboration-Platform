@@ -32,7 +32,7 @@ interface InstalledPluginRecord {
     guid?: string
     name: string
     version?: string
-    runtime: 'native' | 'browser'
+    runtime: 'node' | 'browser'
     platforms?: readonly ToolPlatform[]
     appIds?: readonly ToolAppScope[]
     dependencies?: readonly InstalledPluginDependency[]
@@ -121,7 +121,7 @@ async function loadBrowserPluginTools(
 
 /**
  * 动态装载所有已安装且启用的自有插件到全局单例 `toolRegistry`：
- * - `runtime: 'native'` 插件通过 `agentBridge.plugins.invokeTool` 交给宿主原生侧真正执行；
+ * - `runtime: 'node'` 插件通过 `agentBridge.plugins.invokeTool` 在主进程真正执行 `tools/*.cjs`；
  * - `runtime: 'browser'` 插件在渲染进程动态装载执行；
  * - 严格继承插件级与单工具级的 `platforms`（desktop/browser）与 `appIds`（微前端客户端分流）；
  * - 卸载或禁用插件时立即注销对应 provider，实现热插拔扩展。
@@ -178,7 +178,7 @@ export async function syncInstalledPluginsToRegistry(
     const providerId = `${PROVIDER_PREFIX}${plugin.id}`
 
     let tools: AgentTool[] = []
-    if (plugin.manifest.runtime === 'native' && bridge.invokeTool) {
+    if (plugin.manifest.runtime === 'node' && bridge.invokeTool) {
       const invoke = bridge.invokeTool
       tools = plugin.manifest.tools.map((entry) => ({
         definition: {

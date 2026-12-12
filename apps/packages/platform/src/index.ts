@@ -10,23 +10,6 @@ export {
   type ShellLimits,
 } from './shell'
 export {
-  canPickDirectory,
-  captureDrop,
-  describeDrop,
-  fileUriToPath,
-  logToHost,
-  PACKAGE_UPLOAD_MAX_BYTES,
-  PACKAGE_UPLOAD_MAX_ENTRIES,
-  pickDirectory,
-  readDroppedPackage,
-  type CapturedDrop,
-  type DroppedPackageFailure,
-  type DroppedPackageResult,
-  type PackageSource,
-  type PackageUploadEntry,
-  type PackageUploadPayload,
-} from './packageDrop'
-export {
   AGENT_LIMITS_BOUNDS,
   clampAgentLimits,
   clampAppSettings,

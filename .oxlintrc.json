@@ -29,25 +29,11 @@
   ],
   "rules": {
     "no-debugger": "error",
-    "no-console": [
-      "warn",
-      {
-        "allow": [
-          "warn",
-          "error",
-          "info"
-        ]
-      }
-    ],
+    "no-console": ["warn", { "allow": ["warn", "error", "info"] }],
     "no-var": "error",
     "prefer-const": "error",
-    "eqeqeq": [
-      "error",
-      "always",
-      {
-        "null": "ignore"
-      }
-    ],
+    "eqeqeq": ["error", "always", { "null": "ignore" }],
+
     "typescript/no-explicit-any": "warn",
     "typescript/consistent-type-imports": [
       "error",
@@ -58,6 +44,7 @@
     ],
     "typescript/no-import-type-side-effects": "error",
     "typescript/no-require-imports": "error",
+
     "import/no-unassigned-import": "off",
     "import/no-duplicates": "error",
     "import/no-self-import": "error",
@@ -65,9 +52,11 @@
     "import/no-commonjs": "error",
     "import/no-amd": "error",
     "import/first": "error",
+
     "promise/param-names": "error",
     "promise/no-new-statics": "error",
     "promise/no-return-in-finally": "error",
+
     "vue/no-async-in-computed-properties": "error",
     "vue/no-side-effects-in-computed-properties": "error",
     "vue/no-arrow-functions-in-watch": "error",
@@ -80,58 +69,31 @@
     "vue/valid-define-emits": "error",
     "vue/valid-define-props": "error",
     "vue/valid-define-options": "error",
-    "vue/define-emits-declaration": [
-      "error",
-      "type-based"
-    ],
-    "vue/define-props-declaration": [
-      "error",
-      "type-based"
-    ],
+    "vue/define-emits-declaration": ["error", "type-based"],
+    "vue/define-props-declaration": ["error", "type-based"],
     "vue/no-import-compiler-macros": "error",
     "vue/no-required-prop-with-default": "warn",
+
     "no-restricted-imports": [
       "error",
       {
         "patterns": [
           {
-            "group": [
-              "**/apps/host-app/**",
-              "**/host-app/src/**"
-            ],
+            "group": ["**/apps/host-app/**", "**/host-app/src/**"],
             "message": "【微前端隔离规范】严禁跨应用直接通过相对/绝对路径导入 host-app 源码。请通过 @agent/design-system 或 @agent/contracts 共享。"
           },
           {
-            "group": [
-              "**/apps/remote-Chat/**",
-              "**/remote-Chat/src/**"
-            ],
+            "group": ["**/apps/remote-Chat/**", "**/remote-Chat/src/**"],
             "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Chat 子应用源码。宿主应用必须通过 @module-federation/vite 远程模块 (remote_chat/*) 加载。"
           },
           {
-            "group": [
-              "**/apps/remote-Agent/**",
-              "**/remote-Agent/src/**"
-            ],
+            "group": ["**/apps/remote-Agent/**", "**/remote-Agent/src/**"],
             "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Agent 子应用源码。宿主应用必须通过 @module-federation/vite 远程模块 (remote_agent/*) 加载。"
           },
           {
-            "group": [
-              "**/apps/remote-Tools/**",
-              "**/remote-Tools/src/**"
-            ],
+            "group": ["**/apps/remote-Tools/**", "**/remote-Tools/src/**"],
             "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Tools 子应用源码。宿主应用必须通过 @module-federation/vite 远程模块 (remote_tools/*) 加载。"
           }
-        ]
-      }
-    ],
-    "no-underscore-dangle": [
-      "warn",
-      {
-        "allow": [
-          "__hostBridgeResolve",
-          "__hostBridgeEmit",
-          "__hostProbe"
         ]
       }
     ]
@@ -221,31 +183,19 @@
             ],
             "patterns": [
               {
-                "group": [
-                  "**/apps/host-app/**",
-                  "**/host-app/src/**"
-                ],
+                "group": ["**/apps/host-app/**", "**/host-app/src/**"],
                 "message": "【微前端隔离规范】严禁跨应用直接导入 host-app 源码。"
               },
               {
-                "group": [
-                  "**/apps/remote-Chat/**",
-                  "**/remote-Chat/src/**"
-                ],
+                "group": ["**/apps/remote-Chat/**", "**/remote-Chat/src/**"],
                 "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Chat 子应用源码。请使用 Module Federation (remote_chat/*)。"
               },
               {
-                "group": [
-                  "**/apps/remote-Agent/**",
-                  "**/remote-Agent/src/**"
-                ],
+                "group": ["**/apps/remote-Agent/**", "**/remote-Agent/src/**"],
                 "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Agent 子应用源码。请使用 Module Federation (remote_agent/*)。"
               },
               {
-                "group": [
-                  "**/apps/remote-Tools/**",
-                  "**/remote-Tools/src/**"
-                ],
+                "group": ["**/apps/remote-Tools/**", "**/remote-Tools/src/**"],
                 "message": "【微前端隔离规范】严禁直接通过文件路径导入 remote-Tools 子应用源码。请使用 Module Federation (remote_tools/*)。"
               }
             ]
@@ -301,18 +251,13 @@
       }
     },
     {
-      "files": [
-        "apps/remote-Agent/src/**/*.ts",
-        "apps/remote-Agent/src/**/*.vue"
-      ],
+      "files": ["apps/remote-Agent/src/**/*.ts", "apps/remote-Agent/src/**/*.vue"],
       "rules": {
         "import/default": "off"
       }
     },
     {
-      "files": [
-        "**/*.d.ts"
-      ],
+      "files": ["**/*.d.ts"],
       "rules": {
         "typescript/no-explicit-any": "off",
         "import/no-duplicates": "off"

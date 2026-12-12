@@ -4,8 +4,6 @@
  * 由 `web-server.ts` Overlay 静态路由按 `/remotes/<id>/*` 同源提供）。
  */
 
-import type { PackageUploadPayload } from './packageDrop'
-
 export type RemoteAppPlatformTag = 'desktop' | 'browser'
 
 export type RemoteAppPermissionTag =
@@ -97,8 +95,6 @@ export interface RemoteAppRegistryItemDto {
 export interface RemoteAppsBridge {
   list(): Promise<InstalledRemoteAppDto[]>
   installFromPath(sourcePath: string): Promise<RemoteAppInstallResult>
-  /** 同 `PluginsBridge.installFromUpload`：页面读内容、宿主落盘后再走安装器 */
-  installFromUpload(payload: PackageUploadPayload): Promise<RemoteAppInstallResult>
   installFromUrl(downloadUrl: string, expectedSha256?: string): Promise<RemoteAppInstallResult>
   rollback(appId: string): Promise<RemoteAppInstallResult>
   setEnabled(appId: string, enabled: boolean): Promise<InstalledRemoteAppDto | null>
@@ -115,6 +111,6 @@ export interface RemoteAppsBridge {
   ): Promise<string | null>
   /** 受控外链打开（需 'shell:open-external'） */
   openExternal(appId: string, url: string): Promise<void>
-  /** 把拖入的 `File` 解析为真实本机路径；宿主拿不到路径时返回 null */
-  resolveLocalPath(file: File): Promise<string | null>
+  /** 获取 Electron 拖入 File 对象的本地磁盘路径 */
+  getPathForFile(file: File): string
 }

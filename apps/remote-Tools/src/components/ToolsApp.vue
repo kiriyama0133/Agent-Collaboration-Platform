@@ -16,23 +16,13 @@ import {
 import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
 import type { McpPluginDescriptorDto } from '@agent/api-client'
-import {
-  canPickDirectory,
-  captureDrop,
-  describeDrop,
-  logToHost,
-  pickDirectory,
-  readDroppedPackage,
-  type InstalledRemoteAppDto,
-  type PackageSource,
-} from '@agent/platform'
+import type { InstalledRemoteAppDto } from '@agent/platform'
 import type { McpServerRecord } from '@agent/tools'
 import {
   AlertCircle,
   BookOpen,
   Blocks,
   Download,
-  FolderOpen,
   PackagePlus,
   Plug,
   Plus,
@@ -64,9 +54,6 @@ const dragDepth = ref(0)
 const isDraggingOver = computed(() => dragDepth.value > 0)
 const installErrorOpen = ref(false)
 const installErrorMessage = ref('')
-const pickingFolder = ref(false)
-/** 拖放之外的目录选择入口：宿主没暴露就不渲染按钮 */
-const canPickFolder = canPickDirectory()
 
 // 卸载/移除确认弹窗状态
 type PendingRemoveTarget =
@@ -92,7 +79,7 @@ const {
   installedMcp,
   availablePlugins,
   refreshBackendPlugins,
-  installDroppedPackage,
+  installDroppedFile,
   saveBuiltinPlugin,
   toggleBuiltinPlugin,
   uninstallBuiltinPlugin,
@@ -261,16 +248,10 @@ async function confirmRemove() {
   }
 }
 
-/**
- * 判断是不是「拖了文件/文件夹进来」。
- *
- * 不能只认 `Files`：GTK 的文件管理器拖拽有时只报 `text/uri-list`（带绝对路径的那一种），
- * 只认前者会让遮罩不出现——用户以为窗口没在听，实际是没提示。
- */
 function hasFilePayload(event: DragEvent): boolean {
   const types = event.dataTransfer?.types
   if (!types) return false
-  return types.includes('Files') || types.includes('text/uri-list')
+  return Array.from(types).includes('Files')
 }
 
 function handleDragEnter(event: DragEvent) {
@@ -292,48 +273,24 @@ function handleDragLeave(event: DragEvent) {
 
 async function handleDrop(event: DragEvent) {
   dragDepth.value = 0
+  const file = event.dataTransfer?.files?.[0]
+  if (!file) return
 
-  // 必须先同步抓取：DataTransfer 在 drop 回调返回后即失效
-  const captured = captureDrop(event.dataTransfer)
-  if (!captured) {
-    const types = event.dataTransfer ? Array.from(event.dataTransfer.types).join(',') : 'none'
-    logToHost('warn', 'drop-empty', `types=${types}`)
-    return
-  }
-
-  // WebView 里没有控制台，这一行是事后唯一能问出「WebView 到底给了什么」的东西
-  logToHost('info', 'drop', describeDrop(captured))
-
-  const resolved = await readDroppedPackage(captured)
-  if (!resolved.ok) {
-    logToHost('warn', 'drop-unresolved', resolved.error)
-    showInstallError(resolved.error)
-    return
-  }
-
-  await installPackageSource(resolved.source)
-}
-
-/**
- * 安装源分流。
- *
- * 「扩展微应用」页签下先按微应用装；其余情况先按工具插件装，失败信息里提到
- * manifest.json 说明这其实是微应用包，再自动改道——用户不该为了拖一个包专门切页签。
- */
-async function installPackageSource(source: PackageSource): Promise<void> {
+  // 若用户在「扩展微应用」页签拖入，优先按微应用安装；否则先按工具插件尝试，未找到 manifest.json 自动回退微应用安装
   if (activeTab.value === 'apps') {
-    const appResult = await installDroppedRemoteApp(source)
+    const appResult = await installDroppedRemoteApp(file)
     if (appResult.ok) {
       toaster.success({
         title: `已安装扩展微应用「${appResult.app.manifest.name}」v${appResult.app.activeVersion}`,
       })
       return
     }
-    showInstallError(appResult.error)
+    installErrorMessage.value = appResult.error
+    installErrorOpen.value = true
     return
   }
 
-  const result = await installDroppedPackage(source)
+  const result = await installDroppedFile(file)
   if (result.ok) {
     activeTab.value = 'builtin'
     toaster.success({
@@ -347,8 +304,9 @@ async function installPackageSource(source: PackageSource): Promise<void> {
     return
   }
 
+  // 智能识别：若是含 app.manifest.json 的扩展微应用包，自动走微应用安装通道
   if (result.error.includes('manifest.json')) {
-    const appResult = await installDroppedRemoteApp(source)
+    const appResult = await installDroppedRemoteApp(file)
     if (appResult.ok) {
       activeTab.value = 'apps'
       toaster.success({
@@ -358,27 +316,8 @@ async function installPackageSource(source: PackageSource): Promise<void> {
     }
   }
 
-  showInstallError(result.error)
-}
-
-function showInstallError(message: string): void {
-  installErrorMessage.value = message
+  installErrorMessage.value = result.error
   installErrorOpen.value = true
-}
-
-/** 拖放的替代入口：直接让用户指一个安装包文件夹（也是超大包唯一可行的本机路径）。 */
-async function handlePickInstallFolder(): Promise<void> {
-  if (pickingFolder.value) return
-
-  pickingFolder.value = true
-  try {
-    const folder = await pickDirectory('选择插件安装包文件夹')
-    if (!folder) return
-
-    await installPackageSource({ kind: 'path', path: folder })
-  } finally {
-    pickingFolder.value = false
-  }
 }
 
 async function openRemoteReadme(app: InstalledRemoteAppDto) {
@@ -466,17 +405,6 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
       </div>
 
       <div class="flex items-center gap-2">
-        <Button
-          v-if="canPickFolder && activeTab !== 'mcp'"
-          variant="outline"
-          size="sm"
-          :disabled="pickingFolder"
-          @click="handlePickInstallFolder"
-        >
-          <FolderOpen class="size-3.5" />
-          选择文件夹安装
-        </Button>
-
         <SearchInput
           v-model="searchQuery"
           :placeholder="t('tools.searchPlaceholder')"
