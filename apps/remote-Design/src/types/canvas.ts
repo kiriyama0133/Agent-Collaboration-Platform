@@ -97,17 +97,6 @@ export interface SemanticTokenPaletteDto {
   tokens: Array<{ token: string; cssVar: string; hex: string; category: 'neutral' | 'brand' | 'status'; description: string }>
 }
 
-export interface DesignCanvasInstance {
-  id: string
-  name: string
-  width: number
-  height: number
-  background: string
-  nodes: DesignNode[]
-  createdAt: number
-  updatedAt: number
-}
-
 export interface OpenPencilPageSummary {
   id: string
   name: string

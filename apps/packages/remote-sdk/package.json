@@ -23,6 +23,7 @@
   "dependencies": {
     "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
+    "@agent/platform": "workspace:*",
     "@kiriyama-agent/tool-sdk": "workspace:*",
     "esbuild": "^0.25.12",
     "zod": "^4.6.7"

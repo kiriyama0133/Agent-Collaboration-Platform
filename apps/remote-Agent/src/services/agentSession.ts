@@ -147,10 +147,6 @@ export function setProject(id: string | undefined): void {
   void connectionPromise?.then((connection) => syncTools(connection)).catch(() => undefined)
 }
 
-export function getConversationId(): string | undefined {
-  return conversationId
-}
-
 export async function listConversations(): Promise<ConversationDto[]> {
   if (!projectId) return []
 

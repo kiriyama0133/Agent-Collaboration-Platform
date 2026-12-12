@@ -4,8 +4,6 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "reload": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dotnet/project-reload.ps1",
-    "new:service": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dotnet/create-service.ps1",
     "dev": "pnpm --parallel --filter host-app --filter remote-tools dev",
     "dev:desktop": "pnpm --parallel --filter host-app --filter remote-tools --filter desktop dev",
     "dev:chat": "pnpm --filter remote-chat dev",

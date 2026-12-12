@@ -1,5 +1,11 @@
 import { inject, provide, ref, type Component, type InjectionKey, type Ref } from 'vue'
 import type { ToolExecutionResult } from '@kiriyama-agent/tool-sdk'
+import {
+  createUnavailableMafBridge,
+  createUnavailableStoreBridge,
+  type MafBridge,
+  type StoreBridge,
+} from '@agent/platform'
 import type { DockRegion, DockVisibilityScope, RemoteAppPermission } from './manifest'
 
 /** 宿主共享容器支持的插槽位置（组件及内部交互行为由微应用自行定义） */
@@ -73,6 +79,16 @@ export interface RemotePickPathOptions {
 export interface RemoteIpcBridge {
   /** 当前是否运行在具备桌面原生 IPC 能力的宿主环境（纯浏览器为 false） */
   readonly isAvailable: boolean
+  /**
+   * 进程内 Agent 运行时（会话 / 对话流 / 模型配置）。缺省实现返回 `maf_unavailable`，
+   * 所以调用方不需要先判平台——错误会照常走到它们已有的错误路径上。
+   */
+  readonly maf: MafBridge
+  /**
+   * 本微应用专属的 SQLite（`<userData>/stores/<appId>.db`）。宿主只执行 SQL，
+   * schema 与仓储在应用自己的包里，配合 `createStoreProxy` 交给 drizzle。
+   */
+  readonly store: StoreBridge
   /** 检查当前微应用是否已获授权某项原生能力 */
   hasPermission(permission: RemoteAppPermission): boolean
   /**
@@ -168,6 +184,11 @@ export function createStandaloneHostContext(appId: string): RemoteHostContext {
   const isSidebarCollapsed = ref(false)
   const ipc: RemoteIpcBridge = {
     isAvailable: false,
+    maf: createUnavailableMafBridge({
+      code: 'maf_unavailable',
+      message: '独立调试模式下没有 Agent 运行时（仅在桌面端宿主内可用）。',
+    }),
+    store: createUnavailableStoreBridge(appId),
     hasPermission: () => false,
     invokePluginTool: () => desktopOnlyRejected('invokePluginTool'),
     readPrivateFile: () => Promise.resolve(null),

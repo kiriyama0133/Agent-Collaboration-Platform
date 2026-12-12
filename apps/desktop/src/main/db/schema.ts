@@ -72,7 +72,5 @@ export const remoteApps = sqliteTable('remote_apps', {
 })
 
 export type ProjectRow = typeof projects.$inferSelect
-export type SettingRow = typeof settings.$inferSelect
-export type McpServerRow = typeof mcpServers.$inferSelect
 export type ToolPluginRow = typeof toolPlugins.$inferSelect
 export type RemoteAppRow = typeof remoteApps.$inferSelect

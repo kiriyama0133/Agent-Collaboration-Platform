@@ -19,8 +19,7 @@
 
 ## TODO List
 
-- [ ] **YARP API 网关**：网关统一路由转发、限流与并发控制待实现
-- [ ] **统一身份认证平台与用户管理服务**：OIDC / SSO 认证鉴权与 `UserServer` 用户/租户/配额管理服务待实现
+- [ ] **Chat / Agent 切到进程内运行时**：`useChatSession` / `agentSession` 仍走 `@agent/api-client` 的 HTTP + SignalR 路径，尚未收敛到 `ipc.maf`
 - [x] **文件浏览器右键菜单组件**：基于 Ark UI `Menu.ContextTrigger` 实现文件树右键上下文菜单（复制、粘贴、重命名、删除）
 
 ---
@@ -44,8 +43,8 @@
 - **插件化工具与 MCP 生态**：
   - 提供 `@kiriyama-agent/tool-sdk` 强类型 Zod 工具开发契约（如 `@agent/tool-snapdom` 截图插件）。
   - 桌面端内置 SQLite3（`node:sqlite` + Drizzle ORM）管理已安装插件清单，工具中心支持**拖拽 `.zip` 或插件文件夹一键安装**与二次确认卸载。
-  - 后端支持按轮次透传的临时 MCP 配置（不落后端库、服务端内存缓存复用）以及 `plugins/mcp/*.dll` 动态插件加载机制。
-- **DDD + 整洁架构后端**：`MafService` 遵循 `WebApi / Worker / Application / Domain / Infrastructure / Contracts` 严格分层，读写分离（EF Core + Dapper + Gridify），并由 `.NET Aspire` 统一编排与观测。
+  - MCP 暂未接入：`Chat.registerTools` 先把声明收在本进程，等真正需要时再接。
+- **本地优先的 Agent 运行时**：会话、回合与客户端工具在 `apps/packages/maf`（C# / .NET 10）里实现，经 `Microsoft.JavaScript.NodeApi` 编成 N-API 模块加载进 Electron 主进程；库由模块自己开在 `<userData>/stores/maf.db`，桌面端只转发调用，不认识任何业务表。
 
 ---
 
@@ -53,40 +52,33 @@
 
 ### 环境要求
 - **Node.js** `>= 20` & **pnpm** `10.x`
-- **.NET SDK** `10.0`
-- **PostgreSQL**（或通过 `.NET Aspire` 自动拉起容器）
+- **.NET SDK** `10.0`（只用来编译 `apps/packages/maf` 这个 N-API 模块）
 
-### 1. 安装前端依赖
+### 1. 安装依赖
 ```bash
 pnpm install
 ```
 
-### 2. 启动后端服务
-可通过 `.NET Aspire AppHost` 一键编排，或直接运行 `MafService`：
+### 2. 编译进程内运行时
 ```bash
-# 方式 A：通过 Aspire 启动完整后端栈
-dotnet run --project AppHost/Agent/Agent.AppHost
-
-# 方式 B：单独启动 MafService
-dotnet run --project packages/MafService/MafService/src/WebApi
+dotnet build apps/packages/maf/Maf.csproj -c Release
 ```
 
 ### 3. 启动前端 / 桌面端
 ```bash
-# 仅启动 Web 微前端（host-app + remote-Chat + remote-Agent + remote-Tools）
+# 仅启动 Web 微前端（host-app + remote-Tools）
 pnpm dev
 
-# 同时启动全部微前端 + Electron 桌面壳
+# 同时启动微前端 + Electron 桌面壳
 pnpm dev:desktop
 ```
 
 ### 4. 常用命令
 ```bash
 pnpm run lint           # Oxlint 全量静态检查（0 warning 门禁）
-pnpm run typecheck:fe   # 前端全部工作区 TypeScript / vue-tsc 类型检查
+pnpm run typecheck:fe   # 全部工作区 TypeScript / vue-tsc 类型检查
 pnpm run build:fe       # 构建 Web 生产产物
 pnpm run build:desktop  # 构建桌面端同源前端产物
-pnpm run new:service    # 脚手架：新增后端微服务
 ```
 
 ---
@@ -95,21 +87,19 @@ pnpm run new:service    # 脚手架：新增后端微服务
 
 ```text
 AgentWebApplication/
-├── AppHost/                    # .NET Aspire 编排与 ServiceDefaults
-├── apps/                       # 前端 Monorepo（微前端 + 桌面壳 + 前端共享包）
-│   ├── host-app/               # 宿主应用（端口 3000，路由 / 侧栏 / 全局状态 / 设置）
-│   ├── remote-Chat/            # 对话微前端（端口 3001）
-│   ├── remote-Agent/           # Agent 协作工作区微前端（端口 3002）
-│   ├── remote-Tools/           # 工具与 MCP 插件中心微前端（端口 3003）
+├── apps/                       # Monorepo：微前端 + 桌面壳 + 共享包
+│   ├── host-app/               # 宿主应用（3000，路由 / 侧栏 / 全局状态 / 设置）
+│   ├── remote-Chat/            # 对话微前端（3001）
+│   ├── remote-Agent/           # Agent 协作工作区微前端（3002）
+│   ├── remote-Tools/           # 工具与插件中心微前端（3003）
+│   ├── remote-Design/          # 画布设计微前端
 │   ├── desktop/                # Electron 桌面壳（IPC / SQLite3 + Drizzle / 本机 Shell）
-│   └── packages/               # 前端内部共享包（10 个包，详见下方关系图与说明）
-├── packages/                   # 后端微服务与调试工具
-│   ├── MafService/             # AI Agent 与会话核心微服务（DDD + 整洁架构）
-│   └── DevUI/                  # 开发辅助 UI 服务
-├── snapdom-screenshot-plugin/  # 可直接拖拽安装的测试插件包示例
+│   └── packages/               # 内部共享包
+│       └── maf/                # C# 写的 Agent 运行时，编成 N-API 模块
+├── tools/                      # 可直接拖拽安装的插件包示例与构建产物
+├── templates/                  # 新增微应用用的模板
 ├── icon/                       # 应用图标与 README 截图资源
 ├── docs/                       # 架构与设计文档
-├── scripts/                    # 自动化脚本（如新增微服务、重加载解决方案）
 └── AGENTS.md                   # AI 编码规范与架构约束指南
 ```
 
@@ -145,10 +135,8 @@ flowchart TB
     SnapDOM["@agent/tool-snapdom<br/>SnapDOM 截图插件"]
   end
 
-  subgraph Backend["后端服务层 (packages/ & AppHost/)"]
-    Aspire["AppHost/Agent<br/>Aspire 编排与可观测性"]
-    Maf["packages/MafService<br/>会话 / Agent 回合 / MCP 插件"]
-    DevUI["packages/DevUI<br/>本地调试界面"]
+  subgraph Native["进程内运行时 (apps/packages/maf)"]
+    Maf["apps/packages/maf<br/>会话 / 回合 / 客户端工具 (N-API)"]
   end
 
   Desktop --> Host
@@ -191,9 +179,8 @@ flowchart TB
   FSNode --> Platform
   SnapDOM --> ToolSDK
   ToolCore --> ToolSDK
-  Api -. SignalR / HTTP .-> Maf
-  Aspire --> Maf
-  Aspire --> DevUI
+  Desktop --> Maf
+  Api -. HTTP / SignalR（待切 maf） .-> Chat
 ```
 
 ---
@@ -218,7 +205,7 @@ flowchart TB
 | **`@agent/app-state`** | [apps/packages/app-state](./apps/packages/app-state) | 导出全局唯一的 Pinia 实例与 `globalStore`（用户信息、主题、语言、字号），在 Module Federation 中声明为 `singleton: true`。 | 由 `host-app` 初始化，供各远程微前端只读/响应消费。 |
 | **`@agent/locales`** | [apps/packages/locales](./apps/packages/locales) | 国际化单一数据源，导出 `vue-i18n` 单例及 `zh-CN` / `en` 完整词条，声明为联邦 `singleton: true`。 | 被 `host-app` 与所有 `remote-*` 应用共同消费。 |
 | **`@agent/platform`** | [apps/packages/platform](./apps/packages/platform) | 运行平台能力判定（`web` vs `desktop`）以及桌面桥接契约定义（`DesktopWindowControls`、`SettingsBridge`、`ShellTransport`、`PluginsBridge`）。业务层只查能力，不猜平台。 | 被 `desktop`、`host-app`、`remote-Agent`、`remote-Tools`、`@agent/fs-node` 使用。 |
-| **`@agent/api-client`** | [apps/packages/api-client](./apps/packages/api-client) | 封装与后端 `MafService` 的 SignalR Hub（`/hubs/conversations`、`/hubs/ai`）通信协议、流式事件类型、客户端工具回调、MCP 插件查询与错误解析。 | 被 `host-app`、`remote-Chat`、`remote-Agent`、`remote-Tools` 使用。 |
+| **`@agent/api-client`** | [apps/packages/api-client](./apps/packages/api-client) | 封装 SignalR Hub（`/hubs/conversations`、`/hubs/ai`）通信协议、流式事件类型、客户端工具回调、MCP 插件查询与错误解析。 | 被 `host-app`、`remote-Chat`、`remote-Agent`、`remote-Tools` 使用。 |
 | **`@agent/fs`** | [apps/packages/fs](./apps/packages/fs) | 文件系统端口抽象（`FileSystem`、`FileSystemBackend`、`ProjectStore`）与浏览器端 OPFS 实现（`@agent/fs/opfs`），保证多项目目录严格隔离。 | 被 `remote-Agent` 与 `@agent/fs-node` 使用；UI 层不直接碰具体实现。 |
 | **`@agent/fs-node`** | [apps/packages/fs-node](./apps/packages/fs-node) | 桌面端 Node.js 原生文件系统后端与本机 Shell/SSH 命令执行器（`handleFsRequest`、`handleShellRequest`），实现 `@agent/fs` 与 `@agent/platform` 契约。 | 仅由 `apps/desktop` 主进程使用。 |
 | **`@agent/tools`** | [apps/packages/tools](./apps/packages/tools) | 前端工具注册中心（`ToolRegistry` 单例）与 MCP 配置 Zod 校验模型（`McpServerRecord`、`validateMcpServerConfig`），负责将前端工具声明透传给后端模型。 | 在联邦中为 `singleton: true`，由 `remote-Agent` 与 `remote-Tools` 共享。 |
@@ -227,13 +214,11 @@ flowchart TB
 
 ---
 
-### 3. 后端服务与编排（`packages/` & `AppHost/`）
+### 3. 进程内 Agent 运行时（`apps/packages/maf`）
 
 | 模块 | 路径 | 职责与分层关系 |
 | :--- | :--- | :--- |
-| **`AppHost/Agent`** | [AppHost/Agent](./AppHost/Agent) | `.NET Aspire` 编排入口（`Agent.AppHost`）与公共默认配置（`Agent.ServiceDefaults`，统一 OpenTelemetry 链路追踪、健康检查与服务发现）。 |
-| **`MafService`** | [packages/MafService](./packages/MafService) | 核心 AI Agent 与会话微服务，严格遵循整洁架构：<br/>• `Domain`：会话聚合根与领域规则<br/>• `Application`：用例、`ChatTurnRunner` 回合编排、`TurnPolicy / TurnStreamReader / ToolCallExecutor`、MCP 插件接口<br/>• `Infrastructure`：PostgreSQL（EF Core + Dapper + Gridify）、MassTransit/RabbitMQ Outbox、`McpPluginLoader` 动态 DLL 加载器与 `CachedMcpToolResolver`<br/>• `WebApi`：`ConversationHub` & `AiProviderHub` SignalR 入口（支持 24 MB 多模态图片帧）<br/>• `Worker`：后台异步消费与通知任务<br/>• `Contracts`：跨服务契约<br/>• `Plugins/MafService.Mcp.AlibabaBailian`：独立编译的阿里云百炼 MCP 插件（构建/发布自动拷贝至 `plugins/mcp/`）<br/>• `UnitTests / IntegrationTests / AcceptanceTests`：多层级自动化测试 |
-| **`DevUI`** | [packages/DevUI](./packages/DevUI) | 开发期辅助调试界面，配合 Aspire 与后端服务联调使用。 |
+| **`maf`** | [apps/packages/maf](./apps/packages/maf) | C# / .NET 10 写的对话运行时，用 `Microsoft.JavaScript.NodeApi` 编成 N-API 模块，由 Electron 主进程按注册表加载。跨边界一律 JSON 字符串，导出 `Host` / `Settings` / `Conversations` / `Chat` / `Diagnostics`：<br/>• `Domain`：会话聚合根与领域规则<br/>• `Application`：用例、`ChatTurnRunner` 回合编排、`TurnPolicy / TurnStreamReader / ToolCallExecutor`<br/>• `Infrastructure`：手写 SQL 的仓储 + `SqliteStore`（库在 `<userData>/stores/maf.db`）<br/>• `Native`：N-API 边界，事件流是拉取式的（`Chat.next`），不回头看 JS 回调<br/>• `tests`：xUnit 单测 + `test/smoke.cjs` 端到端冒烟 |
 
 ---
 

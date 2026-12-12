@@ -1,20 +1,32 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import type { FileSystemBackend } from '@agent/fs'
 import type { FsRequest, ProjectRequest, ProjectResult } from '@agent/fs/bridge'
 import { handleFsRequest, handleShellRequest, type ShellRunner } from '@agent/fs-node'
-import type {
-  AppSettings,
-  DesignCanvasManifest,
-  DesignStorageBridge,
-  ShellRequest,
+import {
+  NATIVE_CHANNELS,
+  STORE_CHANNELS,
+  type AppSettings,
+  type DesignCanvasManifest,
+  type DesignStorageBridge,
+  type ShellRequest,
+  type StoreQueryRequest,
 } from '@agent/platform'
+import type { NativeModuleHost } from './nativeModules'
 import type { PluginManager } from './plugins'
 import type { RemoteAppManager } from './remoteApps'
 import type { SettingsStore } from './settings'
+import type { AppStoreHost } from './store'
 
 /**
- * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理、OpenPencil 画布存储七条通道。
- * 所有通道都由 preload 的 `agentBridge` 调用，渲染进程拿不到 ipcRenderer 本身。
+ * 渲染进程不能碰的库：`maf` 归进程内模块，`agent` 是宿主自己的 agent.db。
+ * 微应用只能在自己的 `<appId>.db` 上执行 SQL。
+ */
+const RESERVED_STORE_IDS = new Set(['maf', 'agent'])
+
+/**
+ * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理、OpenPencil 画布存储、
+ * 进程内原生模块、通用数据库九条通道。所有通道都由 preload 的 `agentBridge` 调用，
+ * 渲染进程拿不到 ipcRenderer 本身。
  */
 export function registerIpcHandlers(
   backend: FileSystemBackend,
@@ -23,7 +35,9 @@ export function registerIpcHandlers(
   settings: SettingsStore,
   plugins: PluginManager,
   design: DesignStorageBridge,
-  remoteApps: RemoteAppManager
+  remoteApps: RemoteAppManager,
+  native: NativeModuleHost,
+  store: AppStoreHost
 ): void {
   ipcMain.handle('agent:fs', (_event, request: FsRequest) => handleFsRequest(backend, request))
   ipcMain.handle('agent:shell', (_event, request: ShellRequest) => handleShellRequest(shell, request))
@@ -123,6 +137,24 @@ export function registerIpcHandlers(
   )
   ipcMain.handle('agent:design:delete-fig', (_event, canvasId: string) => design.deleteFig(canvasId))
 
+  // 进程内原生模块：模块 id + 方法名 + JSON 载荷。宿主只转发，
+  // 连接 id 与数据目录由这里补上——渲染进程自报的话，工具声明和流就能被别的应用认领
+  ipcMain.handle(
+    NATIVE_CHANNELS.invoke,
+    (event, moduleId: string, method: string, payloadJson: string) =>
+      native.invoke(moduleId, method, payloadJson, connectionIdOf(event.sender))
+  )
+
+  ipcMain.handle(STORE_CHANNELS.query, (_event, appId: string, request: StoreQueryRequest) =>
+    claimStore(appId, store).query(appId, request)
+  )
+  ipcMain.handle(STORE_CHANNELS.batch, (_event, appId: string, items: StoreQueryRequest[]) =>
+    claimStore(appId, store).batch(appId, items)
+  )
+  ipcMain.handle(STORE_CHANNELS.migrate, (_event, appId: string, statements: string[]) =>
+    claimStore(appId, store).migrate(appId, statements)
+  )
+
   ipcMain.on('agent:window:minimize', (event) => windowOf(event.sender.id)?.minimize())
   ipcMain.on('agent:window:toggle-maximize', (event) => {
     const window = windowOf(event.sender.id)
@@ -136,8 +168,28 @@ export function registerIpcHandlers(
   ipcMain.handle('agent:window:state', (event) => ({ maximized: windowOf(event.sender.id)?.isMaximized() ?? false }))
 }
 
+/** 一个窗口一个连接：工具声明与事件流都挂在这上面 */
+function connectionIdOf(sender: WebContents): string {
+  return `wc:${sender.id}`
+}
+
 function windowOf(webContentsId: number): BrowserWindow | null {
   return BrowserWindow.getAllWindows().find((window) => window.webContents.id === webContentsId) ?? null
+}
+
+/**
+ * 保留库只给主进程内部用。拒绝时返回一个拒绝一切的门面，而不是抛异常——
+ * 渲染进程拿到的是正常的 `StoreResult` 信封，错误路径统一。
+ */
+function claimStore(appId: string, store: AppStoreHost): AppStoreHost {
+  if (!RESERVED_STORE_IDS.has(appId)) return store
+
+  const denied = async () => ({
+    ok: false as const,
+    error: { code: 'store_forbidden', message: `库 "${appId}" 不开放给渲染进程` },
+  })
+
+  return { query: denied, batch: denied, migrate: denied, closeAll: () => undefined }
 }
 
 /** 最大化状态只有主进程知道，变了就推给渲染进程，标题栏的图标才能跟着换 */

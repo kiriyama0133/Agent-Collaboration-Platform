@@ -12,10 +12,3 @@ export const providers = {
   bunny: noopProvider,
   fontshare: noopProvider,
 }
-
-export async function createUnifont() {
-  return {
-    resolveFont: async () => ({ fonts: [] }),
-    listFonts: async () => [],
-  }
-}

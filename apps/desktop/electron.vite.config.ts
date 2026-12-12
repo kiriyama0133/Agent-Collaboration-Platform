@@ -24,7 +24,13 @@ export default defineConfig({
       },
     },
   },
-  preload: {},
+  preload: {
+    build: {
+      // preload 也要直接引 workspace 的 .ts 源码（原生模块的通道名与桥），
+      // 留在 external 会在运行时 require 一个 .ts
+      externalizeDeps: { exclude: WORKSPACE_PACKAGES },
+    },
+  },
   renderer: {
     resolve: {
       alias: {

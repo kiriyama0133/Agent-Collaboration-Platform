@@ -24,8 +24,7 @@
     "**/.__mf__temp/**",
     "**/@mf-types/**",
     "**/coverage/**",
-    "packages/MafService/**",
-    "AppHost/**"
+    "apps/packages/maf/dist/**"
   ],
   "rules": {
     "no-debugger": "error",
@@ -99,6 +98,14 @@
     ]
   },
   "overrides": [
+    {
+      "files": ["**/*.cjs"],
+      "rules": {
+        "import/no-commonjs": "off",
+        "typescript/no-require-imports": "off",
+        "no-console": "off"
+      }
+    },
     {
       "files": [
         "apps/**/src/**/*.vue",
@@ -206,11 +213,7 @@
     {
       "files": [
         "apps/**/src/composables/**/use*.ts",
-        "apps/packages/api-client/src/**/*.ts",
-        "apps/packages/auth-clients/src/**/*.ts",
-        "apps/packages/services/src/**/*.ts",
-        "apps/packages/agent-runtime/src/**/*.ts",
-        "apps/packages/workflow-runtime/src/**/*.ts"
+        "apps/packages/api-client/src/**/*.ts"
       ],
       "rules": {
         "no-restricted-globals": [

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Maf</RootNamespace>
+    <AssemblyName>Maf</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <!-- 由 Node 通过 node-api-dotnet 加载托管程序集，不生成可执行文件 -->
+    <OutputType>Library</OutputType>
+    <NodeApiProjectKind>Module</NodeApiProjectKind>
+
+    <!-- 库文件归本模块：必须有 RID，SQLitePCLRaw 的原生 e_sqlite3 才会落进发布目录 -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- tests/ 是自己的工程，dist/ 是发布产物；SDK 默认会递归收进来 -->
+    <Compile Remove="tests/**;dist/**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.JavaScript.NodeApi" Version="0.9.47" />
+    <PackageReference Include="Microsoft.JavaScript.NodeApi.Generator" Version="0.9.47" PrivateAssets="all"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />
+    <PackageReference Include="FluentValidation" Version="11.11.0" />
+    <PackageReference Include="Genocs.Common" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.8" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.11" />
+  </ItemGroup>
+
+</Project>

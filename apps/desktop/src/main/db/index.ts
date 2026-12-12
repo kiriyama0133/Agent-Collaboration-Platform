@@ -10,7 +10,10 @@ import { drizzle } from 'drizzle-orm/node-sqlite'
 
 /**
  * 建表语句与 `schema.ts` 必须同步。这里不用 drizzle-kit 的迁移文件：
- * 桌面端只有两张表，迁移链带来的路径与打包问题比收益大。
+ * 桌面端只有几张表，迁移链带来的路径与打包问题比收益大。
+ *
+ * 只放宿主自己固定要用的表。maf 的会话表与微应用的表都不在这里——它们各自
+ * 持有 schema，落在 `<userData>/stores/<appId>.db`（见 `main/store.ts`）。
  */
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS projects (

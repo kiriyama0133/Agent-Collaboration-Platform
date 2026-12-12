@@ -1,5 +1,40 @@
 export { generatePluginGuid } from '@kiriyama-agent/tool-sdk'
 export {
+  createUnavailableMafBridge,
+  DEFAULT_AGENT_ID,
+  isMafError,
+  MafError,
+  unwrapMaf,
+  type ChatAttachmentDto,
+  type ChatStreamEvent,
+  type ChatStreamEventName,
+  type ChatTraceStepDto,
+  type ChatUsage,
+  type ConversationDto,
+  type ConversationMessageDto,
+  type MafAiConfigDto,
+  type MafAiConfigInput,
+  type MafBridge,
+  type MafChatStreamHandle,
+  type MafConversationListOptions,
+  type MafErrorDto,
+  type MafResult,
+  type MafRuntimeSnapshot,
+  type MafSearchConfigDto,
+  type MafSearchConfigInput,
+  type MafStartChatRequest,
+  type MafToolDeclaration,
+} from '@agent/platform'
+export { createMafClient, type MafClient } from './maf'
+export {
+  createStoreProxy,
+  migrateAppStore,
+  StoreAccessError,
+  useAppStore,
+  type StoreProxyExecutors,
+  type StoreProxyRunResult,
+} from './store'
+export {
   defineRemoteStore,
   disposeRemoteStores,
   FONT_SIZE_PX,

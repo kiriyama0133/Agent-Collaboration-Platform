@@ -8,6 +8,8 @@ import { createPluginManager } from './plugins'
 import { createProjectHandler } from './projects'
 import { createRemoteAppManager } from './remoteApps'
 import { openSettings } from './settings'
+import { createAppStoreHost } from './store'
+import { createNativeModuleHost } from './nativeModules'
 import {
   closeStaticServer,
   createMainWindow,
@@ -16,6 +18,8 @@ import {
 } from './window'
 
 let mainWindow: BrowserWindow | null = null
+/** 退出钩子注册在 bootstrap 之外，句柄得挂在模块层 */
+let storeHost: ReturnType<typeof createAppStoreHost> | null = null
 
 async function openMainWindow(): Promise<void> {
   mainWindow = await createMainWindow()
@@ -42,6 +46,14 @@ async function bootstrap(): Promise<void> {
   const design = createDesignStorage()
   const remoteApps = createRemoteAppManager(db, getStaticServerOrigin, () => mainWindow)
 
+  // 每个使用方一个库文件（`<userData>/stores/<appId>.db`）。宿主只执行 SQL：
+  // maf 自己的 DDL 与微应用的 drizzle schema 都不经过这里定义
+  const store = createAppStoreHost(app.getPath('userData'))
+  storeHost = store
+
+  // 进程内原生模块：按包名懒加载，第一次调用才会拉 .NET；库由模块自己在 userData 下开
+  const native = createNativeModuleHost(app.getPath('userData'))
+
   // dev 与生产均启动本地回环静态服务，支持 Overlay 提供 <userData>/apps/ 中的动态微应用
   await ensureStaticServer({ resolveRemoteDir: remoteApps.resolveRemoteDir })
 
@@ -52,12 +64,24 @@ async function bootstrap(): Promise<void> {
     settings,
     plugins,
     design,
-    remoteApps
+    remoteApps,
+    native,
+    store
   )
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
     trackWindowState(window)
+  })
+
+  // 窗口没了就告诉模块：还在跑的回合没人接事件了，工具声明也失效了
+  app.on('web-contents-created', (_, contents) => {
+    contents.once('destroyed', () => native.releaseSender(contents))
+  })
+
+  // 窗口没了就告诉模块：还在跑的回合没人接事件了，工具声明也失效了
+  app.on('web-contents-created', (_, contents) => {
+    contents.once('destroyed', () => native.releaseSender(contents))
   })
 
   await openMainWindow()
@@ -76,5 +100,6 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  storeHost?.closeAll()
   void closeStaticServer()
 })

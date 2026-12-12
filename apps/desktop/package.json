@@ -23,6 +23,7 @@
   "dependencies": {
     "@agent/fs": "workspace:*",
     "@agent/fs-node": "workspace:*",
+    "@agent/maf": "workspace:*",
     "@agent/platform": "workspace:*",
     "@kiriyama-agent/remote-sdk": "workspace:*",
     "@kiriyama-agent/tool-sdk": "workspace:*",

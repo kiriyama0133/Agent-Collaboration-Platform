@@ -8,6 +8,7 @@ import { globalStore } from '@agent/app-state'
 import type { ChatMessage } from '../stores/chatStore'
 import { useChatSession } from '../composables/useChatSession'
 import { useConversationSync } from '../composables/useConversationSync'
+import { useDraftPersistence } from '../composables/useDraftPersistence'
 import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
@@ -15,6 +16,7 @@ const { messages, inputPrompt, isSending, isLoadingMessages, activeConversation,
   useChatSession()
 
 useConversationSync()
+useDraftPersistence(inputPrompt)
 
 const isDark = computed(() => globalStore.theme === 'dark')
 

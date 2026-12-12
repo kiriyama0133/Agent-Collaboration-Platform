@@ -1,10 +1,15 @@
 import { computed, reactive, shallowRef, type Component, type Ref } from 'vue'
 import { toaster } from '@agent/design-system'
 import {
+  createBoundStoreBridge,
+  createUnavailableMafBridge,
   hasDesktopBridge,
+  type BoundStoreTransport,
   type InstalledRemoteAppDto,
+  type MafBridge,
   type PluginsBridge,
   type RemoteAppsBridge,
+  type StoreQueryRequest,
 } from '@agent/platform'
 import {
   disposeRemoteStores,
@@ -45,12 +50,42 @@ interface HostShellBridgeOptions {
   getInstalledApp: (appId: string) => InstalledRemoteAppDto | undefined
 }
 
-function getDesktopBridges(): { remoteApps?: RemoteAppsBridge; plugins?: PluginsBridge } {
+/** preload 里的原始库通道：`appId` 是显式参数，由这里绑定后再交给微应用 */
+type RawStoreBridge = BoundStoreTransport
+
+function getDesktopBridges(): {
+  remoteApps?: RemoteAppsBridge
+  plugins?: PluginsBridge
+  maf?: MafBridge
+  store?: RawStoreBridge
+} {
   if (!hasDesktopBridge()) return {}
   const bridge = (
-    window as { agentBridge?: { remoteApps?: RemoteAppsBridge; plugins?: PluginsBridge } }
+    window as {
+      agentBridge?: {
+        remoteApps?: RemoteAppsBridge
+        plugins?: PluginsBridge
+        maf?: MafBridge
+        store?: RawStoreBridge
+      }
+    }
   ).agentBridge
   return bridge ?? {}
+}
+
+/**
+ * 原生桥是 preload 暴露的全局对象；这里把 `appId` 封进闭包，微应用只拿到「自己的库」。
+ * 纯浏览器下 `store` 不存在，返回一个全部拒绝的桥。
+ */
+function buildStoreBridge(appId: string) {
+  const raw = getDesktopBridges().store
+  if (!raw) return createBoundStoreBridge(appId, unavailableTransport)
+
+  return createBoundStoreBridge(appId, {
+    query: (id: string, request: StoreQueryRequest) => raw.query(id, request),
+    batch: (id: string, items: readonly StoreQueryRequest[]) => raw.batch(id, items),
+    migrate: (id: string, statements: readonly string[]) => raw.migrate(id, statements),
+  })
 }
 
 export function useShellSlotRegistry(options: HostShellBridgeOptions) {
@@ -82,6 +117,11 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
       get isAvailable() {
         return Boolean(getDesktopBridges().remoteApps)
       },
+      // web 端没有运行时：给一个全部返回 maf_unavailable 的空实现，
+      // 微应用就不用先判平台，错误会照常走到它们已有的错误路径上
+      maf: getDesktopBridges().maf ?? createUnavailableMafBridge(),
+      // 绑定到本应用的库：微应用拿不到 `appId` 参数，也就碰不到别人的表
+      store: buildStoreBridge(appId),
       hasPermission: checkPermission,
       async invokePluginTool(pluginId, toolName, args = {}, workspaceDir) {
         if (!checkPermission('plugin:invoke')) {
@@ -293,5 +333,19 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
     canDeactivate,
     notifyActivate,
     disposeApp,
+  }
+}
+
+/** 纯浏览器：所有调用回 `store_unavailable`，微应用不需要先判平台 */
+const unavailableTransport: BoundStoreTransport = {
+  query: async () => storeUnavailable(),
+  batch: async () => storeUnavailable(),
+  migrate: async () => storeUnavailable(),
+}
+
+function storeUnavailable() {
+  return {
+    ok: false as const,
+    error: { code: 'store_unavailable', message: '当前环境没有桌面数据库' },
   }
 }

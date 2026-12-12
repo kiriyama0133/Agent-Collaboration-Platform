@@ -4,18 +4,9 @@ import { type LocaleMessageSchema, zhCN } from './messages/zh-CN'
 
 export type SupportedLocale = 'zh-cn' | 'en'
 
-export const SUPPORTED_LOCALES: readonly SupportedLocale[] = ['zh-cn', 'en'] as const
-
 export const localeMessages: Record<SupportedLocale, LocaleMessageSchema> = {
   'zh-cn': zhCN,
   en,
-}
-
-export function normalizeLocale(input?: string | null): SupportedLocale {
-  if (!input) return 'zh-cn'
-  const lower = input.toLowerCase()
-  if (lower.startsWith('en')) return 'en'
-  return 'zh-cn'
 }
 
 /**

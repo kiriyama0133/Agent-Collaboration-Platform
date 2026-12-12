@@ -28,6 +28,36 @@ export {
   type SettingsBridge,
   type SettingsGroup,
 } from './settings'
+export {
+  createMafBridge,
+  createUnavailableMafBridge,
+  DEFAULT_AGENT_ID,
+  isMafError,
+  MAF_MODULE_ID,
+  MafError,
+  NATIVE_CHANNELS,
+  unwrapMaf,
+  type NativeInvoke,
+  type ChatAttachmentDto,
+  type ChatStreamEvent,
+  type ChatStreamEventName,
+  type ChatTraceStepDto,
+  type ChatUsage,
+  type ConversationDto,
+  type ConversationMessageDto,
+  type MafAiConfigDto,
+  type MafAiConfigInput,
+  type MafBridge,
+  type MafChatStreamHandle,
+  type MafConversationListOptions,
+  type MafErrorDto,
+  type MafResult,
+  type MafRuntimeSnapshot,
+  type MafSearchConfigDto,
+  type MafSearchConfigInput,
+  type MafStartChatRequest,
+  type MafToolDeclaration,
+} from './maf'
 export type {
   InstalledToolPluginDto,
   PluginInstallResult,
@@ -62,6 +92,19 @@ export type {
   ShellSelection,
   ShellTransport,
 } from './shell'
+export {
+  createBoundStoreBridge,
+  createUnavailableStoreBridge,
+  STORE_APP_ID_PATTERN,
+  STORE_CHANNELS,
+  type BoundStoreTransport,
+  type StoreBridge,
+  type StoreMethod,
+  type StoreQueryData,
+  type StoreQueryRequest,
+  type StoreResult,
+  type StoreRowMode,
+} from './store'
 
 /** 桌面端 preload 注入的桥。它与 FS 后端的选择必须同源，不能各判一套 */
 export const DESKTOP_BRIDGE_KEY = 'agentBridge'

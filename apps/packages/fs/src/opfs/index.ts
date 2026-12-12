@@ -63,11 +63,3 @@ export async function createOpfsBackend(): Promise<FileSystemBackend> {
     project: async (projectId) => scopeFileSystem(app, `${PROJECTS_DIR}/${projectId}`),
   }
 }
-
-/** 只在整页卸载或调试时调用；正常流程不需要手动关 */
-export async function closeOpfsFileSystem(): Promise<void> {
-  if (!workspace) return
-  const opened = await workspace
-  workspace = null
-  await opened.close()
-}
