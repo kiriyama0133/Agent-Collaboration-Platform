@@ -32,6 +32,13 @@ export {
   type AgentStepKind,
   type AgentStepStatus,
 } from './components/ui/agent-trace'
+export {
+  PlanApprovalCard,
+  type PlanApprovalDecision,
+  type PlanApprovalOption,
+  type PlanApprovalProposal,
+  type PlanApprovalStep,
+} from './components/ui/plan-approval'
 
 // Re-export Ark UI headless primitives for custom composition across host and remote apps
 export { ark } from '@ark-ui/vue/factory'

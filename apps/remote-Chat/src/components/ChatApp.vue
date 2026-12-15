@@ -1,43 +1,91 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { AgentTrace, Button, Skeleton, VirtualList } from '@agent/design-system'
+import { computed, ref } from 'vue'
+import { AgentTrace, Skeleton, VirtualList } from '@agent/design-system'
 import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
-import { AlertCircle, MessageSquare, Send, Square } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  Loader2,
+  MessageSquareText,
+  Plus,
+  Sparkles,
+} from 'lucide-vue-next'
 import { globalStore } from '@agent/app-state'
 import type { ChatMessage } from '../stores/chatStore'
 import { useChatSession } from '../composables/useChatSession'
 import { useConversationSync } from '../composables/useConversationSync'
 import { useDraftPersistence } from '../composables/useDraftPersistence'
+import AttachmentPreview from './chat/AttachmentPreview.vue'
+import ChatComposer, { type ChatSubmitPayload } from './chat/ChatComposer.vue'
 import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
-const { messages, inputPrompt, isSending, isLoadingMessages, activeConversation, sendMessage, stopStreaming } =
-  useChatSession()
+const {
+  messages,
+  inputPrompt,
+  isSending,
+  isLoadingMessages,
+  activeConversation,
+  createConversation,
+  sendMessage,
+  stopStreaming,
+} = useChatSession()
 
 useConversationSync()
 useDraftPersistence(inputPrompt)
 
+const composerRef = ref<InstanceType<typeof ChatComposer>>()
 const isDark = computed(() => globalStore.theme === 'dark')
 
-// 提到 setup 里做成稳定引用：模板内联对象会在每个 delta 上重建，白白重配一次代码块主题
 const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
 
+const suggestions = computed(() => [
+  t('chat.suggest.plan'),
+  t('chat.suggest.debug'),
+  t('chat.suggest.summarize'),
+])
+
 const keyOfMessage = (message: ChatMessage) => message.id
+
+function handleSubmit(payload: ChatSubmitPayload) {
+  void sendMessage(payload)
+}
 </script>
 
 <template>
-  <div class="flex h-full w-full flex-col bg-background text-foreground">
-    <div class="flex h-12 shrink-0 items-center border-b border-border px-4">
-      <h2 class="truncate text-sm font-semibold">
+  <div class="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+    <!-- 顶部会话栏 -->
+    <header class="flex h-10 shrink-0 items-center gap-2 border-b border-border px-4">
+      <Sparkles class="size-3.5 shrink-0 text-primary" />
+      <h2 class="truncate text-[13px] font-semibold text-foreground">
         {{ activeConversation?.title || t('chat.newConversation') }}
       </h2>
-    </div>
 
-    <!-- 切换会话时先上骨架屏：旧内容不能残留在新会话标题下 -->
+      <div class="ms-auto flex items-center gap-1.5">
+        <span
+          v-if="isSending"
+          class="flex items-center gap-1 rounded-full bg-accent/70 px-2 py-0.5 text-[11px] text-accent-foreground"
+        >
+          <Loader2 class="size-2.5 animate-spin" />
+          {{ t('chat.streaming') }}
+        </span>
+
+        <button
+          type="button"
+          class="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+          :disabled="isSending"
+          :title="t('chat.newConversation')"
+          @click="void createConversation()"
+        >
+          <Plus class="size-4" />
+        </button>
+      </div>
+    </header>
+
+    <!-- 切换会话骨架屏 -->
     <div
       v-if="isLoadingMessages"
-      class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 overflow-y-auto px-4 py-6"
+      class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 overflow-y-auto px-5 py-6"
       aria-busy="true"
     >
       <div class="flex justify-end">
@@ -57,98 +105,119 @@ const keyOfMessage = (message: ChatMessage) => message.id
       </div>
     </div>
 
+    <!-- 空状态：柔和徽章 + 快捷示例提问卡片 -->
     <div
       v-else-if="messages.length === 0"
-      class="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground"
+      class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-6 text-center"
     >
-      <MessageSquare class="size-8 opacity-40" />
-      <p class="text-sm">{{ t('chat.emptyHint') }}</p>
+      <div class="my-auto flex w-full flex-col items-center gap-2.5 py-6">
+        <div class="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+          <MessageSquareText class="size-5 shrink-0" />
+        </div>
+        <p class="text-sm font-semibold text-foreground">{{ t('chat.emptyTitle') }}</p>
+        <p class="max-w-sm text-xs leading-relaxed text-muted-foreground">
+          {{ t('chat.emptyHint') }}
+        </p>
+
+        <div class="mt-2 flex w-full max-w-md shrink-0 flex-col gap-2">
+          <button
+            v-for="suggestion in suggestions"
+            :key="suggestion"
+            type="button"
+            class="cursor-pointer rounded-xl border border-border bg-card px-3.5 py-2.5 text-start text-xs text-foreground/85 transition-colors hover:border-ring/40 hover:bg-accent/40"
+            @click="composerRef?.fill(suggestion)"
+          >
+            {{ suggestion }}
+          </button>
+        </div>
+      </div>
     </div>
 
+    <!-- 消息流 -->
     <VirtualList
       v-else
       :items="messages"
       :item-key="keyOfMessage"
-      :estimate-size="220"
+      :estimate-size="200"
       follow-latest
-      class="flex-1"
+      class="min-h-0 flex-1"
     >
       <template #default="{ item: message, index }">
-        <div class="mx-auto w-full max-w-3xl px-4 pb-6" :class="index === 0 ? 'pt-6' : ''">
-          <!-- 用户消息只做纯文本气泡，不参与 Markdown 流式渲染 -->
-          <div v-if="message.role === 'user'" class="flex justify-end">
+        <div class="mx-auto w-full max-w-3xl px-4 pb-5" :class="index === 0 ? 'pt-5' : ''">
+          <!-- 用户消息：图片缩略图 + 右下微收角气泡 -->
+          <div v-if="message.role === 'user'" class="flex flex-col items-end gap-1.5">
+            <div v-if="message.attachments?.length" class="flex max-w-[82%] flex-wrap justify-end gap-1.5">
+              <AttachmentPreview
+                v-for="(attachment, attIdx) in message.attachments"
+                :key="`${attachment.name}-${attIdx}`"
+                :attachment="attachment"
+                size="md"
+              />
+            </div>
+
             <div
-              class="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground"
+              v-if="message.content"
+              class="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-[13.5px] leading-relaxed text-primary-foreground shadow-xs"
             >
               {{ message.content }}
             </div>
           </div>
 
-          <div v-else class="min-w-0 text-sm leading-relaxed">
-            <!-- Agent trace：思考 / 工具调用 / 结果，状态由事件流驱动 -->
-            <AgentTrace
-              :steps="message.steps"
-              :phase="message.phase"
-              :started-at="message.startedAt"
-              :duration-ms="message.durationMs"
-            />
-
-            <MarkdownRender
-              v-if="message.content"
-              mode="chat"
-              :content="message.content"
-              :final="message.status === 'done' || message.status === 'failed'"
-              :is-dark="isDark"
-              :typewriter="message.status === 'streaming'"
-              :code-block-props="codeBlockProps"
-              smooth-streaming="auto"
-              :max-live-nodes="0"
-              :batch-rendering="true"
-              :render-batch-size="16"
-              :render-batch-delay="8"
-              :render-batch-budget-ms="4"
-              :fade="false"
-            />
-
-            <!-- 失败留在原地：toast 会消失，这里可以回看原因 -->
+          <!-- 助手消息：左侧头像徽章 + AgentTrace + Markdown + 用量条 -->
+          <div v-else class="flex gap-2.5">
             <div
-              v-if="message.status === 'failed'"
-              class="mt-2 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-destructive"
+              class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground"
             >
-              <AlertCircle class="mt-0.5 size-4 shrink-0" />
-              <span class="min-w-0">{{ message.error }}</span>
+              <Sparkles class="size-3.5" />
             </div>
 
-            <!-- token 用量：每次模型请求结束就更新，历史会话从库里读回来 -->
-            <UsageBar :usage="message.usage" :context="message.context" />
+            <div class="min-w-0 flex-1 text-[13.5px] leading-relaxed">
+              <AgentTrace
+                :steps="message.steps"
+                :phase="message.phase"
+                :started-at="message.startedAt"
+                :duration-ms="message.durationMs"
+                :theme="isDark ? 'dark' : 'light'"
+              />
+
+              <MarkdownRender
+                v-if="message.content"
+                mode="chat"
+                :content="message.content"
+                :final="message.status === 'done' || message.status === 'failed'"
+                :is-dark="isDark"
+                :typewriter="message.status === 'streaming'"
+                :code-block-props="codeBlockProps"
+                smooth-streaming="auto"
+                :max-live-nodes="0"
+                :batch-rendering="true"
+                :render-batch-size="16"
+                :render-batch-delay="8"
+                :render-batch-budget-ms="4"
+                :fade="false"
+              />
+
+              <div
+                v-if="message.status === 'failed'"
+                class="mt-2 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+              >
+                <AlertCircle class="mt-0.5 size-4 shrink-0" />
+                <span class="min-w-0 break-words">{{ message.error }}</span>
+              </div>
+
+              <UsageBar :usage="message.usage" :context="message.context" />
+            </div>
           </div>
         </div>
       </template>
     </VirtualList>
 
-    <form class="shrink-0 border-t border-border p-3" @submit.prevent="sendMessage">
-      <div class="mx-auto flex max-w-3xl items-end gap-2">
-        <textarea
-          v-model="inputPrompt"
-          rows="1"
-          :placeholder="t('chat.inputPlaceholder')"
-          class="max-h-40 min-h-10 flex-1 resize-none rounded-xl border border-input bg-background px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring"
-          @keydown.enter.exact.prevent="sendMessage"
-        />
-        <Button
-          v-if="isSending"
-          type="button"
-          variant="destructive"
-          size="icon"
-          title="停止生成"
-          @click="stopStreaming"
-        >
-          <Square class="size-3.5 fill-current" />
-        </Button>
-        <Button v-else type="submit" size="icon" :disabled="!inputPrompt.trim()">
-          <Send class="size-4" />
-        </Button>
-      </div>
-    </form>
+    <ChatComposer
+      ref="composerRef"
+      v-model="inputPrompt"
+      :disabled="isSending"
+      @submit="handleSubmit"
+      @stop="stopStreaming"
+    />
   </div>
 </template>

@@ -31,10 +31,10 @@ export interface WebServer {
 
 export interface WebServerOptions {
   /**
-   * Overlay 路由钩子：请求 `/remotes/<appId>/<subpath>` 时优先查询 `<userData>/apps/<appId>/<activeVersion>/`，
+   * Overlay 路由钩子：支持 `/remotes/<appId>/@<releaseDir>/<subpath>` 与 `/remotes/<appId>/<subpath>`，
    * 返回 null 时回退到只读基座目录（`extraResources/web`）。
    */
-  resolveRemoteDir?: (appId: string) => string | null
+  resolveRemoteDir?: (appId: string, releaseDir?: string) => string | null
 }
 
 /**
@@ -118,9 +118,17 @@ function resolveOverlayOrBase(
     const slashIdx = rest.indexOf('/')
     if (slashIdx > 0) {
       const appId = rest.slice(0, slashIdx)
-      const subPath = rest.slice(slashIdx + 1)
-      const overlayRoot = options.resolveRemoteDir(appId)
-      if (overlayRoot) {
+      let subPath = rest.slice(slashIdx + 1)
+      let releaseDir: string | undefined
+      if (subPath.startsWith('@')) {
+        const releaseSlash = subPath.indexOf('/')
+        if (releaseSlash > 1) {
+          releaseDir = subPath.slice(1, releaseSlash)
+          subPath = subPath.slice(releaseSlash + 1)
+        }
+      }
+      const overlayRoot = options.resolveRemoteDir(appId, releaseDir)
+      if (overlayRoot && subPath) {
         const candidate = resolveInsideRoot(overlayRoot, `/${subPath}`)
         if (candidate) return { file: candidate, isOverlay: true }
       }

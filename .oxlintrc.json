@@ -24,7 +24,8 @@
     "**/.__mf__temp/**",
     "**/@mf-types/**",
     "**/coverage/**",
-    "apps/packages/maf/dist/**"
+    "**/.dist/**",
+    "**/native/**"
   ],
   "rules": {
     "no-debugger": "error",

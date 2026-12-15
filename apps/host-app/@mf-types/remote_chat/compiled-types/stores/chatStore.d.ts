@@ -1,4 +1,4 @@
-import type { ChatStreamEvent, ChatTraceStepDto, ChatUsage } from '@agent/api-client';
+import type { ChatStreamEvent, ChatTraceStepDto, ChatUsage } from '@kiriyama-agent/remote-sdk';
 export type ChatMessageStatus = 'pending' | 'streaming' | 'done' | 'failed';
 /** Agent 生命周期，驱动 trace 组件的状态图标与文案 */
 export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error';

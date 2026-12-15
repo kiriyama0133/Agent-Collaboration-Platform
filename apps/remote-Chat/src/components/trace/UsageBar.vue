@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from '@agent/locales'
-import type { ChatUsage } from '@agent/api-client'
+import type { ChatUsage } from '@kiriyama-agent/remote-sdk'
 import type { ChatContextSnapshot } from '../../stores/chatStore'
 
 const props = defineProps<{

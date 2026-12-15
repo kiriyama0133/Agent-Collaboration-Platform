@@ -24,10 +24,13 @@ export default defineConfig(({ mode }) => {
       federation({
         name: 'remote_agent',
         filename: 'remoteEntry.js',
+        dts: false,
         exposes: {
           './AgentApp': './src/components/AgentApp.vue',
           './AgentSidebar': './src/components/AgentSidebar.vue',
           './AgentTopDock': './src/components/AgentTopDock.vue',
+          './AgentBreadcrumbDock': './src/components/AgentBreadcrumbDock.vue',
+          './AgentFileSearchDock': './src/components/AgentFileSearchDock.vue',
           './AgentSettings': './src/components/AgentSettings.vue',
           './App': './src/App.vue',
         },

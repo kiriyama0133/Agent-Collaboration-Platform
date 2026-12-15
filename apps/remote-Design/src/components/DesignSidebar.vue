@@ -4,7 +4,10 @@ import { Plus, X } from 'lucide-vue-next'
 import { toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { useDesignStore } from '../stores/designStore'
+import { bindMafRuntime } from '../services/mafRuntime'
 import CanvasItem from './CanvasItem.vue'
+
+bindMafRuntime()
 
 /**
  * 宿主「共享容器」里属于 OpenPencil 的实例选择器：

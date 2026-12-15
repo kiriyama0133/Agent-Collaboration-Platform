@@ -1,11 +1,5 @@
-import { type AiProviderConfigDto } from '@agent/api-client';
+import { type MafAiConfigDto } from '@kiriyama-agent/remote-sdk';
 import { type ModelProviderId } from '../constants/modelProviders';
-/**
- * 模型配置走 /hubs/ai：打开设置面板时建连并读当前配置，关闭时断开。
- *
- * ApiKey 后端只在内存里留着，重启就没了；本机把它存在 sqlite 里（桌面端），
- * 打开这个面板时先补推一次，用户不用每次启动都重新粘一遍。
- */
 export declare function useModelSettings(): {
     providerId: import("vue").Ref<ModelProviderId, ModelProviderId>;
     provider: import("vue").ComputedRef<import("../constants/modelProviders").ModelProvider>;
@@ -18,16 +12,14 @@ export declare function useModelSettings(): {
     current: import("vue").Ref<{
         endpoint: string;
         modelId: string;
-        agentName: string;
-        configuredAtUtc: string;
-    } | null, AiProviderConfigDto | {
+        hasApiKey: boolean;
+    } | null, MafAiConfigDto | {
         endpoint: string;
         modelId: string;
-        agentName: string;
-        configuredAtUtc: string;
+        hasApiKey: boolean;
     } | null>;
     load: () => Promise<void>;
     selectProvider: (id: ModelProviderId) => void;
     apply: () => Promise<void>;
-    disconnect: () => void;
+    disconnect: () => undefined;
 };

@@ -8,6 +8,7 @@ import {
   type MafAiConfigInput,
   type MafBridge,
   type MafConversationListOptions,
+  type MafPlanDecisionInput,
   type MafRuntimeSnapshot,
   type MafSearchConfigDto,
   type MafSearchConfigInput,
@@ -48,6 +49,7 @@ export interface MafClient {
     failed?: boolean,
     attachments?: readonly ChatAttachmentDto[]
   ): Promise<boolean>
+  submitPlanDecision(input: MafPlanDecisionInput): Promise<boolean>
   configureAi(input: MafAiConfigInput): Promise<MafAiConfigDto>
   snapshot(): Promise<MafRuntimeSnapshot>
   configureSearch(input: MafSearchConfigInput): Promise<MafSearchConfigDto>
@@ -123,6 +125,8 @@ export function createMafClient(bridge: MafBridge): MafClient {
     },
     submitToolResult: async (callId, result, failed = false, attachments = []) =>
       unwrapMaf(await bridge.submitToolResult(callId, result, failed, attachments)).accepted,
+    submitPlanDecision: async (input) =>
+      unwrapMaf(await bridge.submitPlanDecision(input)).accepted,
     configureAi: async (input) => unwrapMaf(await bridge.configureAi(input)),
     snapshot: async () => unwrapMaf(await bridge.currentSnapshot()),
     configureSearch: async (input) => unwrapMaf(await bridge.configureSearch(input)),

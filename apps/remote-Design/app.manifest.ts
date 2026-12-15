@@ -19,10 +19,10 @@ export const manifest = defineRemoteApp({
     order: 30,
   },
   settingsTab: {
-    id: 'design-server',
+    id: 'design-settings',
     label: {
-      'zh-CN': 'OpenPencil 服务',
-      en: 'OpenPencil Server',
+      'zh-CN': 'OpenPencil',
+      en: 'OpenPencil',
     },
     icon: 'lucide:pen-tool',
     order: 60,
@@ -32,6 +32,10 @@ export const manifest = defineRemoteApp({
     sidebar: './DesignSidebar',
     settings: './DesignSettings',
   },
+  nativeModule: {
+    entry: 'native/Maf.Design.dll',
+  },
+  permissions: ['native:invoke'],
   readme: 'README.md',
 })
 

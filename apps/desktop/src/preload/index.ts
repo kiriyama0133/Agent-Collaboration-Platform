@@ -1,16 +1,15 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 import {
-  createMafBridge,
-  MAF_MODULE_ID,
+  DESKTOP_BRIDGE_KEY,
+  HOST_CLAIM_BRIDGE_KEY,
   NATIVE_CHANNELS,
   STORE_CHANNELS,
   type AppSettings,
   type DesignCanvasManifest,
   type DesignStorageBridge,
   type DesktopPlatform,
+  type HostPrivilegedBridge,
   type InstalledToolPluginDto,
-  type MafBridge,
   type PluginInstallResult,
   type PluginToolInvokeResult,
   type PluginsBridge,
@@ -22,9 +21,6 @@ import {
 } from '@agent/platform'
 import type { FsRequest, ProjectRequest } from '@agent/fs/bridge'
 
-/**
- * ipc 注册处
- */
 const shell: ShellTransport = (request: ShellRequest) => ipcRenderer.invoke('agent:shell', request)
 
 shell.onOutput = (listener: (event: ShellOutputEvent) => void) => {
@@ -50,16 +46,9 @@ const plugins: PluginsBridge = {
     ipcRenderer.invoke('agent:plugins:update-config', pluginId, config),
   readSkill: (pluginId: string, skillName: string): Promise<string | null> =>
     ipcRenderer.invoke('agent:plugins:read-skill', pluginId, skillName),
-  invokeTool: (
-    pluginId: string,
-    toolName: string,
-    args: Record<string, unknown>,
-    workspaceDir?: string
-  ): Promise<PluginToolInvokeResult> =>
-    ipcRenderer.invoke('agent:plugins:invoke-tool', pluginId, toolName, args, workspaceDir),
   readScript: (pluginId: string, relativePath: string): Promise<string | null> =>
     ipcRenderer.invoke('agent:plugins:read-script', pluginId, relativePath),
-  getPathForFile: (file: File): string => webUtils.getPathForFile(file)
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 }
 
 const design: DesignStorageBridge = {
@@ -72,9 +61,10 @@ const design: DesignStorageBridge = {
   writeFig: (canvasId: string, bytes: Uint8Array): Promise<void> =>
     ipcRenderer.invoke('agent:design:write-fig', canvasId, bytes),
   deleteFig: (canvasId: string): Promise<void> =>
-    ipcRenderer.invoke('agent:design:delete-fig', canvasId)
+    ipcRenderer.invoke('agent:design:delete-fig', canvasId),
 }
 
+/** 仅包含目录管理，不含按 appId 归属的私有文件/弹窗/外链调用 */
 const remoteApps: RemoteAppsBridge = {
   list: () => ipcRenderer.invoke('agent:remote-apps:list'),
   installFromPath: (sourcePath) => ipcRenderer.invoke('agent:remote-apps:install', sourcePath),
@@ -86,36 +76,8 @@ const remoteApps: RemoteAppsBridge = {
   uninstall: (appId) => ipcRenderer.invoke('agent:remote-apps:uninstall', appId),
   readReadme: (appId) => ipcRenderer.invoke('agent:remote-apps:read-readme', appId),
   checkUpdates: (registryUrl) => ipcRenderer.invoke('agent:remote-apps:check-updates', registryUrl),
-  readPrivateFile: (appId, relativePath) =>
-    ipcRenderer.invoke('agent:remote-apps:read-private', appId, relativePath),
-  writePrivateFile: (appId, relativePath, content) =>
-    ipcRenderer.invoke('agent:remote-apps:write-private', appId, relativePath, content),
-  pickPath: (appId, options) => ipcRenderer.invoke('agent:remote-apps:pick-path', appId, options),
-  openExternal: (appId, url) => ipcRenderer.invoke('agent:remote-apps:open-external', appId, url),
-  getPathForFile: (file: File) => webUtils.getPathForFile(file)
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
 }
-
-/**
- * 进程内 Agent 运行时的渲染进程面。它比其它通道多一条「推送」：
- * 一轮对话的事件是主进程按流 id 推回来的，这里负责筛选与退订。
- */
-/**
- * 数据库通道只认 SQL：表结构与仓储都在微应用自己的包里，宿主不解释语句内容。
- * `appId` 由宿主侧绑定后传进来，微应用拿到的 `StoreBridge` 已经固定住它自己的库。
- */
-const store = {
-  query: (appId: string, request: StoreQueryRequest) =>
-    ipcRenderer.invoke(STORE_CHANNELS.query, appId, request),
-  batch: (appId: string, items: readonly StoreQueryRequest[]) =>
-    ipcRenderer.invoke(STORE_CHANNELS.batch, appId, items),
-  migrate: (appId: string, statements: readonly string[]) =>
-    ipcRenderer.invoke(STORE_CHANNELS.migrate, appId, statements),
-}
-
-// 运行时模块统一走一条 invoke：模块 id + 方法名 + JSON 载荷，preload 不认识任何业务方法
-const maf: MafBridge = createMafBridge((method, payload) =>
-  ipcRenderer.invoke(NATIVE_CHANNELS.invoke, MAF_MODULE_ID, method, payload)
-)
 
 const agentBridge = {
   fs: (request: FsRequest) => ipcRenderer.invoke('agent:fs', request),
@@ -124,12 +86,10 @@ const agentBridge = {
   plugins,
   remoteApps,
   design,
-  maf,
-  store,
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('agent:settings:get'),
     update: (patch: Partial<AppSettings>): Promise<AppSettings> =>
-      ipcRenderer.invoke('agent:settings:update', patch)
+      ipcRenderer.invoke('agent:settings:update', patch),
   },
   window: {
     platform: process.platform as DesktopPlatform,
@@ -139,25 +99,57 @@ const agentBridge = {
     getState: () => ipcRenderer.invoke('agent:window:state'),
     onStateChange: (listener: (state: { maximized: boolean }) => void) => {
       const handler = (_event: IpcRendererEvent, state: { maximized: boolean }) => listener(state)
-
       ipcRenderer.on('agent:window:state-changed', handler)
       return () => {
         ipcRenderer.off('agent:window:state-changed', handler)
       }
-    }
+    },
+  },
+}
+
+/** 跨应用敏感通道：仅允许 host-app 在同步启动期一次性认领，之后立即锁死 */
+const privilegedBridge: HostPrivilegedBridge = {
+  invokeNative: (appId: string, method: string, payloadJson: string): Promise<string> =>
+    ipcRenderer.invoke(NATIVE_CHANNELS.invoke, appId, method, payloadJson),
+  store: {
+    query: (appId: string, request: StoreQueryRequest) =>
+      ipcRenderer.invoke(STORE_CHANNELS.query, appId, request),
+    batch: (appId: string, items: readonly StoreQueryRequest[]) =>
+      ipcRenderer.invoke(STORE_CHANNELS.batch, appId, items),
+    migrate: (appId: string, statements: readonly string[]) =>
+      ipcRenderer.invoke(STORE_CHANNELS.migrate, appId, statements),
+  },
+  invokePluginTool: (
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    workspaceDir?: string
+  ): Promise<PluginToolInvokeResult> =>
+    ipcRenderer.invoke('agent:plugins:invoke-tool', pluginId, toolName, args, workspaceDir),
+  remoteAppPrivate: {
+    readPrivateFile: (appId, relativePath) =>
+      ipcRenderer.invoke('agent:remote-apps:read-private', appId, relativePath),
+    writePrivateFile: (appId, relativePath, content) =>
+      ipcRenderer.invoke('agent:remote-apps:write-private', appId, relativePath, content),
+    pickPath: (appId, options) => ipcRenderer.invoke('agent:remote-apps:pick-path', appId, options),
+    openExternal: (appId, url) => ipcRenderer.invoke('agent:remote-apps:open-external', appId, url),
+  },
+}
+
+let claimed = false
+function claimOnce(): HostPrivilegedBridge {
+  if (claimed) {
+    throw new Error('HostPrivilegedBridge 已被宿主认领，禁止微应用二次获取')
   }
+  claimed = true
+  return privilegedBridge
 }
 
 if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('agentBridge', agentBridge)
-    contextBridge.exposeInMainWorld('electron', electronAPI)
-  } catch (error) {
-    console.error(error)
-  }
+  contextBridge.exposeInMainWorld(DESKTOP_BRIDGE_KEY, agentBridge)
+  contextBridge.exposeInMainWorld(HOST_CLAIM_BRIDGE_KEY, claimOnce)
 } else {
-  // @ts-ignore (define in dts)
-  window.agentBridge = agentBridge
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
+  const win = window as unknown as Record<string, unknown>
+  win[DESKTOP_BRIDGE_KEY] = agentBridge
+  win[HOST_CLAIM_BRIDGE_KEY] = claimOnce
 }

@@ -86,7 +86,7 @@ export function createProjectHandler(db: AppDatabase, getWindow: () => BrowserWi
 }
 
 function toAgentProject(row: ProjectRow): AgentProject {
-  return { id: row.id, name: row.name, createdAt: row.createdAt.toISOString() }
+  return { id: row.id, name: row.name, path: row.path, createdAt: row.createdAt.toISOString() }
 }
 
 /** 项目 id → 文件夹。fs 与命令执行共用这一份，工作目录和文件树才不会指向两个地方 */

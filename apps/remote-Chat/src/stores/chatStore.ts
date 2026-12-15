@@ -1,6 +1,11 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { ChatStreamEvent, ChatTraceStepDto, ChatUsage } from '@agent/api-client'
+import type {
+  ChatAttachmentDto,
+  ChatStreamEvent,
+  ChatTraceStepDto,
+  ChatUsage,
+} from '@kiriyama-agent/remote-sdk'
 
 export type ChatMessageStatus = 'pending' | 'streaming' | 'done' | 'failed'
 
@@ -26,6 +31,7 @@ export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  attachments?: ChatAttachmentDto[]
   status: ChatMessageStatus
   phase: AgentPhase
   steps: AgentStep[]
@@ -127,11 +133,12 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
     messages.value = list
   }
 
-  function appendUserMessage(content: string): string {
+  function appendUserMessage(content: string, attachments?: ChatAttachmentDto[]): string {
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
       content,
+      attachments: attachments && attachments.length > 0 ? attachments : undefined,
       status: 'done',
       phase: 'finished',
       steps: [],
@@ -186,6 +193,13 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
     switch (event.event) {
       case 'turn_started':
         message.phase = 'thinking'
+        if (event.estimatedInputTokens !== undefined && event.budgetTokens !== undefined) {
+          message.context = {
+            estimatedInputTokens: event.estimatedInputTokens,
+            budgetTokens: event.budgetTokens,
+            droppedMessages: event.droppedMessages ?? 0,
+          }
+        }
         break
 
       case 'thought_start':

@@ -3,9 +3,11 @@ import { ref } from 'vue'
 import { FolderPlus } from 'lucide-vue-next'
 import { detectRuntime } from '@agent/platform'
 import { useRemoteHost } from '@kiriyama-agent/remote-sdk'
+import { bindMafRuntime } from '../services/mafRuntime'
 import { useAgentProjectStore } from '../stores/agentProjectStore'
 import '../bootstrap'
 
+bindMafRuntime()
 const host = useRemoteHost()
 const store = useAgentProjectStore()
 const isDesktop = detectRuntime().capabilities.storage === 'native'
@@ -36,11 +38,11 @@ async function handleNewProject() {
   <button
     type="button"
     :disabled="creating"
-    class="inline-flex h-5 cursor-pointer items-center gap-1 rounded px-2 text-[11px] font-medium text-foreground/85 transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+    class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground/90 shadow-2xs transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
     title="新建 Agent 项目"
     @click="void handleNewProject()"
   >
-    <FolderPlus class="size-3 shrink-0" />
+    <FolderPlus class="size-3.5 shrink-0 text-primary" />
     <span>新建 Agent 项目</span>
   </button>
 </template>

@@ -22,7 +22,9 @@ export type RemoteAppNavSection = z.infer<typeof remoteAppNavSectionSchema>
  * 严禁向微应用裸露原始 ipcRenderer，所有原生能力必须在此显式声明并经宿主审批/门禁放行。
  */
 export const remoteAppPermissionSchema = z.enum([
-  /** 调用 manifest.dependencies 中声明的 runtime='node' 插件工具（经主进程隔离执行） */
+  /** 调用本微应用归属的进程内 C# Node-API 模块 */
+  'native:invoke',
+  /** 调用 manifest.dependencies 中声明的 runtime='node' 插件工具（经独立 utilityProcess 隔离执行） */
   'plugin:invoke',
   /** 读写微应用专属私有目录 <userData>/app-data/<appId>/ */
   'storage:private',
@@ -34,6 +36,16 @@ export const remoteAppPermissionSchema = z.enum([
   'shell:open-external',
 ])
 export type RemoteAppPermission = z.infer<typeof remoteAppPermissionSchema>
+
+export const remoteAppNativeModuleSchema = z.object({
+  /** 微应用包内 C# Node-API 模块相对路径，如 'native/Maf.Chat.dll' */
+  entry: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((val) => !val.includes('..') && val.endsWith('.dll'), 'nativeModule.entry 必须是包内相对 .dll 路径'),
+})
+export type RemoteAppNativeModule = z.infer<typeof remoteAppNativeModuleSchema>
 
 export const remoteAppNavSchema = z.object({
   /** 纯文本或语言映射（如 { 'zh-CN': '画布设计', en: 'Design' }），无需改动宿主 locales */
@@ -126,6 +138,8 @@ export const remoteAppManifestSchema = z.object({
   exposes: remoteAppExposesSchema.default({ app: './App' }),
   /** 联邦入口文件名（默认 'remoteEntry.js'） */
   entry: z.string().trim().min(1).default('remoteEntry.js'),
+  /** 可选：微应用自带的 C# Node-API 模块入口（如 { entry: 'native/Maf.Chat.dll' }） */
+  nativeModule: remoteAppNativeModuleSchema.optional(),
   /** 可选：应用说明文档相对路径（如 'README.md'），供 remote-Tools 详情页渲染展示 */
   readme: z.string().trim().min(1).optional(),
   /** 依赖的 @kiriyama-agent/tool-sdk 工具插件列表（id + guid，缺失时 Toast 提醒） */

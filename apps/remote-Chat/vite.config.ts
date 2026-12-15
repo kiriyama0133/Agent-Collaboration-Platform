@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
       federation({
         name: 'remote_chat',
         filename: 'remoteEntry.js',
+        dts: false,
         exposes: {
           './ChatApp': './src/components/ChatApp.vue',
           './ChatSidebar': './src/components/ChatSidebar.vue',

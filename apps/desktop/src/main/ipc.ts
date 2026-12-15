@@ -21,7 +21,7 @@ import type { AppStoreHost } from './store'
  * 渲染进程不能碰的库：`maf` 归进程内模块，`agent` 是宿主自己的 agent.db。
  * 微应用只能在自己的 `<appId>.db` 上执行 SQL。
  */
-const RESERVED_STORE_IDS = new Set(['maf', 'agent'])
+const RESERVED_STORE_IDS = new Set(['maf', 'agent', 'chat', 'agent_sessions'])
 
 /**
  * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理、OpenPencil 画布存储、

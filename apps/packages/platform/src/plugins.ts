@@ -82,8 +82,8 @@ export interface PluginsBridge {
   ): Promise<InstalledToolPluginDto | null>
   /** 按需读取已安装插件随附的 Skill 文档（渐进式披露） */
   readSkill(pluginId: string, skillName: string): Promise<string | null>
-  /** 在主进程真正执行已启用 node 插件的工具脚本 */
-  invokeTool(
+  /** 仅在宿主认领桥中提供；全局 agentBridge.plugins 不暴露此执行入口 */
+  invokeTool?(
     pluginId: string,
     toolName: string,
     args: Record<string, unknown>,

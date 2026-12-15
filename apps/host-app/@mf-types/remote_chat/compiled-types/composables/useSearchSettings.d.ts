@@ -1,9 +1,5 @@
-import { type SearchProviderConfigDto } from '@agent/api-client';
+import { type MafSearchConfigDto } from '@kiriyama-agent/remote-sdk';
 import { type SearchProviderId } from '../constants/searchProviders';
-/**
- * 搜索配置与模型配置共用 /hubs/ai，各自建连、各自断开。
- * ApiKey 只停留在内存：读回来的是 hasApiKey 布尔值，留空提交表示沿用旧值。
- */
 export declare function useSearchSettings(): {
     providerId: import("vue").Ref<SearchProviderId, SearchProviderId>;
     provider: import("vue").ComputedRef<import("../constants/searchProviders").SearchProvider>;
@@ -18,7 +14,7 @@ export declare function useSearchSettings(): {
         endpoint: string;
         maxResults: number;
         hasApiKey: boolean;
-    } | null, SearchProviderConfigDto | {
+    } | null, MafSearchConfigDto | {
         providerId: string;
         endpoint: string;
         maxResults: number;
@@ -28,5 +24,5 @@ export declare function useSearchSettings(): {
     load: () => Promise<void>;
     selectProvider: (id: SearchProviderId) => void;
     apply: () => Promise<void>;
-    disconnect: () => void;
+    disconnect: () => undefined;
 };

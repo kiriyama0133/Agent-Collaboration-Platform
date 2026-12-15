@@ -1,6 +1,15 @@
 <Solution>
-  <Folder Name="/apps/packages/">
-    <Project Path="apps/packages/maf/Maf.csproj" />
+  <Folder Name="/apps/remote-Chat/">
+    <Project Path="apps/remote-Chat/native/Maf.Chat.csproj" />
+    <Project Path="apps/remote-Chat/native/tests/Maf.Chat.Tests.csproj" />
+  </Folder>
+  <Folder Name="/apps/remote-Agent/">
+    <Project Path="apps/remote-Agent/native/Maf.Agent.csproj" />
+    <Project Path="apps/remote-Agent/native/tests/Maf.Agent.Tests.csproj" />
+  </Folder>
+  <Folder Name="/apps/remote-Design/">
+    <Project Path="apps/remote-Design/native/Maf.Design.csproj" />
+    <Project Path="apps/remote-Design/native/tests/Maf.Design.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="AGENTS.md" />

@@ -1,17 +1,21 @@
 import { createApp } from 'vue'
 import { i18n } from '@agent/locales'
 import { pinia } from '@agent/app-state'
-import { syncInstalledPluginsToRegistry } from '@agent/tools'
+import { claimHostBridge } from '@agent/platform'
+import { bindHostPluginExecutor, syncInstalledPluginsToRegistry } from '@agent/tools'
 import './style.css'
 import App from './App.vue'
 import { useAppSettings } from './composables/useAppSettings'
 import { initPreferences } from './composables/usePreferences'
 
-// 回填主题/字号/语言偏好，必须在 mount 前完成以避免首屏闪烁
+// 必须在任何动态联邦微应用加载前一次性认领宿主特权桥，切断微应用直接访问全局特权通道的可能
+const hostPrivileged = claimHostBridge()
+if (hostPrivileged) {
+  bindHostPluginExecutor(hostPrivileged.invokePluginTool)
+}
+
 initPreferences()
-// 启动时加载桌面端本机设置（同步 serverUrl 至 @agent/api-client）
 void useAppSettings().load()
-// 启动时把桌面端已启用的自有插件动态注册进全局 toolRegistry（按 platforms / appIds 分流）
 void syncInstalledPluginsToRegistry()
 
 const app = createApp(App)

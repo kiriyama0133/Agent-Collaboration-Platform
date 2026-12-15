@@ -49,6 +49,9 @@ export declare function useRemoteAppsCatalog(getBuiltinPlugins: () => readonly B
                 settings?: string | undefined;
             };
             entry: string;
+            nativeModule?: {
+                entry: string;
+            } | undefined;
             readme?: string | undefined;
             dependencies: {
                 id: string;
@@ -107,6 +110,9 @@ export declare function useRemoteAppsCatalog(getBuiltinPlugins: () => readonly B
                 settings?: string | undefined;
             };
             entry: string;
+            nativeModule?: {
+                entry: string;
+            } | undefined;
             readme?: string | undefined;
             dependencies: {
                 id: string;
@@ -166,6 +172,9 @@ export declare function useRemoteAppsCatalog(getBuiltinPlugins: () => readonly B
                 settings?: string | undefined;
             };
             entry: string;
+            nativeModule?: {
+                entry: string;
+            } | undefined;
             readme?: string | undefined;
             dependencies: {
                 id: string;

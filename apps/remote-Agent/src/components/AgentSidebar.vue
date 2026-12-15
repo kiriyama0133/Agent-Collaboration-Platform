@@ -4,6 +4,7 @@ import { Plus, X } from 'lucide-vue-next'
 import { ArkDialog, Button, Skeleton, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { detectRuntime } from '@agent/platform'
+import { bindMafRuntime } from '../services/mafRuntime'
 import { useAgentProjectStore } from '../stores/agentProjectStore'
 import ProjectItem from './ProjectItem.vue'
 import '../bootstrap'
@@ -12,6 +13,7 @@ import '../bootstrap'
  * 宿主「共享容器」里属于 Agent 的那一格：列出 agent 项目。
  * 来源是项目清单（web 为 projects.json，desktop 为 sqlite）——工作区里新建的文件夹不是项目，项目也不是文件夹。
  */
+bindMafRuntime()
 const { t } = useI18n()
 const store = useAgentProjectStore()
 /** 桌面端的项目是磁盘上的真实目录，所以"新建"变成选文件夹——判据是存储能力，不是平台名 */

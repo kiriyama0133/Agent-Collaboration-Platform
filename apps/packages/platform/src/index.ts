@@ -3,6 +3,10 @@
  * 业务代码读的是能力（capabilities），不是平台名。
  */
 
+import type { PluginToolInvokeResult } from './plugins'
+import type { RemoteAppsPrivateBridge } from './remoteApps'
+import type { BoundStoreTransport } from './store'
+
 export {
   clampShellLimits,
   DEFAULT_SHELL_LIMITS,
@@ -13,25 +17,31 @@ export {
   AGENT_LIMITS_BOUNDS,
   clampAgentLimits,
   clampAppSettings,
+  clampChatLimits,
   clampProviderConfig,
   clampServerConfig,
   DEFAULT_AGENT_LIMITS,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_CHAT_LIMITS,
   DEFAULT_PROVIDER_CONFIG,
   DEFAULT_SERVER_CONFIG,
   mergeAppSettings,
   SETTINGS_GROUPS,
   type AgentLimits,
   type AppSettings,
+  type ChatLimits,
   type ProviderConfig,
   type ServerConfig,
   type SettingsBridge,
   type SettingsGroup,
 } from './settings'
 export {
+  AGENT_MODULE_ID,
+  CHAT_MODULE_ID,
   createMafBridge,
   createUnavailableMafBridge,
   DEFAULT_AGENT_ID,
+  DESIGN_MODULE_ID,
   isMafError,
   MAF_MODULE_ID,
   MafError,
@@ -47,10 +57,16 @@ export {
   type ConversationMessageDto,
   type MafAiConfigDto,
   type MafAiConfigInput,
+  type MafAgentMode,
   type MafBridge,
   type MafChatStreamHandle,
   type MafConversationListOptions,
   type MafErrorDto,
+  type MafPlanDecisionDto,
+  type MafPlanDecisionInput,
+  type MafPlanOptionDto,
+  type MafPlanProposalDto,
+  type MafPlanStepDto,
   type MafResult,
   type MafRuntimeSnapshot,
   type MafSearchConfigDto,
@@ -68,10 +84,12 @@ export type {
   InstalledRemoteAppDto,
   RemoteAppInstallResult,
   RemoteAppManifestDto,
+  RemoteAppNativeModuleDto,
   RemoteAppPermissionTag,
   RemoteAppPlatformTag,
   RemoteAppRegistryItemDto,
   RemoteAppsBridge,
+  RemoteAppsPrivateBridge,
 } from './remoteApps'
 export type {
   DesignCanvasManifest,
@@ -106,8 +124,43 @@ export {
   type StoreRowMode,
 } from './store'
 
-/** 桌面端 preload 注入的桥。它与 FS 后端的选择必须同源，不能各判一套 */
+/** 桌面端 preload 注入的公共非跨应用桥 */
 export const DESKTOP_BRIDGE_KEY = 'agentBridge'
+
+/** 仅允许宿主启动期一次性认领的特权桥入口名（认领后即失效，微应用无法二次获取） */
+export const HOST_CLAIM_BRIDGE_KEY = '__claimHostBridge'
+
+export interface HostPrivilegedBridge {
+  invokeNative(appId: string, method: string, payloadJson: string): Promise<string>
+  store: BoundStoreTransport
+  invokePluginTool(
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    workspaceDir?: string
+  ): Promise<PluginToolInvokeResult>
+  remoteAppPrivate: RemoteAppsPrivateBridge
+}
+
+let claimedHostBridge: HostPrivilegedBridge | null | undefined
+
+/** 宿主应用在同步启动期调用一次，收走跨应用特权通道并保存在宿主模块闭包内 */
+export function claimHostBridge(): HostPrivilegedBridge | null {
+  if (claimedHostBridge !== undefined) return claimedHostBridge
+  if (typeof window === 'undefined') {
+    claimedHostBridge = null
+    return null
+  }
+
+  const claim = (window as unknown as Record<string, unknown>)[HOST_CLAIM_BRIDGE_KEY]
+  if (typeof claim !== 'function') {
+    claimedHostBridge = null
+    return null
+  }
+
+  claimedHostBridge = (claim as () => HostPrivilegedBridge)()
+  return claimedHostBridge
+}
 
 export type RuntimeKind = 'web' | 'desktop'
 

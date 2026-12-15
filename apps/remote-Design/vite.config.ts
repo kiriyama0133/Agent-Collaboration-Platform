@@ -43,6 +43,7 @@ export default defineConfig(({ mode }) => {
       federation({
         name: 'remote_design',
         filename: 'remoteEntry.js',
+        dts: false,
         exposes: {
           './DesignApp': './src/components/DesignApp.vue',
           './DesignSidebar': './src/components/DesignSidebar.vue',

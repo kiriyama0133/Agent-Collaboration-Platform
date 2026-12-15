@@ -5,11 +5,21 @@ import type {
   ConversationDto,
   ConversationMessageDto,
   ChatTraceStepDto,
-} from '@agent/api-client'
+  MafAgentMode,
+  MafPlanDecisionDto,
+  MafPlanProposalDto,
+} from '@kiriyama-agent/remote-sdk'
 import type { AgentFileChange, AgentImage } from '@agent/tools'
-import { streamAgentTurn, type AgentPrompt, type AgentTurnContext, type AgentTurnHandlers } from '../services/agentTurn'
+import {
+  streamAgentTurn,
+  submitAgentPlanDecision,
+  type AgentPrompt,
+  type AgentTurnContext,
+  type AgentTurnHandlers,
+} from '../services/agentTurn'
 import { captureActiveCanvasAttachment, type CanvasReference } from '../services/canvasMentions'
 import { COMMAND_TOOL_NAME } from '../services/shellTools'
+import { onMafSettingsChanged } from '../services/mafRuntime'
 import * as session from '../services/agentSession'
 
 export type AgentPhase = 'thinking' | 'generating' | 'tool_running' | 'finished' | 'error'
@@ -49,8 +59,12 @@ export interface AgentMessage {
   references?: string[]
   /** 用户消息引用的 OpenPencil 画布实例 */
   canvasReferences?: CanvasReference[]
-  /** 用户消息带的图片。历史消息里只有元信息，dataUrl 为空 */
+  /** 用户消息带的图片 */
   attachments?: ChatAttachmentDto[]
+  /** Plan 模式规划提案与 Human-in-the-Loop 确认状态 */
+  plan?: MafPlanProposalDto
+  planDecision?: MafPlanDecisionDto
+  submittingPlan?: boolean
 }
 
 /** 历史里的步骤已经结束，不存在「进行中」；失败态照实保留，便于回看当时哪步炸了 */
@@ -84,6 +98,7 @@ function toMessage(message: ConversationMessageDto): AgentMessage {
 export const useAgentChatStore = defineStore('remote-agent-chat', () => {
   const messages = ref<AgentMessage[]>([])
   const isRunning = ref(false)
+  const mode = ref<MafAgentMode>('agent')
   let currentAbort: AbortController | null = null
 
   function stop() {
@@ -157,21 +172,27 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
     }
   }
 
-  /** 进入项目时恢复最近一条会话：刷新页面后对话应当还在 */
-  async function restore() {
-    // 已有消息就不再从后端覆盖一遍（宿主重建组件、重复进入同一项目都会走这里）
-    if (isRunning.value || messages.value.length > 0) return
+  /** 进入项目时恢复最近一条会话；force=true 用于模型配置保存后重新拉取当前会话 */
+  async function restore(force = false) {
+    if (isRunning.value || (!force && messages.value.length > 0)) return
 
     loadingHistory.value = true
     historyError.value = undefined
 
     try {
       const list = await refreshConversations()
-      const latest = list[0]
-      if (!latest) return
+      const targetId =
+        activeId.value && list.some((item) => item.id === activeId.value)
+          ? activeId.value
+          : list[0]?.id
+      if (!targetId) {
+        activeId.value = undefined
+        messages.value = []
+        return
+      }
 
-      const history = await session.openConversation(latest.id)
-      activeId.value = latest.id
+      const history = await session.openConversation(targetId)
+      activeId.value = targetId
       messages.value = history.map(toMessage)
     } catch (error) {
       historyError.value = error instanceof Error ? error.message : String(error)
@@ -179,6 +200,10 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       loadingHistory.value = false
     }
   }
+
+  onMafSettingsChanged(() => {
+    void restore(true)
+  })
 
   async function send(
     prompt: AgentPrompt,
@@ -269,6 +294,16 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       fileChanged(change) {
         onFileChange?.(change)
       },
+      planRequested(plan) {
+        closeRunningSteps(reply)
+        reply.plan = plan
+        reply.planDecision = undefined
+        reply.submittingPlan = false
+      },
+      planResolved(decision) {
+        reply.planDecision = decision
+        reply.submittingPlan = false
+      },
       delta(delta) {
         closeRunningSteps(reply, 'thought')
         reply.content += delta
@@ -289,6 +324,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
           ...context,
           conversationId,
           prompt: prompt.text,
+          mode: prompt.mode ?? mode.value,
           references: prompt.references,
           canvasReferences: prompt.canvasReferences,
           attachments: mergedAttachments,
@@ -320,14 +356,36 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
     }
   }
 
+  async function decidePlan(messageId: string, decision: MafPlanDecisionDto) {
+    const target = messages.value.find((item) => item.id === messageId)
+    if (!target?.plan || target.submittingPlan) return
+    target.submittingPlan = true
+    try {
+      const accepted = await submitAgentPlanDecision({
+        requestId: target.plan.requestId,
+        approved: decision.approved,
+        selectedOptionId: decision.selectedOptionId ?? null,
+        selectedOptionLabel: decision.selectedOptionLabel ?? null,
+        customInput: decision.customInput ?? null,
+      })
+      if (accepted) {
+        target.planDecision = decision
+      }
+    } finally {
+      target.submittingPlan = false
+    }
+  }
+
   return {
     messages,
     isRunning,
+    mode,
     conversations,
     activeId,
     loadingHistory,
     historyError,
     send,
+    decidePlan,
     stop,
     open,
     restore,

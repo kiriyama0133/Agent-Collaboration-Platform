@@ -53,6 +53,12 @@ interface DesktopPluginsBridgeLike {
 
 const PROVIDER_PREFIX = 'installed-plugin:'
 const activeProviderIds = new Set<string>()
+let hostPluginExecutor: DesktopPluginsBridgeLike['invokeTool'] | undefined
+
+/** 由宿主应用在启动认领特权桥后注入一次，避免在 window.agentBridge 上裸露 invokeTool */
+export function bindHostPluginExecutor(executor: DesktopPluginsBridgeLike['invokeTool']): void {
+  hostPluginExecutor = executor
+}
 
 function getPluginsBridge(): DesktopPluginsBridgeLike | null {
   if (typeof window === 'undefined') return null
@@ -178,8 +184,8 @@ export async function syncInstalledPluginsToRegistry(
     const providerId = `${PROVIDER_PREFIX}${plugin.id}`
 
     let tools: AgentTool[] = []
-    if (plugin.manifest.runtime === 'node' && bridge.invokeTool) {
-      const invoke = bridge.invokeTool
+    const invoke = hostPluginExecutor ?? bridge.invokeTool
+    if (plugin.manifest.runtime === 'node' && invoke) {
       tools = plugin.manifest.tools.map((entry) => ({
         definition: {
           name: entry.name,

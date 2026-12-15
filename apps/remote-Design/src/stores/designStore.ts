@@ -11,7 +11,7 @@ import {
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { exportFigFile, parseFigFile, readFigFile } from '@open-pencil/core/io/formats/fig'
 import { renderNodesToImage } from '@open-pencil/core/io/formats/raster'
-import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg'
+import { createSVGNodes, renderNodesToSVG } from '@open-pencil/core/io/formats/svg'
 import {
   OPENPENCIL_BRIDGE_KEY,
   type DeleteNodesReceipt,
@@ -404,6 +404,29 @@ export const useDesignStore = defineStore('openpencil-design', () => {
     }
     await saveActiveCanvas()
     return record
+  }
+
+  async function importSvgFromFile(file: File): Promise<{ id: string; name: string }> {
+    const svgText = await file.text()
+    const cleanName = file.name.replace(/\.svg$/i, '') || 'Imported SVG'
+    const existing = editor.getChildren(editor.state.currentPageId)
+    const offsetX =
+      existing.length > 0
+        ? Math.round(Math.max(...existing.map((node) => node.x + node.width)) + 48)
+        : 80
+    const created = createSVGNodes(editor.graph, editor.state.currentPageId, svgText, {
+      name: cleanName,
+      x: offsetX,
+      y: 80,
+    })
+    if (!created) {
+      throw new Error('SVG 解析失败，请确认文件包含有效 SVG 标记')
+    }
+    editor.select([created.id])
+    editor.requestRender()
+    editor.zoomToFit()
+    await saveActiveCanvas()
+    return { id: created.id, name: created.name || cleanName }
   }
 
   function getExportTargetIds(nodeId?: string, includeSelectionFallback = true): string[] {
@@ -1233,6 +1256,7 @@ export const useDesignStore = defineStore('openpencil-design', () => {
     togglePinCanvas,
     deleteCanvas,
     importFigFromFile,
+    importSvgFromFile,
     exportSvgMarkup,
     exportPngDataUrl,
     exportFigBytes,

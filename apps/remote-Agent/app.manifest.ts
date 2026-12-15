@@ -19,15 +19,29 @@ export const manifest = defineRemoteApp({
     order: 20,
   },
   settingsTab: {
-    id: 'agent-server',
+    id: 'agent-runtime',
     label: {
-      'zh-CN': 'Agent 服务',
-      en: 'Agent Server',
+      'zh-CN': 'Agent 运行时',
+      en: 'Agent Runtime',
     },
     icon: 'lucide:bot',
     order: 55,
   },
   dockWidgets: [
+    {
+      id: 'agent-breadcrumb',
+      region: 'top-left',
+      scope: 'active-app',
+      order: 10,
+      expose: './AgentBreadcrumbDock',
+    },
+    {
+      id: 'agent-file-search',
+      region: 'top-center',
+      scope: 'active-app',
+      order: 10,
+      expose: './AgentFileSearchDock',
+    },
     {
       id: 'agent-new-project',
       region: 'top-right',
@@ -41,6 +55,10 @@ export const manifest = defineRemoteApp({
     sidebar: './AgentSidebar',
     settings: './AgentSettings',
   },
+  nativeModule: {
+    entry: 'native/Maf.Agent.dll',
+  },
+  permissions: ['native:invoke', 'plugin:invoke'],
   readme: 'README.md',
 })
 

@@ -215,11 +215,11 @@ export declare const pencilUpsertNodesTool: import("@kiriyama-agent/tool-sdk").D
             absolute: "absolute";
         }>>;
         type: z.ZodEnum<{
+            path: "path";
             frame: "frame";
             rect: "rect";
             ellipse: "ellipse";
             text: "text";
-            path: "path";
         }>;
         name: z.ZodOptional<z.ZodString>;
         x: z.ZodNumber;
@@ -307,8 +307,8 @@ export declare const pencilDeleteNodesTool: import("@kiriyama-agent/tool-sdk").D
 export declare const pencilCheckLayoutTool: import("@kiriyama-agent/tool-sdk").DefinedTool<{
     canvasId: z.ZodOptional<z.ZodString>;
     minSeverity: z.ZodOptional<z.ZodEnum<{
-        warning: "warning";
         info: "info";
+        warning: "warning";
     }>>;
     rules: z.ZodOptional<z.ZodArray<z.ZodString>>;
 }, Record<string, unknown>>;

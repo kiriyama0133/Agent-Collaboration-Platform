@@ -1,23 +1,18 @@
 import { computed, ref } from 'vue'
 import { useI18n } from '@agent/locales'
 import { toaster } from '@agent/design-system'
-import {
-  HubConnectionTimeoutError,
-  configureSearchProvider,
-  createSettingsConnection,
-  fetchSearchProviderConfig,
-  parseServerError,
-  startHubConnection,
-  type HubConnection,
-  type SearchProviderConfigDto,
-} from '@agent/api-client'
+import { isMafError, type MafSearchConfigDto } from '@kiriyama-agent/remote-sdk'
 import { SEARCH_PROVIDERS, findSearchProvider, type SearchProviderId } from '../constants/searchProviders'
+import { bindMafRuntime, getMafClient } from '../services/mafRuntime'
 
-/**
- * 搜索配置与模型配置共用 /hubs/ai，各自建连、各自断开。
- * ApiKey 只停留在内存：读回来的是 hasApiKey 布尔值，留空提交表示沿用旧值。
- */
+function normalizeEndpoint(endpoint: string): string {
+  return endpoint.trim().toLowerCase().replace(/\/+$/, '')
+}
+
+const disconnect = () => undefined
+
 export function useSearchSettings() {
+  bindMafRuntime()
   const { t, te } = useI18n()
 
   const providerId = ref<SearchProviderId>(SEARCH_PROVIDERS[0].id)
@@ -26,14 +21,14 @@ export function useSearchSettings() {
   const apiKey = ref('')
   const loading = ref(false)
   const saving = ref(false)
-  const current = ref<SearchProviderConfigDto | null>(null)
-
-  let connection: HubConnection | null = null
+  const current = ref<MafSearchConfigDto | null>(null)
 
   const provider = computed(() => findSearchProvider(providerId.value))
-  const keepsStoredKey = computed(
-    () => !!current.value?.hasApiKey && current.value.providerId === providerId.value
-  )
+  const keepsStoredKey = computed(() => {
+    if (!current.value?.hasApiKey || current.value.providerId !== providerId.value) return false
+    const currentEndpoint = current.value.endpoint || findSearchProvider(current.value.providerId).endpoint
+    return normalizeEndpoint(currentEndpoint) === normalizeEndpoint(endpoint.value)
+  })
   const canApply = computed(
     () =>
       !saving.value &&
@@ -45,23 +40,14 @@ export function useSearchSettings() {
 
   function describe(error: unknown): string | undefined {
     if (!error) return undefined
-    if (error instanceof HubConnectionTimeoutError) return t('settings.search.timeout')
-
-    const { code, message } = parseServerError(error)
-    const key = code ? `errorCodes.${code}` : ''
-    return key && te(key) ? t(key) : message
+    if (isMafError(error)) {
+      const key = error.code ? `errorCodes.${error.code}` : ''
+      return key && te(key) ? t(key) : error.message
+    }
+    return error instanceof Error ? error.message : String(error)
   }
 
-  async function ensureConnection(): Promise<HubConnection> {
-    if (connection) return connection
-
-    const created = createSettingsConnection()
-    await startHubConnection(created)
-    connection = created
-    return created
-  }
-
-  function adoptConfig(config: SearchProviderConfigDto) {
+  function adoptConfig(config: MafSearchConfigDto) {
     current.value = config
     providerId.value = findSearchProvider(config.providerId).id
     endpoint.value = config.endpoint || findSearchProvider(config.providerId).endpoint
@@ -72,7 +58,8 @@ export function useSearchSettings() {
   async function load() {
     loading.value = true
     try {
-      adoptConfig(await fetchSearchProviderConfig(await ensureConnection()))
+      const snapshot = await getMafClient().snapshot()
+      adoptConfig(snapshot.search)
     } catch (error) {
       toaster.create({
         type: 'error',
@@ -85,7 +72,6 @@ export function useSearchSettings() {
     }
   }
 
-  /** 换服务商必然换账号，输入框里的旧 Key 不能顺手发过去 */
   function selectProvider(id: SearchProviderId) {
     providerId.value = id
     endpoint.value = findSearchProvider(id).endpoint
@@ -97,7 +83,7 @@ export function useSearchSettings() {
 
     saving.value = true
     try {
-      const config = await configureSearchProvider(await ensureConnection(), {
+      const config = await getMafClient().configureSearch({
         providerId: providerId.value,
         apiKey: apiKey.value.trim(),
         endpoint: endpoint.value.trim(),
@@ -120,12 +106,6 @@ export function useSearchSettings() {
     } finally {
       saving.value = false
     }
-  }
-
-  function disconnect() {
-    const active = connection
-    connection = null
-    if (active) void active.stop()
   }
 
   return {

@@ -27,6 +27,8 @@ watch(
       const remaining = MIN_PLACEHOLDER_MS - (performance.now() - startedAt)
       if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
       if (id === requestId) component.value = module.default
+    } catch (error) {
+      console.error('[remote] sidebar load failed', error)
     } finally {
       if (id === requestId) isPlaceholder.value = false
     }

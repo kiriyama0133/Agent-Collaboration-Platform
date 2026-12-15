@@ -136,11 +136,12 @@ function pickUniqueName(existingNames: Set<string>, originalName: string, isDire
   return candidate
 }
 
-export function useAgentWorkspace() {
+function createAgentWorkspaceState() {
   const nodes = ref<FileNode[]>([])
   const expanded = ref<string[]>([])
   const tabs = ref<OpenFile[]>([])
   const activePath = ref<string>()
+  const selectedPath = ref<string>()
   const clipboard = ref<FileNode | null>(null)
   const busy = ref(false)
   const errorKey = ref<string>()
@@ -190,6 +191,7 @@ export function useAgentWorkspace() {
     expanded.value = []
     tabs.value = []
     activePath.value = undefined
+    selectedPath.value = undefined
     clipboard.value = null
     clearError()
   }
@@ -513,11 +515,26 @@ export function useAgentWorkspace() {
     if (!hadLocalEdits) tab.content = change.after
   }
 
+  /** 展开文件全部祖先目录、高亮文件树节点并在编辑器中打开（供顶部搜索框与面包屑跳转使用） */
+  async function revealAndOpenFile(path: string) {
+    expanded.value = [...new Set([...expanded.value, ...ancestorsOf(path)])]
+    selectedPath.value = path
+    await openFile(path)
+  }
+
+  /** 在文件树中展开并定位某个目录节点（供顶部面包屑点击目录段使用） */
+  function revealDirectory(dirPath: string) {
+    const normalized = dirPath.startsWith('/') ? dirPath : `/${dirPath}`
+    expanded.value = [...new Set([...expanded.value, ...ancestorsOf(normalized), normalized])]
+    selectedPath.value = normalized
+  }
+
   return {
     nodes,
     expanded,
     tabs,
     activePath,
+    selectedPath,
     activeName,
     clipboard,
     content,
@@ -530,6 +547,8 @@ export function useAgentWorkspace() {
     reset,
     reload,
     openFile,
+    revealAndOpenFile,
+    revealDirectory,
     closeFile,
     togglePin,
     saveFile,
@@ -542,4 +561,11 @@ export function useAgentWorkspace() {
     applyExternalChange,
     clearError,
   }
+}
+
+let sharedWorkspaceState: ReturnType<typeof createAgentWorkspaceState> | null = null
+
+export function useAgentWorkspace() {
+  sharedWorkspaceState ??= createAgentWorkspaceState()
+  return sharedWorkspaceState
 }

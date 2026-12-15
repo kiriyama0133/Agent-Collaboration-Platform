@@ -61,7 +61,7 @@ export function useDynamicRemotes(onAppDisposed?: (appId: string) => void) {
       }
 
       const toRegister = enabled.filter((item) => {
-        const sig = `${item.activeVersion}:${item.entryPath}`
+        const sig = `${item.activeVersion}:${item.manifest.sha256 ?? ''}:${item.updatedAt}:${item.entryPath}`
         const changed = registeredSignatures.get(item.id) !== sig
         if (changed) {
           if (registeredSignatures.has(item.id)) {

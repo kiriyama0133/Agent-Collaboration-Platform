@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { AgentTrace, Dropdown, Skeleton, VirtualList, type DropdownItem } from '@agent/design-system'
+import {
+  AgentTrace,
+  Dropdown,
+  PlanApprovalCard,
+  Skeleton,
+  VirtualList,
+  type DropdownItem,
+} from '@agent/design-system'
 import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
 import { globalStore } from '@agent/app-state'
@@ -220,6 +227,14 @@ function nameOf(path: string) {
                 :theme="theme"
               />
 
+              <PlanApprovalCard
+                v-if="message.plan"
+                :plan="message.plan"
+                :decision="message.planDecision"
+                :submitting="message.submittingPlan"
+                @decide="(decision) => store.decidePlan(message.id, decision)"
+              />
+
               <MarkdownRender
                 v-if="message.content"
                 mode="chat"
@@ -250,6 +265,12 @@ function nameOf(path: string) {
       </template>
     </VirtualList>
 
-    <ChatComposer ref="composer" :disabled="isRunning" @submit="onSubmit" @stop="store.stop()" />
+    <ChatComposer
+      ref="composer"
+      v-model:mode="store.mode"
+      :disabled="isRunning"
+      @submit="onSubmit"
+      @stop="store.stop()"
+    />
   </div>
 </template>

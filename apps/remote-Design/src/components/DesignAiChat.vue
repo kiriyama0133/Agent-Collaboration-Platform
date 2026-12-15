@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import type { ChatTraceStepDto, ConversationDto, ConversationMessageDto } from '@agent/api-client'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
+import type {
+  ChatTraceStepDto,
+  ConversationDto,
+  ConversationMessageDto,
+  MafAgentMode,
+  MafPlanDecisionDto,
+  MafPlanProposalDto,
+} from '@kiriyama-agent/remote-sdk'
 import {
   AgentTrace,
-  Button,
-  Dropdown,
+  PlanApprovalCard,
   Skeleton,
   VirtualList,
   type AgentPhase,
@@ -13,33 +19,64 @@ import {
 } from '@agent/design-system'
 import { MarkdownRender } from '@agent/design-system/markdown'
 import { globalStore } from '@agent/app-state'
-import { AlertCircle, Check, History, Plus, Send, Sparkles, Square } from 'lucide-vue-next'
+import { useEditor } from '@open-pencil/vue'
+import {
+  AlertCircle,
+  AtSign,
+  Check,
+  Circle,
+  Component as ComponentIcon,
+  Frame,
+  ListChecks,
+  Plus,
+  Send,
+  Sparkles,
+  Square,
+  Star,
+  Type,
+  X,
+} from 'lucide-vue-next'
 import { useDesignStore } from '../stores/designStore'
 import {
   describeDesignAgentError,
   listDesignConversations,
   loadDesignConversationMessages,
   runDesignAgentTurn,
+  submitDesignPlanDecision,
 } from '../services/designAgentSession'
+import {
+  extractAssistantStructuredInsights,
+  getInteractiveStylePresets,
+  isComponentNodeType,
+  parseStoredUserMessage,
+  type AssistantStructuredInsights,
+  type CanvasLayerCandidate,
+  type MentionedLayerRef,
+  type PaletteSwatchItem,
+  type StylePresetOption,
+} from '../services/designMentions'
 import { resetStyleGuideSession, setStyleGuideSession } from '../services/designStyleGuides'
+import { getSemanticTokenPalette, rgbaToHex } from '../services/designTokens'
+import { bindMafRuntime, onMafRuntimeBound, onMafSettingsChanged } from '../services/mafRuntime'
+import DesignLayerMentionPopover from './DesignLayerMentionPopover.vue'
+import DesignStructuredBlocks from './DesignStructuredBlocks.vue'
+
+bindMafRuntime()
 
 interface DesignMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  mentions: MentionedLayerRef[]
   status: 'streaming' | 'done' | 'failed'
   phase: AgentPhase
   steps: AgentStep[]
   startedAt: number
   durationMs?: number
   error?: string
-}
-
-/** 回显历史用户消息时剥离前端自动拼接的画布上下文与首轮 Skill 块，避免界面出现大段系统提示 */
-function cleanUserPrompt(text: string): string {
-  const marker = '\n\n[当前 OpenPencil 画布：'
-  const idx = text.indexOf(marker)
-  return idx >= 0 ? text.slice(0, idx) : text
+  plan?: MafPlanProposalDto
+  planDecision?: MafPlanDecisionDto
+  submittingPlan?: boolean
 }
 
 function toDesignSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
@@ -57,10 +94,14 @@ function toDesignSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
 
 function toDesignMessage(dto: ConversationMessageDto): DesignMessage {
   const isAssistant = dto.role === 'assistant'
+  const parsed = isAssistant
+    ? { content: dto.text, mentions: [] }
+    : parseStoredUserMessage(dto.text)
   return {
     id: dto.id,
     role: isAssistant ? 'assistant' : 'user',
-    content: isAssistant ? dto.text : cleanUserPrompt(dto.text),
+    content: parsed.content,
+    mentions: parsed.mentions,
     status: 'done',
     phase: 'finished',
     steps: toDesignSteps(dto.steps),
@@ -69,6 +110,7 @@ function toDesignMessage(dto: ConversationMessageDto): DesignMessage {
 }
 
 const store = useDesignStore()
+const editor = useEditor()
 const isDark = computed(() => globalStore.theme === 'dark')
 const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
 
@@ -77,7 +119,17 @@ const conversations = ref<ConversationDto[]>([])
 const conversationId = ref<string | null>(null)
 const loadingHistory = ref(false)
 const draft = ref('')
+const mentionedLayers = ref<MentionedLayerRef[]>([])
+const agentMode = ref<MafAgentMode>('agent')
 const isRunning = ref(false)
+
+const composerRootRef = ref<HTMLElement | null>(null)
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
+const mentionPopoverRef = ref<InstanceType<typeof DesignLayerMentionPopover> | null>(null)
+const mentionOpen = ref(false)
+const inlineMentionRange = ref<{ start: number; end: number; query: string } | null>(null)
+const mentionActiveIndex = ref(0)
+
 let activeAbort: AbortController | null = null
 let loadToken = 0
 
@@ -85,13 +137,56 @@ function stopTurn() {
   activeAbort?.abort()
 }
 
-const suggestions = [
-  '查看当前画布上有哪些图层',
-  '用 saas-clean 风格画一个登录设置卡片',
-  '把当前画布导出为干净的 SVG 代码',
-]
-
 const keyOfMessage = (message: DesignMessage) => message.id
+const stylePresets = getInteractiveStylePresets()
+
+const canvasLayers = computed<CanvasLayerCandidate[]>(() => {
+  void editor.state.sceneVersion
+  const selectedSet = editor.state.selectedIds
+  return editor.getLayerTree().map(({ node, depth }) => ({
+    id: node.id,
+    name: node.name || node.type,
+    type: node.type,
+    width: Math.round(node.width),
+    height: Math.round(node.height),
+    depth,
+    selected: selectedSet.has(node.id),
+    isComponent: isComponentNodeType(node.type),
+    fillHex: rgbaToHex(node.fills?.[0]?.color),
+    textPreview: node.type === 'TEXT' ? node.text : undefined,
+  }))
+})
+
+const selectedCanvasLayers = computed(() => canvasLayers.value.filter((item) => item.selected))
+const primarySelectedLayer = computed(() => selectedCanvasLayers.value[0] ?? null)
+
+const contextBadgeLabel = computed(() => {
+  if (selectedCanvasLayers.value.length > 1) {
+    return `${primarySelectedLayer.value?.name ?? '图层'} +${selectedCanvasLayers.value.length - 1}`
+  }
+  if (primarySelectedLayer.value) {
+    return primarySelectedLayer.value.name
+  }
+  return store.activeCanvas?.name ?? 'OpenPencil'
+})
+
+const mentionedIdSet = computed(() => new Set(mentionedLayers.value.map((item) => item.id)))
+
+const recommendedSwatches = computed<PaletteSwatchItem[]>(() => {
+  void globalStore.theme
+  const palette = getSemanticTokenPalette()
+  const wanted = ['$primary', '$bg', '$surface-muted', '$border']
+  const swatches: PaletteSwatchItem[] = []
+  for (const tokenName of wanted) {
+    const found = palette.tokens.find((item) => item.token === tokenName)
+    if (found?.hex) {
+      swatches.push({ token: found.token, hex: found.hex.toUpperCase() })
+    }
+  }
+  return swatches
+})
+
+const paletteTitle = computed(() => `推荐色板 · ${isDark.value ? 'Dark' : 'Light'}`)
 
 const historyItems = computed<DropdownItem[]>(() => {
   const head: DropdownItem = { value: 'new', label: '新对话' }
@@ -108,6 +203,174 @@ const historyItems = computed<DropdownItem[]>(() => {
     })),
   ]
 })
+
+function iconForLayer(type: string): Component {
+  if (isComponentNodeType(type)) return ComponentIcon
+  if (type === 'FRAME' || type === 'SECTION' || type === 'GROUP') return Frame
+  if (type === 'TEXT') return Type
+  if (type === 'ELLIPSE') return Circle
+  if (type === 'STAR' || type === 'POLYGON' || type === 'VECTOR') return Star
+  return Square
+}
+
+function focusLayerOnCanvas(layerId: string) {
+  if (!editor.getNode(layerId)) return
+  editor.select([layerId])
+  editor.requestRender()
+}
+
+function addLayerMention(layer: MentionedLayerRef) {
+  if (!mentionedIdSet.value.has(layer.id)) {
+    mentionedLayers.value = [...mentionedLayers.value, layer]
+  }
+
+  if (inlineMentionRange.value) {
+    const { start, end } = inlineMentionRange.value
+    const before = draft.value.slice(0, start)
+    const after = draft.value.slice(end)
+    draft.value = `${before}${after}`
+  }
+
+  closeMentionPopover()
+  void nextTick(() => {
+    textareaRef.value?.focus()
+  })
+}
+
+function removeLayerMention(layerId: string) {
+  mentionedLayers.value = mentionedLayers.value.filter((item) => item.id !== layerId)
+}
+
+function toggleContextBadgeMention() {
+  if (selectedCanvasLayers.value.length === 0) return
+  for (const layer of selectedCanvasLayers.value) {
+    if (!mentionedIdSet.value.has(layer.id)) {
+      mentionedLayers.value = [...mentionedLayers.value, layer]
+    }
+  }
+  void nextTick(() => {
+    textareaRef.value?.focus()
+  })
+}
+
+function toggleManualMentionPopover() {
+  if (mentionOpen.value && inlineMentionRange.value === null) {
+    closeMentionPopover()
+    return
+  }
+  inlineMentionRange.value = null
+  mentionActiveIndex.value = 0
+  mentionOpen.value = true
+}
+
+function closeMentionPopover() {
+  mentionOpen.value = false
+  inlineMentionRange.value = null
+}
+
+function syncInlineMentionFromCaret() {
+  const el = textareaRef.value
+  if (!el) return
+  const caret = el.selectionStart ?? draft.value.length
+  const head = draft.value.slice(0, caret)
+  const match = /(?:^|\s)(@([^\s@]*))$/.exec(head)
+  if (!match) {
+    if (inlineMentionRange.value !== null) {
+      closeMentionPopover()
+    }
+    return
+  }
+
+  const tokenText = match[1]
+  const query = match[2] ?? ''
+  const start = caret - tokenText.length
+  inlineMentionRange.value = { start, end: caret, query }
+  mentionActiveIndex.value = 0
+  mentionOpen.value = true
+}
+
+function onTextareaInput() {
+  syncInlineMentionFromCaret()
+}
+
+function onTextareaKeydown(event: KeyboardEvent) {
+  if (mentionOpen.value) {
+    const candidates = mentionPopoverRef.value?.filteredLayers ?? []
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (candidates.length > 0) {
+        mentionActiveIndex.value = (mentionActiveIndex.value + 1) % candidates.length
+      }
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (candidates.length > 0) {
+        mentionActiveIndex.value =
+          (mentionActiveIndex.value - 1 + candidates.length) % candidates.length
+      }
+      return
+    }
+    if ((event.key === 'Enter' || event.key === 'Tab') && candidates.length > 0) {
+      event.preventDefault()
+      const picked = candidates[mentionActiveIndex.value] ?? candidates[0]
+      if (picked) addLayerMention(picked)
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeMentionPopover()
+      return
+    }
+  }
+
+  if (
+    event.key === 'Backspace' &&
+    draft.value.length === 0 &&
+    mentionedLayers.value.length > 0
+  ) {
+    mentionedLayers.value = mentionedLayers.value.slice(0, -1)
+    return
+  }
+
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault()
+    void submit()
+  }
+}
+
+function handleDocumentPointerDown(event: MouseEvent) {
+  if (!mentionOpen.value) return
+  const root = composerRootRef.value
+  if (root && !root.contains(event.target as Node)) {
+    closeMentionPopover()
+  }
+}
+
+function insightsForMessage(message: DesignMessage): AssistantStructuredInsights {
+  if (message.role !== 'assistant' || message.status === 'streaming') {
+    return { hexColors: [], presets: [], referencedLayers: [] }
+  }
+  return extractAssistantStructuredInsights(message.content, canvasLayers.value)
+}
+
+function applyStylePreset(preset: StylePresetOption) {
+  if (isRunning.value) return
+  const activeMentions =
+    mentionedLayers.value.length > 0
+      ? [...mentionedLayers.value]
+      : [...selectedCanvasLayers.value]
+
+  const targetDesc =
+    activeMentions.length > 0
+      ? `针对引用图层（${activeMentions.map((item) => `@${item.name}`).join('、')}）`
+      : `围绕当前画布「${store.activeCanvas?.name ?? 'OpenPencil'}」`
+
+  void submit(
+    `请读取并使用 ${preset.key} 设计规范，${targetDesc}生成或优化符合该风格的高完成度视觉方案。`,
+    activeMentions
+  )
+}
 
 async function refreshCanvasConversations(canvasId: string): Promise<ConversationDto[]> {
   try {
@@ -140,6 +403,8 @@ async function restoreCanvasHistory(canvasId: string) {
   const token = ++loadToken
   loadingHistory.value = true
   messages.value = []
+  mentionedLayers.value = []
+  closeMentionPopover()
   conversationId.value = null
   conversations.value = []
 
@@ -157,7 +422,7 @@ async function restoreCanvasHistory(canvasId: string) {
     setStyleGuideSession(latest.id)
     messages.value = history.map(toDesignMessage)
   } catch {
-    // 后端未启动或离线时不阻塞画布编辑
+    // 后端未就绪时不阻塞画布编辑
   } finally {
     if (token === loadToken) loadingHistory.value = false
   }
@@ -167,6 +432,8 @@ function startNewChat() {
   if (isRunning.value) return
   if (conversationId.value) resetStyleGuideSession(conversationId.value)
   messages.value = []
+  mentionedLayers.value = []
+  closeMentionPopover()
   conversationId.value = null
 }
 
@@ -175,7 +442,6 @@ function onHistorySelect(value: string) {
   else if (value !== 'empty') void openHistoryConversation(value)
 }
 
-// 切换画布实例时按 canvasId（AgentId = openpencil:<canvasId>）恢复该画布的历史会话
 watch(
   () => store.activeCanvasId,
   (nextCanvasId) => {
@@ -184,24 +450,59 @@ watch(
   }
 )
 
+const offRuntimeBound = onMafRuntimeBound(() => {
+  if (store.activeCanvasId && !isRunning.value && conversations.value.length === 0) {
+    void restoreCanvasHistory(store.activeCanvasId)
+  }
+})
+
+const offSettingsChanged = onMafSettingsChanged(() => {
+  if (store.activeCanvasId && !isRunning.value) {
+    void restoreCanvasHistory(store.activeCanvasId)
+  }
+})
+
 onMounted(() => {
+  document.addEventListener('mousedown', handleDocumentPointerDown)
   if (store.activeCanvasId) {
     void restoreCanvasHistory(store.activeCanvasId)
   }
 })
 
-async function submit(promptText?: string) {
-  const text = (promptText ?? draft.value).trim()
-  if (!text || isRunning.value) return
+onUnmounted(() => {
+  document.removeEventListener('mousedown', handleDocumentPointerDown)
+  offRuntimeBound()
+  offSettingsChanged()
+})
+
+const canSubmit = computed(
+  () => !isRunning.value && (draft.value.trim().length > 0 || mentionedLayers.value.length > 0)
+)
+
+async function submit(promptText?: string, explicitMentions?: MentionedLayerRef[]) {
+  const rawText = (promptText ?? draft.value).trim()
+  const turnMentions = explicitMentions ? [...explicitMentions] : [...mentionedLayers.value]
+  if ((!rawText && turnMentions.length === 0) || isRunning.value) return
+
   const canvas = store.activeCanvas
   if (!canvas) return
 
-  draft.value = ''
+  const effectivePrompt =
+    rawText ||
+    `请检查并优化所引用的图层：${turnMentions.map((item) => `@${item.name}`).join('、')}`
+
+  if (promptText === undefined) {
+    draft.value = ''
+  }
+  mentionedLayers.value = []
+  closeMentionPopover()
+
   const now = Date.now()
   messages.value.push({
     id: crypto.randomUUID(),
     role: 'user',
-    content: text,
+    content: rawText,
+    mentions: turnMentions,
     status: 'done',
     phase: 'finished',
     steps: [],
@@ -212,6 +513,7 @@ async function submit(promptText?: string) {
     id: crypto.randomUUID(),
     role: 'assistant',
     content: '',
+    mentions: [],
     status: 'streaming',
     phase: 'thinking',
     steps: [],
@@ -228,7 +530,7 @@ async function submit(promptText?: string) {
       canvas.id,
       canvas.name,
       conversationId.value,
-      text,
+      effectivePrompt,
       {
         thoughtStart(thought) {
           reactiveAssistant.phase = 'thinking'
@@ -264,12 +566,23 @@ async function submit(promptText?: string) {
             if (images?.length) step.images = images
           }
         },
+        planRequested(plan) {
+          reactiveAssistant.plan = plan
+          reactiveAssistant.planDecision = undefined
+          reactiveAssistant.submittingPlan = false
+        },
+        planResolved(decision) {
+          reactiveAssistant.planDecision = decision
+          reactiveAssistant.submittingPlan = false
+        },
         delta(chunk) {
           reactiveAssistant.phase = 'generating'
           reactiveAssistant.content += chunk
         },
       },
-      controller.signal
+      controller.signal,
+      turnMentions,
+      agentMode.value
     )
 
     if (nextConversationId) conversationId.value = nextConversationId
@@ -294,102 +607,134 @@ async function submit(promptText?: string) {
     void refreshCanvasConversations(canvas.id)
   }
 }
+
+async function decidePlan(messageId: string, decision: MafPlanDecisionDto) {
+  const target = messages.value.find((item) => item.id === messageId)
+  if (!target?.plan || target.submittingPlan) return
+  target.submittingPlan = true
+  try {
+    const accepted = await submitDesignPlanDecision({
+      requestId: target.plan.requestId,
+      approved: decision.approved,
+      selectedOptionId: decision.selectedOptionId ?? null,
+      selectedOptionLabel: decision.selectedOptionLabel ?? null,
+      customInput: decision.customInput ?? null,
+    })
+    if (accepted) {
+      target.planDecision = decision
+    }
+  } finally {
+    target.submittingPlan = false
+  }
+}
+
+defineExpose({
+  historyItems,
+  isRunning,
+  onHistorySelect,
+  startNewChat,
+})
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-    <div class="flex h-8 shrink-0 items-center justify-between border-b border-border/60 px-3">
-      <div class="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-        <Sparkles class="size-3.5 text-primary" />
-        <span>Design Agent</span>
-      </div>
-      <div class="flex items-center gap-0.5">
-        <Dropdown :items="historyItems" content-class="max-h-72 overflow-auto" @select="onHistorySelect">
-          <template #trigger>
-            <button
-              type="button"
-              class="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
-              :disabled="isRunning"
-              title="历史会话"
-            >
-              <History class="size-3.5" />
-            </button>
-          </template>
-        </Dropdown>
-        <button
-          type="button"
-          class="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
-          :disabled="isRunning"
-          title="新对话"
-          @click="startNewChat"
-        >
-          <Plus class="size-3.5" />
-        </button>
-      </div>
+  <div class="flex min-h-0 flex-1 flex-col justify-between overflow-hidden bg-card">
+    <!-- 子上下文条：Design Agent + 当前选中图层/画布胶囊 -->
+    <div class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
+      <span class="text-xs font-semibold text-foreground">Design Agent</span>
+      <button
+        type="button"
+        class="max-w-[160px] truncate rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-accent-foreground transition-colors"
+        :class="selectedCanvasLayers.length > 0 ? 'cursor-pointer hover:bg-primary/20 hover:text-primary' : 'cursor-default'"
+        :title="
+          selectedCanvasLayers.length > 0
+            ? `点击将「${contextBadgeLabel}」加入 @ 图层引用`
+            : `当前画布：${contextBadgeLabel}`
+        "
+        @click="toggleContextBadgeMention"
+      >
+        {{ contextBadgeLabel }}
+      </button>
     </div>
 
     <!-- 加载历史会话骨架 -->
-    <div v-if="loadingHistory" class="flex min-h-0 flex-1 flex-col gap-3 p-3">
+    <div v-if="loadingHistory" class="flex min-h-0 flex-1 flex-col gap-3 p-4">
       <Skeleton class="ms-auto h-7 w-2/3 rounded-xl" />
-      <Skeleton class="h-3 w-11/12" />
+      <Skeleton class="h-24 w-full rounded-xl" />
       <Skeleton class="h-3 w-4/5" />
-      <Skeleton class="h-3 w-3/5" />
+      <Skeleton class="h-9 w-full rounded-md" />
     </div>
 
-    <!-- 空状态 -->
+    <!-- 空状态：结构化推荐色板摘要卡 + 可直接点击的 Skill 预设胶囊 -->
     <div
       v-else-if="messages.length === 0"
-      class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-3 text-center"
+      class="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto p-4"
     >
-      <div class="my-auto flex flex-col items-center gap-2 py-4">
-        <div class="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-          <Sparkles class="size-4 shrink-0" />
-        </div>
-        <p class="text-xs font-semibold text-foreground">让 AI 直接绘制画布</p>
-        <p class="text-[11px] leading-relaxed text-muted-foreground">
-          已接入 17 个 OpenPencil 工具与按需风格指南，支持多页管理、组件复用、网格排布、文本度量与可视化预览。
+      <DesignStructuredBlocks
+        :title="paletteTitle"
+        badge="85% 底色"
+        :swatches="recommendedSwatches"
+        :presets="stylePresets"
+        :disabled="isRunning"
+        @select-preset="applyStylePreset"
+      >
+        <p class="text-xs leading-relaxed text-foreground/90">
+          针对「{{ contextBadgeLabel }}」，建议优先使用品牌展示模板；若用于后台组件则切换至极简风格。点击下方预设可直接生成：
         </p>
-
-        <div class="mt-1 flex w-full flex-col gap-1.5">
-          <button
-            v-for="item in suggestions"
-            :key="item"
-            type="button"
-            class="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-left text-[11px] text-foreground/85 transition-colors hover:border-primary/40 hover:bg-accent/50"
-            @click="submit(item)"
-          >
-            {{ item }}
-          </button>
-        </div>
-      </div>
+      </DesignStructuredBlocks>
     </div>
 
-    <!-- 对话消息流 -->
+    <!-- 对话消息流（支持结构化图层引用与结构化色板/Skill 渲染） -->
     <VirtualList
       v-else
       :items="messages"
       :item-key="keyOfMessage"
-      :estimate-size="120"
+      :estimate-size="140"
       follow-latest
       class="min-h-0 flex-1"
     >
       <template #default="{ item: message, index }">
-        <div class="px-2.5 pb-3" :class="index === 0 ? 'pt-2.5' : ''">
-          <div v-if="message.role === 'user'" class="flex justify-end">
+        <div class="px-3 pb-3.5" :class="index === 0 ? 'pt-3' : ''">
+          <!-- 用户消息：结构化 @ 图层胶囊 + 文本 -->
+          <div v-if="message.role === 'user'" class="flex flex-col items-end gap-1.5">
+            <div v-if="message.mentions.length > 0" class="flex max-w-[92%] flex-wrap justify-end gap-1">
+              <button
+                v-for="mention in message.mentions"
+                :key="mention.id"
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-primary/35 bg-accent/75 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-accent"
+                :title="`点击在画布中定位「${mention.name}」(${mention.width}×${mention.height})`"
+                @click="focusLayerOnCanvas(mention.id)"
+              >
+                <component :is="iconForLayer(mention.type)" class="size-3 shrink-0" />
+                <span class="max-w-[130px] truncate">@{{ mention.name }}</span>
+              </button>
+            </div>
+
             <div
-              class="max-w-[90%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-2.5 py-1.5 text-xs leading-relaxed text-primary-foreground"
+              v-if="message.content"
+              class="max-w-[90%] rounded-2xl rounded-br-sm bg-primary px-3 py-1.5 text-xs leading-relaxed whitespace-pre-wrap text-primary-foreground"
             >
               {{ message.content }}
             </div>
           </div>
 
-          <div v-else class="min-w-0 space-y-1.5 text-xs leading-relaxed">
+          <!-- Assistant 消息：执行轨迹 + Markdown + 结构化色板/图层/Skill 卡片 -->
+          <div v-else class="min-w-0 space-y-2 text-xs leading-relaxed">
             <AgentTrace
               :steps="message.steps"
               :phase="message.phase"
               :started-at="message.startedAt"
               :duration-ms="message.durationMs"
               :theme="isDark ? 'dark' : 'light'"
+            />
+
+            <PlanApprovalCard
+              v-if="message.plan"
+              compact
+              :plan="message.plan"
+              :decision="message.planDecision"
+              :submitting="message.submittingPlan"
+              @decide="(decision) => decidePlan(message.id, decision)"
             />
 
             <MarkdownRender
@@ -404,9 +749,44 @@ async function submit(promptText?: string) {
               :fade="false"
             />
 
+            <!-- 结构化提取区块：自动识别色值、关联图层与推荐 Skill 预设 -->
+            <template v-if="message.status === 'done'">
+              <div
+                v-for="insights in [insightsForMessage(message)]"
+                :key="`${message.id}-insights`"
+                class="space-y-2"
+              >
+                <div
+                  v-if="insights.referencedLayers.length > 0"
+                  class="flex flex-wrap items-center gap-1 pt-0.5"
+                >
+                  <button
+                    v-for="layer in insights.referencedLayers"
+                    :key="layer.id"
+                    type="button"
+                    class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-muted/45 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-accent/60 hover:text-primary"
+                    :title="`在画布中选中「${layer.name}」`"
+                    @click="focusLayerOnCanvas(layer.id)"
+                  >
+                    <component :is="iconForLayer(layer.type)" class="size-3 shrink-0 text-primary" />
+                    <span class="max-w-[130px] truncate">{{ layer.name }}</span>
+                  </button>
+                </div>
+
+                <DesignStructuredBlocks
+                  v-if="insights.hexColors.length > 0 || insights.presets.length > 0"
+                  title="方案色板"
+                  :swatches="insights.hexColors.map((hex) => ({ hex }))"
+                  :presets="insights.presets"
+                  :disabled="isRunning"
+                  @select-preset="applyStylePreset"
+                />
+              </div>
+            </template>
+
             <div
               v-if="message.status === 'failed'"
-              class="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-[11px] text-destructive"
+              class="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-[11px] text-destructive"
             >
               <AlertCircle class="mt-0.5 size-3.5 shrink-0" />
               <span class="min-w-0 break-words">{{ message.error }}</span>
@@ -416,31 +796,152 @@ async function submit(promptText?: string) {
       </template>
     </VirtualList>
 
-    <!-- 底部输入框 -->
-    <form class="shrink-0 border-t border-border/70 p-2" @submit.prevent="submit()">
-      <div class="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:border-primary/60">
+    <!-- 底部增强输入框（支持 @ 图层/组件选择与已选胶囊） -->
+    <form
+      ref="composerRootRef"
+      class="relative shrink-0 border-t border-border bg-card p-3"
+      @submit.prevent="submit()"
+    >
+      <DesignLayerMentionPopover
+        ref="mentionPopoverRef"
+        :open="mentionOpen"
+        :layers="canvasLayers"
+        :mentioned-ids="mentionedIdSet"
+        :inline-query="inlineMentionRange?.query ?? null"
+        :active-index="mentionActiveIndex"
+        @update:active-index="(idx) => (mentionActiveIndex = idx)"
+        @select="addLayerMention"
+        @close="closeMentionPopover"
+      />
+
+      <div
+        class="flex flex-col gap-2 rounded-xl border border-border bg-muted/35 p-2.5 transition-colors focus-within:border-primary/65 focus-within:bg-card"
+      >
+        <!-- 已添加的 @ 图层结构化胶囊 -->
+        <div v-if="mentionedLayers.length > 0" class="flex flex-wrap items-center gap-1">
+          <span
+            v-for="item in mentionedLayers"
+            :key="item.id"
+            class="inline-flex max-w-full items-center gap-1 rounded-full border border-primary/35 bg-accent/70 py-0.5 ps-2 pe-1 text-[11px] font-medium text-primary"
+          >
+            <component :is="iconForLayer(item.type)" class="size-3 shrink-0" />
+            <button
+              type="button"
+              class="max-w-[130px] cursor-pointer truncate text-left hover:underline"
+              :title="`点击在画布选中 ${item.name} (${item.width}×${item.height})`"
+              @click="focusLayerOnCanvas(item.id)"
+            >
+              @{{ item.name }}
+            </button>
+            <button
+              type="button"
+              aria-label="移除图层引用"
+              class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-primary/70 transition-colors hover:bg-primary/15 hover:text-primary"
+              @click="removeLayerMention(item.id)"
+            >
+              <X class="size-2.5" />
+            </button>
+          </span>
+        </div>
+
         <textarea
+          ref="textareaRef"
           v-model="draft"
           rows="2"
           :disabled="isRunning"
-          placeholder="描述想绘制的图形、图标或修改..."
-          class="max-h-24 min-h-8 flex-1 resize-none bg-transparent px-1 text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
-          @keydown.enter.exact.prevent="submit()"
+          :placeholder="
+            agentMode === 'plan'
+              ? '描述设计需求，AI 将先生成视觉规划与选项供你确认...'
+              : '描述想绘制的图形、图标或修改（输入 @ 引用图层/组件）...'
+          "
+          class="max-h-28 min-h-9 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/75"
+          @input="onTextareaInput"
+          @click="syncInlineMentionFromCaret"
+          @keydown="onTextareaKeydown"
         />
-        <Button
-          v-if="isRunning"
-          type="button"
-          variant="destructive"
-          size="icon"
-          class="h-7 w-7 shrink-0"
-          title="停止生成"
-          @click="stopTurn"
-        >
-          <Square class="size-3 fill-current" />
-        </Button>
-        <Button v-else type="submit" size="icon" class="h-7 w-7 shrink-0" :disabled="!draft.trim()">
-          <Send class="size-3.5" />
-        </Button>
+
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <div class="flex min-w-0 flex-wrap items-center gap-1">
+            <!-- Agent / Plan 模式胶囊切换 -->
+            <div class="flex items-center rounded-full border border-border bg-card p-0.5">
+              <button
+                type="button"
+                :disabled="isRunning"
+                class="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-full px-2 text-[10.5px] font-medium transition-colors disabled:opacity-45"
+                :class="
+                  agentMode === 'agent'
+                    ? 'bg-accent text-primary'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                title="Agent 模式：直接绘制画布"
+                @click="agentMode = 'agent'"
+              >
+                <Sparkles class="size-2.5" />
+                <span>Agent</span>
+              </button>
+              <button
+                type="button"
+                :disabled="isRunning"
+                class="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-full px-2 text-[10.5px] font-medium transition-colors disabled:opacity-45"
+                :class="
+                  agentMode === 'plan'
+                    ? 'bg-accent text-primary'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                title="Plan 模式：先规划方案供确认或补充自定义设计要求，批准后再绘制"
+                @click="agentMode = 'plan'"
+              >
+                <ListChecks class="size-2.5" />
+                <span>Plan</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border bg-card px-2.5 text-[11px] font-medium transition-colors"
+              :class="
+                mentionOpen
+                  ? 'border-primary text-primary'
+                  : 'border-border text-muted-foreground hover:border-primary/50 hover:text-foreground'
+              "
+              @click="toggleManualMentionPopover"
+            >
+              <AtSign class="size-3" />
+              <span>图层</span>
+            </button>
+
+            <button
+              v-if="primarySelectedLayer && !mentionedIdSet.has(primarySelectedLayer.id)"
+              type="button"
+              class="inline-flex h-6 max-w-[135px] cursor-pointer items-center gap-1 truncate rounded-full border border-dashed border-primary/40 bg-accent/40 px-2 text-[11px] text-primary transition-colors hover:bg-accent"
+              :title="`一键引用画布当前选中的「${primarySelectedLayer.name}」`"
+              @click="addLayerMention(primarySelectedLayer)"
+            >
+              <Plus class="size-3 shrink-0" />
+              <span class="truncate">{{ primarySelectedLayer.name }}</span>
+            </button>
+          </div>
+
+          <button
+            v-if="isRunning"
+            type="button"
+            aria-label="停止生成"
+            title="停止生成"
+            class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md bg-destructive text-destructive-foreground transition-colors hover:bg-destructive/90"
+            @click="stopTurn"
+          >
+            <Square class="size-3 fill-current" />
+          </button>
+          <button
+            v-else
+            type="submit"
+            aria-label="发送"
+            :disabled="!canSubmit"
+            class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
+          >
+            <Send class="size-3.5" />
+          </button>
+        </div>
       </div>
     </form>
   </div>

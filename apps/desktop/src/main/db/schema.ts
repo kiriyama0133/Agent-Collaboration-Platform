@@ -64,6 +64,8 @@ export const remoteApps = sqliteTable('remote_apps', {
   name: text('name').notNull(),
   activeVersion: text('active_version').notNull(),
   previousVersion: text('previous_version'),
+  activeDir: text('active_dir'),
+  previousDir: text('previous_dir'),
   installRoot: text('install_root').notNull(),
   manifestJson: text('manifest_json').notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),

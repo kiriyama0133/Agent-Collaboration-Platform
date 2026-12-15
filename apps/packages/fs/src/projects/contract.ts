@@ -2,6 +2,8 @@
 export interface AgentProject {
   id: string
   name: string
+  /** 桌面端项目的本地工作目录绝对路径（CWD），Web 端无物理路径时缺省 */
+  path?: string
   /** ISO 时间戳，列表按它倒序 */
   createdAt: string
 }

@@ -13,6 +13,9 @@ export const en: LocaleMessageSchema = {
     collapseSidebar: 'Collapse sidebar',
     login: 'Login',
   },
+  statusBar: {
+    readyMicroApps: '{count} micro-apps ready',
+  },
   settings: {
     title: 'Settings',
     tabs: {
@@ -33,7 +36,9 @@ export const en: LocaleMessageSchema = {
       apiKey: 'API Key',
       apiKeyPlaceholder: 'API key issued by the provider',
       apiKeyHint:
-        'Kept in the backend memory only. It is never written to browser storage nor read back.',
+        'Saved in this micro-app native SQLite database. It is never written to browser storage nor read back.',
+      apiKeyStored:
+        'An API key is already saved. Leave blank to reuse it when changing Model ID; enter a new key when changing Base URL.',
       showApiKey: 'Show API key',
       hideApiKey: 'Hide API key',
       modelId: 'Model ID',
@@ -140,8 +145,23 @@ export const en: LocaleMessageSchema = {
   chat: {
     newConversation: 'New chat',
     noConversations: 'No conversations yet',
-    emptyHint: 'Send a message below to start the conversation',
-    inputPlaceholder: 'Type a message...',
+    emptyTitle: 'Start a new conversation',
+    emptyHint: 'Ask a question, paste a screenshot, or attach images with multi-turn context',
+    inputPlaceholder: 'Type a message, or paste / drop images…',
+    composerHint: 'Enter to send · Shift + Enter for new line · paste or drop images',
+    send: 'Send',
+    stop: 'Stop generating',
+    attachment: {
+      upload: 'Attach images',
+      remove: 'Remove image',
+      limit: 'Up to {count} images per message',
+      failed: 'Could not read that image',
+    },
+    suggest: {
+      plan: 'Help me outline a clean technical design and trade-offs',
+      debug: 'Diagnose the root cause from an error log or screenshot',
+      summarize: 'Distill notes into key takeaways and a comparison table',
+    },
     actions: {
       more: 'More actions',
       rename: 'Rename',
@@ -232,6 +252,13 @@ export const en: LocaleMessageSchema = {
       filePlaceholder: 'File name, e.g. notes.md',
       folderPlaceholder: 'Folder name',
       cancel: 'Cancel',
+    },
+    topBar: {
+      noProject: 'No project open',
+      cwdCopied: 'Copied working directory path',
+      searchPlaceholder: 'Search files…',
+      searchEmpty: 'No matching files',
+      searchNoProject: 'Open or create an Agent project first',
     },
     editor: {
       empty: 'No file selected',
@@ -368,12 +395,16 @@ export const en: LocaleMessageSchema = {
     },
     dropInstall: {
       hint: 'Drop to install',
-      subhint: 'Supports .zip archives or plugin folders containing manifest.json',
+      subhint: 'Supports .zip archives or micro-app / plugin folders with a manifest',
+      busyAriaLabel: 'Installing micro-app',
+      busyTitle: 'Installing',
+      busySubtitle: 'Deploying micro-app package',
+      busySubtitleNamed: '{name}',
       installed: 'Plugin "{name}" installed successfully',
       upgraded: 'Plugin "{name}" upgraded to v{version}',
       uninstalled: 'Plugin uninstalled',
-      failedTitle: 'Plugin installation failed',
-      desktopOnly: 'Local plugin installation is only available in the Desktop app',
+      failedTitle: 'Installation failed',
+      desktopOnly: 'Local package installation is only available in the Desktop app',
       noPath: 'Could not resolve the local path of the dropped item',
       close: 'Close',
     },

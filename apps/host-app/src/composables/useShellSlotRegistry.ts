@@ -1,14 +1,15 @@
 import { computed, reactive, shallowRef, type Component, type Ref } from 'vue'
 import { toaster } from '@agent/design-system'
 import {
+  claimHostBridge,
   createBoundStoreBridge,
+  createMafBridge,
   createUnavailableMafBridge,
   hasDesktopBridge,
   type BoundStoreTransport,
+  type HostPrivilegedBridge,
   type InstalledRemoteAppDto,
   type MafBridge,
-  type PluginsBridge,
-  type RemoteAppsBridge,
   type StoreQueryRequest,
 } from '@agent/platform'
 import {
@@ -50,41 +51,36 @@ interface HostShellBridgeOptions {
   getInstalledApp: (appId: string) => InstalledRemoteAppDto | undefined
 }
 
-/** preload 里的原始库通道：`appId` 是显式参数，由这里绑定后再交给微应用 */
-type RawStoreBridge = BoundStoreTransport
-
-function getDesktopBridges(): {
-  remoteApps?: RemoteAppsBridge
-  plugins?: PluginsBridge
-  maf?: MafBridge
-  store?: RawStoreBridge
-} {
-  if (!hasDesktopBridge()) return {}
-  const bridge = (
-    window as {
-      agentBridge?: {
-        remoteApps?: RemoteAppsBridge
-        plugins?: PluginsBridge
-        maf?: MafBridge
-        store?: RawStoreBridge
-      }
-    }
-  ).agentBridge
-  return bridge ?? {}
+function getPrivilegedBridge(): HostPrivilegedBridge | null {
+  if (!hasDesktopBridge()) return null
+  return claimHostBridge()
 }
 
-/**
- * 原生桥是 preload 暴露的全局对象；这里把 `appId` 封进闭包，微应用只拿到「自己的库」。
- * 纯浏览器下 `store` 不存在，返回一个全部拒绝的桥。
- */
+/** 将 appId 封入闭包，微应用只能访问自己的 <appId>.db */
 function buildStoreBridge(appId: string) {
-  const raw = getDesktopBridges().store
+  const raw = getPrivilegedBridge()?.store
   if (!raw) return createBoundStoreBridge(appId, unavailableTransport)
 
   return createBoundStoreBridge(appId, {
     query: (id: string, request: StoreQueryRequest) => raw.query(id, request),
     batch: (id: string, items: readonly StoreQueryRequest[]) => raw.batch(id, items),
     migrate: (id: string, statements: readonly string[]) => raw.migrate(id, statements),
+  })
+}
+
+/** 将 appId 封入闭包并校验 native:invoke 权限，每个微应用只能调用自己包内的原生模块 */
+function buildMafBridge(appId: string, checkPermission: (perm: RemoteAppPermission) => boolean): MafBridge {
+  const privileged = getPrivilegedBridge()
+  if (!privileged) return createUnavailableMafBridge()
+
+  return createMafBridge(async (method, payloadJson) => {
+    if (!checkPermission('native:invoke')) {
+      return JSON.stringify({
+        ok: false,
+        error: { code: 'permission_denied', message: `微应用 "${appId}" 未声明 native:invoke 权限` },
+      })
+    }
+    return privileged.invokeNative(appId, method, payloadJson)
   })
 }
 
@@ -115,12 +111,9 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
 
     return {
       get isAvailable() {
-        return Boolean(getDesktopBridges().remoteApps)
+        return Boolean(getPrivilegedBridge())
       },
-      // web 端没有运行时：给一个全部返回 maf_unavailable 的空实现，
-      // 微应用就不用先判平台，错误会照常走到它们已有的错误路径上
-      maf: getDesktopBridges().maf ?? createUnavailableMafBridge(),
-      // 绑定到本应用的库：微应用拿不到 `appId` 参数，也就碰不到别人的表
+      maf: buildMafBridge(appId, checkPermission),
       store: buildStoreBridge(appId),
       hasPermission: checkPermission,
       async invokePluginTool(pluginId, toolName, args = {}, workspaceDir) {
@@ -132,31 +125,31 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
         if (!allowed) {
           throw new Error(`微应用 "${appId}" 未在 dependencies 中声明前置插件 "${pluginId}"`)
         }
-        const { plugins } = getDesktopBridges()
-        if (!plugins?.invokeTool) {
-          throw new Error('当前环境不支持桌面端主进程插件执行')
+        const privileged = getPrivilegedBridge()
+        if (!privileged) {
+          throw new Error('当前环境不支持桌面端插件执行')
         }
-        return plugins.invokeTool(pluginId, toolName, args, workspaceDir)
+        return privileged.invokePluginTool(pluginId, toolName, args, workspaceDir)
       },
       async readPrivateFile(relativePath) {
-        const { remoteApps } = getDesktopBridges()
-        if (!remoteApps) return null
-        return remoteApps.readPrivateFile(appId, relativePath)
+        const privileged = getPrivilegedBridge()
+        if (!privileged) return null
+        return privileged.remoteAppPrivate.readPrivateFile(appId, relativePath)
       },
       async writePrivateFile(relativePath, content) {
-        const { remoteApps } = getDesktopBridges()
-        if (!remoteApps) throw new Error('私有存储仅在桌面端可用')
-        await remoteApps.writePrivateFile(appId, relativePath, content)
+        const privileged = getPrivilegedBridge()
+        if (!privileged) throw new Error('私有存储仅在桌面端可用')
+        await privileged.remoteAppPrivate.writePrivateFile(appId, relativePath, content)
       },
       async pickPath(pickOptions) {
-        const { remoteApps } = getDesktopBridges()
-        if (!remoteApps) return null
-        return remoteApps.pickPath(appId, pickOptions)
+        const privileged = getPrivilegedBridge()
+        if (!privileged) return null
+        return privileged.remoteAppPrivate.pickPath(appId, pickOptions)
       },
       async openExternal(url) {
-        const { remoteApps } = getDesktopBridges()
-        if (!remoteApps) throw new Error('外链打开仅在桌面端可用')
-        await remoteApps.openExternal(appId, url)
+        const privileged = getPrivilegedBridge()
+        if (!privileged) throw new Error('外链打开仅在桌面端可用')
+        await privileged.remoteAppPrivate.openExternal(appId, url)
       },
     }
   }

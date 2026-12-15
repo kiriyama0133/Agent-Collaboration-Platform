@@ -93,7 +93,8 @@ export async function createMainWindow(): Promise<BrowserWindow> {
     backgroundColor: '#fef7ff',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      contextIsolation: true,
+      sandbox: true,
     },
   })
 

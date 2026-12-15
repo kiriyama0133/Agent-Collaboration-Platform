@@ -19,6 +19,10 @@ export default defineConfig({
     build: {
       externalizeDeps: { exclude: WORKSPACE_PACKAGES },
       rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          pluginWorker: resolve(__dirname, 'src/main/pluginWorker.ts'),
+        },
         // node:sqlite 是 Electron 内置模块，rollup 不知道该 resolve 到哪，显式 external
         external: ['node:sqlite'],
       },

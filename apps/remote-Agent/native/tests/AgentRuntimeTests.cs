@@ -1,0 +1,361 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using Maf.Agent.Application;
+using Maf.Agent.Domain;
+using Maf.Agent.Infrastructure;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Maf.Agent.Tests;
+
+public sealed class AgentRuntimeTests
+{
+    [Fact]
+    public void ClientToolBroker_IsolatesByProjectIdAndValidatesSchema()
+    {
+        var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+        broker.Register("wc:1", "proj-a",
+        [
+            Decl("read_file"),
+            Decl("9invalid"),
+            Decl("bad_schema", schema: """{"type":"string"}""")
+        ]);
+
+        Assert.Empty(broker.Resolve("wc:1", "proj-b"));
+        Assert.Empty(broker.Resolve("wc:1", null));
+        var tools = broker.Resolve("wc:1", "proj-a");
+        Assert.Single(tools);
+        Assert.Equal("read_file", tools[0].Definition.Name);
+    }
+
+    [Fact]
+    public async Task ClientToolBroker_UnregisterFailsPendingCalls()
+    {
+        var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+        broker.Register("wc:1", "proj-a", [Decl("run_command")]);
+
+        var pending = broker.RequestAsync("wc:1", "call-1", "run_command", null, CancellationToken.None);
+        broker.Unregister("wc:1");
+
+        var result = await pending;
+        Assert.True(result.Failed);
+        Assert.False(broker.TryComplete("wc:1", "call-1", "ok", false));
+    }
+
+    [Fact]
+    public void ChatAttachment_RejectsInvalidOrOversizedPayloads()
+    {
+        Assert.Throws<InputValidationException>(() =>
+            ChatAttachment.ValidateList([null]));
+
+        Assert.Throws<InputValidationException>(() =>
+            ChatAttachment.ValidateList([new ChatAttachment("x.svg", "image/svg+xml", "data:image/svg+xml;base64,PHN2Zz4=", 10)]));
+
+        Assert.Throws<InputValidationException>(() =>
+            ChatAttachment.ValidateList([new ChatAttachment("x.png", "image/png", "data:image/png;base64,AAAA", -5)]));
+    }
+
+    [Fact]
+    public void AgentContextWindow_PreservesCurrentTurnWhenToolScreenshotAppended()
+    {
+        var oldTurn = new ChatMessage(ChatRole.User, new string('x', 4000));
+        var currentQuestion = new ChatMessage(ChatRole.User, "检查页面布局并截图");
+        var toolCall = new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("c1", "capture_screenshot")]);
+        var toolRes = new ChatMessage(ChatRole.Tool, [new FunctionResultContent("c1", "ok")]);
+        var screenshot = new ChatMessage(ChatRole.User, "capture_screenshot 返回的图片：")
+        {
+            AdditionalProperties = new AdditionalPropertiesDictionary { [AgentContextWindow.SyntheticImageFlag] = true }
+        };
+
+        var trimmed = AgentContextWindow.Trim([oldTurn, currentQuestion, toolCall, toolRes, screenshot], budgetTokens: 600);
+
+        Assert.Equal(4, trimmed.Messages.Count);
+        Assert.Same(currentQuestion, trimmed.Messages[0]);
+        Assert.Same(screenshot, trimmed.Messages[3]);
+    }
+
+    [Fact]
+    public async Task AgentSession_RequiresProjectIdAndIsolatesList()
+    {
+        Assert.Throws<InputValidationException>(() => AgentSession.Create("  ", "title", "gpt-4o"));
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            await store.InsertAsync(AgentSession.Create("proj-1", "P1 Session", "gpt-4o"));
+            await store.InsertAsync(AgentSession.Create("proj-2", "P2 Session", "gpt-4o"));
+
+            var p1List = await store.ListAsync("proj-1");
+            Assert.Single(p1List);
+            Assert.Equal("P1 Session", p1List[0].Title);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static ClientToolDeclaration Decl(string name, string schema = """{"type":"object","properties":{}}""")
+        => new(name, $"desc {name}", JsonDocument.Parse(schema).RootElement.Clone());
+
+    private const string SamplePngDataUrl =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    [Fact]
+    public async Task AgentTurnRunner_UsesActiveConfiguredModel_AndDeliversScreenshotBytesWithoutDegrading()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-vision-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-real", "deepseek-flash", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-web", "测试会话", null);
+            Assert.Equal("deepseek-flash", created.ModelId);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:test", "proj-web", [Decl("capture_app_view")]);
+
+            var fakeProvider = new ScreenshotInspectClientProvider(broker);
+            var runner = new AgentTurnRunner(
+                fakeProvider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            var userImg = new ChatAttachment("upload.png", "image/png", SamplePngDataUrl, 68);
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "看看附图并截图核对", 40, [userImg]);
+
+            var toolResults = new List<string>();
+            var reply = new StringBuilder();
+            await foreach (var evt in runner.RunAsync(prepared, "wc:test", 5))
+            {
+                if (evt.Event == "tool_call" && evt.ToolCallId is { } callId)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        var shot = new ChatAttachment("shot.png", "image/png", SamplePngDataUrl, 68);
+                        while (!broker.TryComplete("wc:test", callId, "Captured 1280x892px of the app view", false, [shot]))
+                        {
+                            await Task.Delay(10);
+                        }
+                    });
+                }
+                else if (evt.Event == "tool_result" && evt.Result is not null)
+                {
+                    toolResults.Add(evt.Result);
+                }
+                else if (evt.Event == "message_delta")
+                {
+                    reply.Append(evt.Content);
+                }
+            }
+
+            Assert.Single(toolResults);
+            Assert.DoesNotContain("当前模型不支持多模态图片输入", toolResults[0]);
+            Assert.True(fakeProvider.SawUserImageBytes);
+            Assert.True(fakeProvider.SawToolScreenshotBytes);
+            Assert.Equal("已同时收到用户附图与实时截图字节", reply.ToString());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class ScreenshotInspectClientProvider(ClientToolBroker broker) : IAiClientProvider, IChatClient
+    {
+        private readonly AiClientProvider _realAdapter = new();
+        private int _round;
+        public bool SawUserImageBytes { get; private set; }
+        public bool SawToolScreenshotBytes { get; private set; }
+
+        public IChatClient CreateClient(AiConfig config) => this;
+
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId)
+            => _realAdapter.ResolveAdapter(endpoint, modelId);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var list = messages.ToList();
+            if (_round == 0)
+            {
+                SawUserImageBytes = list.Any(m => m.Role == ChatRole.User && m.Contents.Any(c => c is DataContent));
+                _round++;
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [new FunctionCallContent("call-shot-1", "capture_app_view")]);
+                yield break;
+            }
+
+            SawToolScreenshotBytes = list.Any(m =>
+                m.AdditionalProperties?.ContainsKey(AgentContextWindow.SyntheticImageFlag) == true
+                && m.Contents.Any(c => c is DataContent));
+            _ = broker;
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "已同时收到用户附图与实时截图字节");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task PlanModeWorkflow_IsolatesReadOnlyToolsInPlanner_SuspendsAtRequestPort_AndAppliesCustomHitlInput()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-plan-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings();
+            aiSettings.Update("https://gateway.example.com/v1", "sk-plan", "claude-sonnet-4-5", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-plan", "Plan 模式会话", null);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:plan", "proj-plan", [Decl("read_file"), Decl("write_file")]);
+
+            var planProvider = new PlanWorkflowInspectProvider();
+            var runner = new AgentTurnRunner(
+                planProvider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "帮我重构登录表单", 40, null);
+            var pendingWaiters = new Dictionary<string, TaskCompletionSource<PlanDecisionDto>>();
+
+            PlanProposalDto? receivedPlan = null;
+            PlanDecisionDto? resolvedDecision = null;
+            var finalReply = new StringBuilder();
+
+            await foreach (var evt in runner.RunAsync(
+                prepared,
+                "wc:plan",
+                10,
+                mode: "plan",
+                registerPlanWaiter: reqId =>
+                {
+                    var tcs = new TaskCompletionSource<PlanDecisionDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    pendingWaiters[reqId] = tcs;
+                    return tcs;
+                }))
+            {
+                if (evt.Event == "plan_approval_requested" && evt.Plan is { } plan)
+                {
+                    receivedPlan = plan;
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(20);
+                        pendingWaiters[plan.RequestId].TrySetResult(new PlanDecisionDto(
+                            Approved: true,
+                            SelectedOptionId: "custom",
+                            SelectedOptionLabel: "自定义方案",
+                            CustomInput: "必须保留原有手机号登录分支并补充表单校验"));
+                    });
+                }
+                else if (evt.Event == "plan_approval_resolved")
+                {
+                    resolvedDecision = evt.PlanDecision;
+                }
+                else if (evt.Event == "message_delta")
+                {
+                    finalReply.Append(evt.Content);
+                }
+            }
+
+            // 1. Planner 阶段只挂载了 read_file，物理屏蔽了 write_file
+            Assert.Contains("read_file", planProvider.PlannerToolNames);
+            Assert.DoesNotContain("write_file", planProvider.PlannerToolNames);
+
+            // 2. RequestPort 成功挂起并下发了结构化计划与选项
+            Assert.NotNull(receivedPlan);
+            Assert.Equal("登录表单重构计划", receivedPlan!.Title);
+            Assert.Equal(2, receivedPlan.Steps.Count);
+            Assert.NotNull(resolvedDecision);
+            Assert.True(resolvedDecision!.Approved);
+
+            // 3. Executor 阶段解锁了 write_file，并收到了用户的自定义附加要求
+            Assert.Contains("write_file", planProvider.ExecutorToolNames);
+            Assert.Contains("必须保留原有手机号登录分支并补充表单校验", planProvider.ExecutorPromptJoined);
+            Assert.Equal("已按批准计划与自定义要求完成重构", finalReply.ToString());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class PlanWorkflowInspectProvider : IAiClientProvider, IChatClient
+    {
+        private int _callIndex;
+        public List<string> PlannerToolNames { get; } = [];
+        public List<string> ExecutorToolNames { get; } = [];
+        public string ExecutorPromptJoined { get; private set; } = string.Empty;
+
+        public IChatClient CreateClient(AiConfig config) => this;
+
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId)
+            => new("claude", true, null, null);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var toolNames = (options?.Tools ?? []).Select(t => t.Name).ToList();
+            if (_callIndex == 0)
+            {
+                PlannerToolNames.AddRange(toolNames);
+                _callIndex++;
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, """
+                    {
+                      "title": "登录表单重构计划",
+                      "summary": "拆分表单状态与校验逻辑",
+                      "steps": [
+                        { "id": "1", "title": "抽离 useLoginForm", "description": "收敛表单校验" },
+                        { "id": "2", "title": "更新 LoginView.vue", "description": "接入新组件" }
+                      ],
+                      "question": "请选择重构策略：",
+                      "options": [
+                        { "id": "full", "label": "完整拆分为 Composable", "description": "推荐做法", "recommended": true },
+                        { "id": "inline", "label": "仅在原组件内整理", "description": "最小改动", "recommended": false }
+                      ]
+                    }
+                    """);
+                yield break;
+            }
+
+            ExecutorToolNames.AddRange(toolNames);
+            ExecutorPromptJoined = string.Join("\n", messages.Select(m => m.Text));
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "已按批准计划与自定义要求完成重构");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+}

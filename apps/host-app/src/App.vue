@@ -12,6 +12,7 @@ import { useI18n } from '@agent/locales'
 import { hasDesktopBridge, type DesktopWindowControls, type InstalledRemoteAppDto } from '@agent/platform'
 import { resolveRemoteNavLabel, type DockRegion, type RemoteHostContext } from '@kiriyama-agent/remote-sdk'
 import {
+  Blocks,
   MessageSquare,
   Bot,
   PenTool,
@@ -81,16 +82,43 @@ const { isCollapsed, toggleSidebar } = useSidebarLayout()
 
 let disposeAppRef: ((appId: string) => void) | undefined
 
+const dynamicAsyncCache = new Map<string, Component>()
+
+function appRevisionKey(app: InstalledRemoteAppDto): string {
+  return `${app.id}@${app.activeVersion}:${app.manifest.sha256 ?? ''}:${app.updatedAt}`
+}
+
+function clearDynamicAsyncCache(appId?: string): void {
+  if (!appId) {
+    dynamicAsyncCache.clear()
+    return
+  }
+  const prefix = `${appId}@`
+  for (const key of Array.from(dynamicAsyncCache.keys())) {
+    if (key.startsWith(prefix)) {
+      dynamicAsyncCache.delete(key)
+    }
+  }
+}
+
 const {
   installedApps: dynamicApps,
+  refresh: refreshDynamicApps,
   loadExposedComponent,
   rollbackApp,
 } = useDynamicRemotes((appId) => {
+  clearDynamicAsyncCache(appId)
   disposeAppRef?.(appId)
   if (activeApp.value === appId) {
     remoteRenderKey.value += 1
   }
 })
+
+async function retryActiveRemote(): Promise<void> {
+  clearDynamicAsyncCache(activeApp.value)
+  await refreshDynamicApps()
+  remoteRenderKey.value += 1
+}
 
 const shellSlots = useShellSlotRegistry({
   isSidebarCollapsed: isCollapsed,
@@ -257,7 +285,7 @@ function createRemoteErrorState(name: string, origin: string, rollbackTarget?: I
                 variant: 'default',
                 size: 'sm',
                 onClick: () => {
-                  remoteRenderKey.value += 1
+                  void retryActiveRemote()
                 },
               },
               () => t('remote.retry')
@@ -270,6 +298,7 @@ function createRemoteErrorState(name: string, origin: string, rollbackTarget?: I
                       variant: 'outline',
                       size: 'sm',
                       onClick: async () => {
+                        clearDynamicAsyncCache(rollbackTarget.id)
                         const ok = await rollbackApp(rollbackTarget.id)
                         if (ok) remoteRenderKey.value += 1
                       },
@@ -291,24 +320,41 @@ const RemoteToolsApp = defineAsyncComponent({
   delay: 100,
 })
 
-const dynamicAsyncCache = new Map<string, Component>()
-
-const activeDynamicComponent = computed<Component | null>(() => {
-  const app = activeDynamicApp.value
-  if (!app) return null
-  const cacheKey = `${app.id}@${app.activeVersion}`
+function getCachedRemoteComponent(
+  cacheKey: string,
+  app: InstalledRemoteAppDto,
+  exposePath: string,
+  withFallbackUi: boolean
+): Component {
   let comp = dynamicAsyncCache.get(cacheKey)
   if (!comp) {
     comp = defineAsyncComponent({
       // 必须直接返回裸 Vue 组件（不能包一层无 __esModule 标记的 { default }，否则 Vue 会视为空组件选项而白屏）
-      loader: async () => (await loadExposedComponent(app, app.manifest.exposes.app)).default,
-      loadingComponent: RemoteLoadingState,
-      errorComponent: createRemoteErrorState(app.manifest.name, app.entryPath, app),
-      delay: 100,
+      loader: async () => {
+        try {
+          return (await loadExposedComponent(app, exposePath)).default
+        } catch (error) {
+          dynamicAsyncCache.delete(cacheKey)
+          throw error
+        }
+      },
+      ...(withFallbackUi
+        ? {
+            loadingComponent: RemoteLoadingState,
+            errorComponent: createRemoteErrorState(app.manifest.name, app.entryPath, app),
+            delay: 100,
+          }
+        : { delay: 0 }),
     })
     dynamicAsyncCache.set(cacheKey, comp)
   }
   return comp
+}
+
+const activeDynamicComponent = computed<Component | null>(() => {
+  const app = activeDynamicApp.value
+  if (!app) return null
+  return getCachedRemoteComponent(appRevisionKey(app), app, app.manifest.exposes.app, true)
 })
 
 const settingsExtensions = computed<HostSettingsExtensionTab[]>(() => {
@@ -336,17 +382,7 @@ const settingsExtensions = computed<HostSettingsExtensionTab[]>(() => {
     if (seenTabIds.has(tabId)) continue
     seenTabIds.add(tabId)
 
-    const cacheKey = `${app.id}@${app.activeVersion}:settings`
-    let comp = dynamicAsyncCache.get(cacheKey)
-    if (!comp) {
-      comp = defineAsyncComponent({
-        loader: async () => (await loadExposedComponent(app, settingsExpose)).default,
-        loadingComponent: RemoteLoadingState,
-        errorComponent: createRemoteErrorState(app.manifest.name, app.entryPath, app),
-        delay: 100,
-      })
-      dynamicAsyncCache.set(cacheKey, comp)
-    }
+    const comp = getCachedRemoteComponent(`${appRevisionKey(app)}:settings`, app, settingsExpose, true)
 
     const label = app.manifest.settingsTab
       ? resolveRemoteNavLabel(
@@ -400,21 +436,14 @@ const allDockItems = computed<ResolvedDockItem[]>(() => {
   for (const app of enabledDynamicApps.value) {
     for (const w of app.manifest.dockWidgets ?? []) {
       if (w.scope !== 'global' && app.id !== activeApp.value) continue
-      const widgetKey = `dock:${app.id}:${w.id}`
-      if (seenKeys.has(widgetKey)) continue
-      seenKeys.add(widgetKey)
+      const logicalKey = `dock:${app.id}:${w.id}`
+      if (seenKeys.has(logicalKey)) continue
+      seenKeys.add(logicalKey)
 
-      const cacheKey = `${app.id}@${app.activeVersion}:dock:${w.id}`
-      let comp = dynamicAsyncCache.get(cacheKey)
-      if (!comp) {
-        comp = defineAsyncComponent({
-          loader: async () => (await loadExposedComponent(app, w.expose)).default,
-          delay: 0,
-        })
-        dynamicAsyncCache.set(cacheKey, comp)
-      }
+      const revKey = appRevisionKey(app)
+      const comp = getCachedRemoteComponent(`${revKey}:dock:${w.id}`, app, w.expose, false)
       result.push({
-        widgetKey,
+        widgetKey: `dock:${revKey}:${w.id}`,
         appId: app.id,
         region: w.region,
         order: w.order ?? 100,
@@ -430,9 +459,6 @@ const allDockItems = computed<ResolvedDockItem[]>(() => {
 const topLeftWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'top-left'))
 const topCenterWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'top-center'))
 const topRightWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'top-right'))
-const hasTopDockBar = computed(
-  () => topLeftWidgets.value.length > 0 || topCenterWidgets.value.length > 0 || topRightWidgets.value.length > 0
-)
 const bottomLeftWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'bottom-left'))
 const bottomRightWidgets = computed(() => allDockItems.value.filter((i) => i.region === 'bottom-right'))
 
@@ -443,34 +469,30 @@ const activeNavLabel = computed(
 
 <template>
   <div class="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+    <!-- 统一顶部标题与 Dock 栏（左：品牌 + 面包屑；中：快速搜索等；右：全局快捷动作 + 窗口控制） -->
     <TitleBar
-      v-if="windowControls"
       :controls="windowControls"
       title="Agent Workspace"
       icon="/favicon.ico"
-    />
-
-    <!-- 顶部固定高度扩展菜单栏（h-7 / 28px，与底部状态栏等高，支持微应用常驻或激活期组件挂载） -->
-    <header
-      v-if="hasTopDockBar"
-      class="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/90 px-3 text-[11px]"
     >
-      <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+      <template v-if="topLeftWidgets.length > 0" #left>
         <RemoteHostProvider v-for="w in topLeftWidgets" :key="w.widgetKey" :context="w.hostContext">
           <component :is="w.component" />
         </RemoteHostProvider>
-      </div>
-      <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+      </template>
+
+      <template v-if="topCenterWidgets.length > 0" #center>
         <RemoteHostProvider v-for="w in topCenterWidgets" :key="w.widgetKey" :context="w.hostContext">
           <component :is="w.component" />
         </RemoteHostProvider>
-      </div>
-      <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+      </template>
+
+      <template v-if="topRightWidgets.length > 0" #right>
         <RemoteHostProvider v-for="w in topRightWidgets" :key="w.widgetKey" :context="w.hostContext">
           <component :is="w.component" />
         </RemoteHostProvider>
-      </div>
-    </header>
+      </template>
+    </TitleBar>
 
     <div class="flex min-h-0 flex-1 overflow-hidden">
       <aside
@@ -577,11 +599,11 @@ const activeNavLabel = computed(
       <!-- 右侧内容页：通过 RemoteHostProvider 注入宿主上下文，通过 RemoteBoundary 隔离渲染错误 -->
       <main class="flex flex-1 flex-col overflow-hidden bg-background">
         <RemoteHostProvider :key="`host:${activeApp}:${remoteRenderKey}`" :context="activeHostContext">
-          <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="remoteRenderKey += 1">
+          <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="void retryActiveRemote()">
             <component
               :is="activeDynamicComponent"
-              v-if="activeDynamicComponent"
-              :key="`${activeApp}:${activeDynamicApp?.activeVersion}:${remoteRenderKey}`"
+              v-if="activeDynamicComponent && activeDynamicApp"
+              :key="`${appRevisionKey(activeDynamicApp)}:${remoteRenderKey}`"
               class="h-full w-full"
             />
             <RemoteToolsApp v-else-if="activeApp === 'tools'" :key="remoteRenderKey" class="h-full w-full" />
@@ -590,18 +612,31 @@ const activeNavLabel = computed(
       </main>
     </div>
 
-    <!-- 底部固定高度状态栏（h-7 / 28px，类似 VS Code Status Bar，支持微应用常驻组件） -->
+    <!-- 底部固定高度状态栏（h-7 / 28px，显示当前微应用、已就绪微应用数量及微应用常驻组件） -->
     <footer
       class="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-border bg-card px-3 text-[11px] text-muted-foreground select-none"
     >
-      <div class="flex min-w-0 items-center gap-3 overflow-hidden">
-        <span class="truncate font-medium text-foreground/80">{{ activeNavLabel }}</span>
-        <span v-if="activeDynamicApp" class="font-mono text-[10px] text-muted-foreground">
-          v{{ activeDynamicApp.activeVersion }}
+      <div class="flex min-w-0 items-center gap-2.5 overflow-hidden">
+        <span class="inline-flex shrink-0 items-baseline gap-1.5">
+          <span class="truncate font-medium text-foreground/85">{{ activeNavLabel }}</span>
+          <span v-if="activeDynamicApp" class="font-mono text-[10px] text-muted-foreground">
+            v{{ activeDynamicApp.activeVersion }}
+          </span>
         </span>
-        <RemoteHostProvider v-for="w in bottomLeftWidgets" :key="w.widgetKey" :context="w.hostContext">
-          <component :is="w.component" />
-        </RemoteHostProvider>
+
+        <span class="h-3 w-px shrink-0 bg-border" aria-hidden="true" />
+
+        <span class="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+          <Blocks class="size-3 shrink-0 opacity-80" />
+          <span>{{ t('statusBar.readyMicroApps', { count: enabledDynamicApps.length }) }}</span>
+        </span>
+
+        <template v-if="bottomLeftWidgets.length > 0">
+          <span class="h-3 w-px shrink-0 bg-border" aria-hidden="true" />
+          <RemoteHostProvider v-for="w in bottomLeftWidgets" :key="w.widgetKey" :context="w.hostContext">
+            <component :is="w.component" />
+          </RemoteHostProvider>
+        </template>
       </div>
       <div class="flex min-w-0 items-center gap-3 overflow-hidden">
         <RemoteHostProvider v-for="w in bottomRightWidgets" :key="w.widgetKey" :context="w.hostContext">

@@ -136,15 +136,21 @@ async function hashDirectory(dirPath) {
 async function createZipArchive(sourceDir, zipPath) {
   await rm(zipPath, { force: true })
   if (process.platform === 'win32') {
-    const escapedSrc = join(sourceDir, '*').replaceAll("'", "''")
-    const escapedDest = zipPath.replaceAll("'", "''")
-    await execFileAsync('powershell.exe', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      `Compress-Archive -Path '${escapedSrc}' -DestinationPath '${escapedDest}' -Force`,
-    ])
-    return
+    try {
+      await execFileAsync('tar.exe', ['-a', '-cf', zipPath, '-C', sourceDir, '.'])
+      return
+    } catch {
+      await rm(zipPath, { force: true })
+      const escapedSrc = sourceDir.replaceAll("'", "''")
+      const escapedDest = zipPath.replaceAll("'", "''")
+      await execFileAsync('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${escapedSrc}', '${escapedDest}')`,
+      ])
+      return
+    }
   }
   await execFileAsync('zip', ['-rq', zipPath, '.'], { cwd: sourceDir })
 }
@@ -224,6 +230,21 @@ async function main() {
   if (!(await exists(join(remoteOutDir, entryFile)))) {
     console.error(`[remote-sdk] 构建产物中缺少联邦入口文件: ${entryFile}`)
     process.exit(1)
+  }
+
+  // 3.5 若清单声明了 nativeModule，一并打入微应用原生编译产物（native/dist）
+  const nativeEntry = rawManifest.nativeModule?.entry
+  if (typeof nativeEntry === 'string' && nativeEntry.trim()) {
+    const nativeDist = resolve(cwd, 'native/dist')
+    const destNativeDir = join(remoteOutDir, dirname(nativeEntry.trim()))
+    if (await exists(nativeDist)) {
+      await mkdir(destNativeDir, { recursive: true })
+      await cp(nativeDist, destNativeDir, { recursive: true })
+    }
+    if (!(await exists(join(remoteOutDir, nativeEntry.trim())))) {
+      console.error(`[remote-sdk] 缺少声明的原生模块文件: ${nativeEntry}（请先执行 npm run build:native）`)
+      process.exit(1)
+    }
   }
 
   // 4. 复制相对路径 icon 文件（如 icon.svg）

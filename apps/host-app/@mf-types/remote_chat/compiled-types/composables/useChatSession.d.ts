@@ -1,9 +1,4 @@
 import { type ChatMessage } from '../stores/chatStore';
-/**
- * 聊天会话 Composable
- * 全局状态（登录用户、主题、语言）来自 `@agent/app-state` 单例；
- * 会话与消息属于本应用内部状态，走 `useChatStore()`。
- */
 export declare function useChatSession(): {
     inputPrompt: import("vue").Ref<string, string>;
     currentUser: import("vue").ComputedRef<{

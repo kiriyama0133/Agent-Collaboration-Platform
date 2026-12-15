@@ -1,4 +1,4 @@
-import type { ChatUsage } from '@agent/api-client';
+import type { ChatUsage } from '@kiriyama-agent/remote-sdk';
 import type { ChatContextSnapshot } from '../../stores/chatStore';
 type __VLS_Props = {
     usage?: ChatUsage;

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { ChatAttachmentDto } from '@agent/api-client'
+import type { ChatAttachmentDto, MafAgentMode } from '@kiriyama-agent/remote-sdk'
 import { ArkPopover, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { AtSign, Check, FileText, PenTool, SendHorizontal, Square, X } from 'lucide-vue-next'
+import { AtSign, Check, FileText, ListChecks, PenTool, SendHorizontal, Sparkles, Square, X } from 'lucide-vue-next'
 import { matchMentions, useFileMentions, type MentionFile } from '../../composables/useFileMentions'
 import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import type { AgentPrompt } from '../../services/agentTurn'
@@ -16,6 +16,7 @@ import AttachmentPreview from './AttachmentPreview.vue'
 import MentionMenu from './MentionMenu.vue'
 
 const props = withDefaults(defineProps<{ disabled?: boolean; placeholder?: string }>(), { disabled: false })
+const mode = defineModel<MafAgentMode>('mode', { default: 'agent' })
 const emit = defineEmits<{ submit: [prompt: AgentPrompt]; stop: [] }>()
 
 const { t } = useI18n()
@@ -265,6 +266,7 @@ function submit() {
 
   emit('submit', {
     text,
+    mode: mode.value,
     references: references.value.map((file) => file.path),
     canvasReferences: canvasReferences.value.length > 0 ? [...canvasReferences.value] : undefined,
     attachments: attachments.value,
@@ -399,7 +401,12 @@ onMounted(autoGrow)
             ref="textarea"
             v-model="draft"
             rows="1"
-            :placeholder="props.placeholder ?? t('agent.chat.placeholder')"
+            :placeholder="
+              props.placeholder ??
+              (mode === 'plan'
+                ? '描述需求，AI 将先只读探查项目并生成可审批计划...'
+                : t('agent.chat.placeholder'))
+            "
             class="block max-h-28 w-full resize-none bg-transparent px-3 pt-2 pb-1 text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
             @input="autoGrow(); syncMention()"
             @keydown="onKeydown"
@@ -408,6 +415,40 @@ onMounted(autoGrow)
           />
 
           <div class="flex items-center gap-1 px-1.5 pb-1.5">
+            <!-- Agent / Plan 执行模式胶囊切换 -->
+            <div class="me-0.5 flex items-center rounded-lg border border-border/80 bg-muted/45 p-0.5">
+              <button
+                type="button"
+                :disabled="props.disabled"
+                class="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium transition-colors disabled:opacity-45"
+                :class="
+                  mode === 'agent'
+                    ? 'bg-card text-primary shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                title="Agent 模式：直接读写与执行工具"
+                @click="mode = 'agent'"
+              >
+                <Sparkles class="size-2.5" />
+                <span>Agent</span>
+              </button>
+              <button
+                type="button"
+                :disabled="props.disabled"
+                class="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium transition-colors disabled:opacity-45"
+                :class="
+                  mode === 'plan'
+                    ? 'bg-card text-primary shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                title="Plan 模式：先只读探查生成计划，人工确认或补充自定义要求后再执行"
+                @click="mode = 'plan'"
+              >
+                <ListChecks class="size-2.5" />
+                <span>Plan</span>
+              </button>
+            </div>
+
             <button
               type="button"
               class="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"

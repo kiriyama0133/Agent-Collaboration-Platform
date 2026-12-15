@@ -35,6 +35,7 @@ import {
 } from 'lucide-vue-next'
 import { useAgentWorkspace } from '../composables/useAgentWorkspace'
 import { useWorkspaceExport } from '../composables/useWorkspaceExport'
+import { bindMafRuntime } from '../services/mafRuntime'
 import { useAgentChatStore } from '../stores/agentChatStore'
 import { useAgentProjectStore } from '../stores/agentProjectStore'
 import { useAgentTerminalStore } from '../stores/agentTerminalStore'
@@ -76,6 +77,7 @@ const workPanels: SplitterPanel[] = [
 ]
 const workDefaultSize = [66, 34]
 
+bindMafRuntime()
 const { t } = useI18n()
 const { theme } = storeToRefs(globalStore)
 
@@ -105,6 +107,7 @@ const {
   expanded,
   tabs,
   activePath,
+  selectedPath,
   activeName,
   clipboard,
   content,
@@ -130,7 +133,6 @@ const {
   clearError,
 } = useAgentWorkspace()
 
-const selectedPath = ref<string>()
 const creating = ref<'file' | 'directory' | null>(null)
 const draftName = ref('')
 const draftInput = ref<HTMLInputElement>()
@@ -384,43 +386,6 @@ watch(
 <template>
   <!-- data-agent-root 是截图工具的默认取景框：截的是这个应用，不是宿主侧栏 -->
   <div class="flex h-full min-h-0 w-full flex-col bg-background text-foreground" data-agent-root>
-    <header class="flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-4">
-      <FolderTree class="size-4 text-muted-foreground" />
-      <span class="text-sm font-medium">{{ t('agent.title') }}</span>
-      <span v-if="currentProject" class="hidden text-xs text-muted-foreground sm:inline">
-        {{ currentProject.name }}
-      </span>
-      <div class="ms-auto flex items-center gap-1">
-        <Button v-if="runtime.capabilities.shell" variant="ghost" size="sm" @click="terminalOpen = true">
-          <Terminal class="size-3.5" />
-          {{ t('agent.terminal.open') }}
-          <span
-            v-if="terminal.running"
-            class="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-medium text-primary-foreground"
-          >
-            {{ terminal.running }}
-          </span>
-          <span v-else-if="terminalUnread" class="size-1.5 rounded-full bg-primary" />
-        </Button>
-        <Button
-          v-if="runtime.capabilities.workspaceExport === 'archive'"
-          variant="ghost"
-          size="sm"
-          :disabled="exporting || !hasProject"
-          :title="t('agent.export.hint')"
-          @click="exportArchive"
-        >
-          <Loader2 v-if="exporting" class="size-3.5 animate-spin" />
-          <Download v-else class="size-3.5" />
-          {{ t('agent.export.action') }}
-        </Button>
-        <Button v-if="runtime.capabilities.workspaceRefresh" variant="ghost" size="sm" :disabled="busy" @click="reload">
-          <RefreshCw class="size-3.5" />
-          {{ t('agent.tree.refresh') }}
-        </Button>
-      </div>
-    </header>
-
     <AgentTerminalDrawer v-model:open="terminalOpen" />
 
     <div
@@ -536,6 +501,45 @@ watch(
                 <Button variant="ghost" size="sm" :disabled="!activePath || busy" @click="removeActive">
                   <Trash2 class="size-3.5" />
                   {{ t('agent.tree.delete') }}
+                </Button>
+                <Button
+                  v-if="runtime.capabilities.workspaceExport === 'archive'"
+                  variant="ghost"
+                  size="sm"
+                  :disabled="exporting || !hasProject"
+                  :title="t('agent.export.hint')"
+                  @click="exportArchive"
+                >
+                  <Loader2 v-if="exporting" class="size-3.5 animate-spin" />
+                  <Download v-else class="size-3.5" />
+                  {{ t('agent.export.action') }}
+                </Button>
+                <Button
+                  v-if="runtime.capabilities.workspaceRefresh"
+                  variant="ghost"
+                  size="sm"
+                  :disabled="busy"
+                  @click="reload"
+                >
+                  <RefreshCw class="size-3.5" />
+                  {{ t('agent.tree.refresh') }}
+                </Button>
+                <Button
+                  v-if="runtime.capabilities.shell"
+                  variant="outline"
+                  size="sm"
+                  class="h-7 px-2.5 text-xs"
+                  @click="terminalOpen = true"
+                >
+                  <Terminal class="size-3.5" />
+                  {{ t('agent.terminal.open') }}
+                  <span
+                    v-if="terminal.running"
+                    class="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-medium text-primary-foreground"
+                  >
+                    {{ terminal.running }}
+                  </span>
+                  <span v-else-if="terminalUnread" class="size-1.5 rounded-full bg-primary" />
                 </Button>
               </div>
             </div>

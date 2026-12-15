@@ -7,11 +7,17 @@
 export type RemoteAppPlatformTag = 'desktop' | 'browser'
 
 export type RemoteAppPermissionTag =
+  | 'native:invoke'
   | 'plugin:invoke'
   | 'storage:private'
   | 'dialog:open'
   | 'clipboard'
   | 'shell:open-external'
+
+export interface RemoteAppNativeModuleDto {
+  /** 微应用包内 C# Node-API 模块相对路径，如 `native/Maf.Chat.dll` */
+  entry: string
+}
 
 export interface RemoteAppManifestDto {
   id: string
@@ -50,6 +56,7 @@ export interface RemoteAppManifestDto {
     settings?: string
   }
   entry: string
+  nativeModule?: RemoteAppNativeModuleDto
   readme?: string
   dependencies: Array<{
     id: string
@@ -101,16 +108,17 @@ export interface RemoteAppsBridge {
   uninstall(appId: string): Promise<boolean>
   readReadme(appId: string): Promise<string | null>
   checkUpdates(registryUrl: string): Promise<RemoteAppRegistryItemDto[]>
-  /** 受控私有沙箱存储（需 manifest.permissions 包含 'storage:private'） */
+  /** 获取 Electron 拖入 File 对象的本地磁盘路径 */
+  getPathForFile(file: File): string
+}
+
+/** 仅允许宿主启动时一次性认领的微应用私有能力（防止微应用跨 appId 冒用） */
+export interface RemoteAppsPrivateBridge {
   readPrivateFile(appId: string, relativePath: string): Promise<string | null>
   writePrivateFile(appId: string, relativePath: string, content: string): Promise<void>
-  /** 受控原生文件/目录选择（需 'dialog:open'） */
   pickPath(
     appId: string,
     options?: { kind?: 'file' | 'directory'; title?: string; filters?: Array<{ name: string; extensions: string[] }> }
   ): Promise<string | null>
-  /** 受控外链打开（需 'shell:open-external'） */
   openExternal(appId: string, url: string): Promise<void>
-  /** 获取 Electron 拖入 File 对象的本地磁盘路径 */
-  getPathForFile(file: File): string
 }

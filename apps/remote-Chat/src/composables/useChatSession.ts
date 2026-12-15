@@ -2,35 +2,38 @@ import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { globalStore } from '@agent/app-state'
 import {
+  clampChatLimits,
+  DEFAULT_CHAT_LIMITS,
+  hasDesktopBridge,
+  type AppSettings,
+} from '@agent/platform'
+import {
   DEFAULT_AGENT_ID,
-  createConversation as createConversationApi,
-  deleteConversation as deleteConversationApi,
-  fetchMessages,
-  renameConversation as renameConversationApi,
-  setConversationPinned as setConversationPinnedApi,
-  streamChat,
+  type ChatAttachmentDto,
   type ChatStreamEvent,
-} from '@agent/api-client'
+} from '@kiriyama-agent/remote-sdk'
 import { useI18n } from '@agent/locales'
 import { toAgentSteps, useChatStore, type ChatMessage } from '../stores/chatStore'
-import { ensureConnection } from '../services/chatHub'
+import { bindMafRuntime, getMafClient } from '../services/mafRuntime'
 import { describeServerError, notifyError } from '../services/notify'
 
-/** 骨架屏最短展示时长，避免命中本地缓存时一闪而过 */
 const MIN_LOADING_MS = 200
-
-/** 会话切换的请求序号，用来丢弃过期响应 */
 let loadToken = 0
 
-/**
- * 聊天会话 Composable
- * 全局状态（登录用户、主题、语言）来自 `@agent/app-state` 单例；
- * 会话与消息属于本应用内部状态，走 `useChatStore()`。
- */
+async function resolveChatContextBudget(): Promise<number> {
+  const settingsBridge = hasDesktopBridge()
+    ? (window as { agentBridge?: { settings?: { get(): Promise<AppSettings> } } }).agentBridge
+        ?.settings
+    : undefined
+  if (!settingsBridge) return DEFAULT_CHAT_LIMITS.maxContextTokens
+
+  const current = await settingsBridge.get().catch(() => undefined)
+  return current ? clampChatLimits(current.chat).maxContextTokens : DEFAULT_CHAT_LIMITS.maxContextTokens
+}
+
 export function useChatSession() {
+  bindMafRuntime()
   const chatStore = useChatStore()
-  // storeToRefs 而不是取 store.xxx 的值：setMessages 会整体替换数组，
-  // 提前取到的旧引用从此不再更新，视图就会「发送了但没反应」。
   const storeRefs = storeToRefs(chatStore)
   const { t, te } = useI18n()
   const inputPrompt = ref('')
@@ -44,20 +47,14 @@ export function useChatSession() {
   const currentTheme = computed(() => globalStore.theme)
   const currentLocale = computed(() => globalStore.locale)
 
-  /** 服务端给的 code 优先走本地化，没收录才用后端兜底文案 */
   function resolveErrorText(event: ChatStreamEvent): string {
     if (event.code) {
       const key = `errorCodes.${event.code}`
       if (te(key)) return t(key)
     }
-
     return event.message ?? t('chat.sendFailed')
   }
 
-  /**
-   * 切换会话：立刻清空旧内容并进入骨架屏，再拉历史。
-   * `loadToken` 用来丢弃过期响应——快速连点时后到的旧结果不能覆盖当前会话。
-   */
   async function openConversation(conversationId: string) {
     const token = ++loadToken
     chatStore.selectConversation(conversationId)
@@ -67,8 +64,7 @@ export function useChatSession() {
     const startedAt = performance.now()
 
     try {
-      const connection = await ensureConnection()
-      const history = await fetchMessages(connection, conversationId)
+      const history = await getMafClient().getMessages(conversationId)
       if (token !== loadToken) return
 
       chatStore.setMessages(
@@ -76,6 +72,12 @@ export function useChatSession() {
           id: message.id,
           role: message.role === 'assistant' ? 'assistant' : 'user',
           content: message.text,
+          attachments: message.attachments?.map((att) => ({
+            name: att.name,
+            mediaType: att.mediaType,
+            dataUrl: att.dataUrl ?? '',
+            size: att.size ?? 0,
+          })),
           status: 'done',
           phase: 'finished',
           steps: toAgentSteps(message.steps),
@@ -92,25 +94,19 @@ export function useChatSession() {
     }
   }
 
-  /** `clearHistory=false` 用于发送消息时按需建会话，避免清掉刚上屏的气泡 */
   async function createConversation(clearHistory = true): Promise<string | null> {
     try {
-      const connection = await ensureConnection()
-      const conversationId = await createConversationApi(
-        connection,
-        t('chat.newConversation'),
-        DEFAULT_AGENT_ID
-      )
+      const created = await getMafClient().createConversation(t('chat.newConversation'), DEFAULT_AGENT_ID)
       chatStore.upsertConversation({
-        id: conversationId,
-        title: t('chat.newConversation'),
-        isPinned: false,
-        lastSequence: 0,
-        updatedAt: new Date().toISOString(),
+        id: created.id,
+        title: created.title,
+        isPinned: created.isPinned,
+        lastSequence: created.lastSequence,
+        updatedAt: created.updatedAt,
       })
-      chatStore.selectConversation(conversationId)
+      chatStore.selectConversation(created.id)
       if (clearHistory) chatStore.setMessages([])
-      return conversationId
+      return created.id
     } catch (error) {
       notifyError(t('chat.createFailed'), error)
       return null
@@ -119,8 +115,7 @@ export function useChatSession() {
 
   async function deleteConversation(conversationId: string) {
     try {
-      const connection = await ensureConnection()
-      await deleteConversationApi(connection, conversationId)
+      await getMafClient().deleteConversation(conversationId)
       chatStore.removeConversation(conversationId)
       chatStore.setMessages([])
 
@@ -133,9 +128,6 @@ export function useChatSession() {
     }
   }
 
-  /**
-   * 先本地回显再落库：列表里的即时反馈比等一次往返重要，失败时滚回原文并提示。
-   */
   async function renameConversation(conversationId: string, title: string) {
     const previous = chatStore.conversations.find((item) => item.id === conversationId)?.title
     if (previous === undefined || previous === title) return
@@ -143,9 +135,8 @@ export function useChatSession() {
     chatStore.patchConversation(conversationId, { title })
 
     try {
-      const connection = await ensureConnection()
-      const saved = await renameConversationApi(connection, conversationId, title)
-      chatStore.patchConversation(conversationId, { title: saved })
+      const saved = await getMafClient().renameConversation(conversationId, title)
+      chatStore.patchConversation(conversationId, { title: saved.title })
     } catch (error) {
       chatStore.patchConversation(conversationId, { title: previous })
       notifyError(t('chat.renameFailed'), error)
@@ -156,39 +147,31 @@ export function useChatSession() {
     const current = chatStore.conversations.find((item) => item.id === conversationId)
     if (!current || current.isPinned === pinned) return
 
-    // 先存旧值：patch 改的就是同一个对象，回滚时再读 current 拿到的已经是新状态
     const previous = current.isPinned
     chatStore.patchConversation(conversationId, { isPinned: pinned })
 
     try {
-      const connection = await ensureConnection()
-      const saved = await setConversationPinnedApi(connection, conversationId, pinned)
-      chatStore.patchConversation(conversationId, { isPinned: saved })
+      const saved = await getMafClient().setConversationPinned(conversationId, pinned)
+      chatStore.patchConversation(conversationId, { isPinned: saved.isPinned })
     } catch (error) {
       chatStore.patchConversation(conversationId, { isPinned: previous })
       notifyError(t('chat.pinFailed'), error)
     }
   }
 
-  /**
-   * 先上屏再建连：用户气泡与 pending 的助手气泡立刻出现，
-   * 后面的失败只影响状态提示，不会出现「点了发送毫无反应」。
-   */
-  async function sendMessage() {
-    const text = inputPrompt.value.trim()
-    if (!text || chatStore.isSending) return
+  async function sendMessage(payload?: { text?: string; attachments?: ChatAttachmentDto[] }) {
+    const text = (payload?.text ?? inputPrompt.value).trim()
+    const attachments = payload?.attachments ?? []
+    if ((!text && attachments.length === 0) || chatStore.isSending) return
 
     inputPrompt.value = ''
-    chatStore.appendUserMessage(text)
+    chatStore.appendUserMessage(text, attachments)
     const assistantId = chatStore.beginAssistantMessage()
     const controller = new AbortController()
     activeAbort = controller
     chatStore.isSending = true
 
     try {
-      const connection = await ensureConnection()
-      if (controller.signal.aborted) return
-
       const conversationId = chatStore.activeConversationId ?? (await createConversation(false))
       if (!conversationId) {
         chatStore.removeMessage(assistantId)
@@ -196,19 +179,27 @@ export function useChatSession() {
       }
       if (controller.signal.aborted) return
 
-      // 事件流驱动状态机：思考 → 生成 → 工具 → 收尾，前端不再解析纯文本
-      for await (const event of streamChat(connection, conversationId, text, null, [], [], controller.signal)) {
+      const maxContextTokens = await resolveChatContextBudget()
+      if (controller.signal.aborted) return
+
+      for await (const event of getMafClient().streamChat(
+        {
+          conversationId,
+          prompt: text,
+          maxContextTokens: maxContextTokens > 0 ? maxContextTokens : null,
+          attachments,
+        },
+        controller.signal
+      )) {
         if (controller.signal.aborted) break
         if (event.event === 'error') {
           chatStore.failAssistantMessage(assistantId, resolveErrorText(event))
           return
         }
-
         chatStore.applyChatEvent(assistantId, event)
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        // 连接中断这类传输层失败不会走 error 事件，仍需兜底
         chatStore.failAssistantMessage(assistantId, describeServerError(error) ?? t('chat.sendFailed'))
       }
     } finally {

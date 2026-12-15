@@ -1,4 +1,4 @@
-import type { ChatAttachmentDto } from '@agent/api-client'
+import type { ChatAttachmentDto } from '@kiriyama-agent/remote-sdk'
 
 /** 单条消息最多几张图。后端按同样数字校验，超了整条请求会被拒 */
 export const MAX_ATTACHMENTS = 4

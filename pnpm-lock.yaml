@@ -20,15 +20,9 @@ importers:
       '@agent/fs-node':
         specifier: workspace:*
         version: link:../packages/fs-node
-      '@agent/maf':
-        specifier: workspace:*
-        version: link:../packages/maf
       '@agent/platform':
         specifier: workspace:*
         version: link:../packages/platform
-      '@electron-toolkit/preload':
-        specifier: ^3.0.2
-        version: 3.0.2(electron@44.12.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
         version: 4.0.0(electron@44.12.0)
@@ -44,6 +38,9 @@ importers:
       electron-updater:
         specifier: ^6.8.9
         version: 6.8.11
+      node-api-dotnet:
+        specifier: 0.9.47
+        version: 0.9.47
     devDependencies:
       '@electron-toolkit/eslint-config-prettier':
         specifier: 3.0.1
@@ -301,12 +298,6 @@ importers:
       vue-tsc:
         specifier: ^2.2.4
         version: 2.2.12(typescript@5.7.3)
-
-  apps/packages/maf:
-    dependencies:
-      node-api-dotnet:
-        specifier: 0.9.47
-        version: 0.9.47
 
   apps/packages/openpencil-ui:
     dependencies:
@@ -964,11 +955,6 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
-
-  '@electron-toolkit/preload@3.0.2':
-    resolution: {integrity: sha512-TWWPToXd8qPRfSXwzf5KVhpXMfONaUuRAZJHsKthKgZR/+LqX1dZVSSClQ8OTAEduvLGdecljCsoT2jSshfoUg==}
-    peerDependencies:
-      electron: '>=13.0.0'
 
   '@electron-toolkit/tsconfig@2.0.0':
     resolution: {integrity: sha512-AdPsP770WhW7b260h13SHMdmjEEHJL6xFtgi3jwgdsSQbJOkJLeNnnpZW9qxTPCvmRI6vmdzWz5K3gibFS6SNg==}
@@ -5985,10 +5971,6 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript/native'
       - supports-color
-
-  '@electron-toolkit/preload@3.0.2(electron@44.12.0)':
-    dependencies:
-      electron: 44.12.0
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@24.19.4)':
     dependencies:

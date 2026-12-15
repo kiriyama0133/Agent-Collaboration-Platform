@@ -1,22 +1,38 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { Cpu, Globe, RotateCcw, Search } from 'lucide-vue-next'
-import { getApiBaseUrl, setApiBaseUrl } from '@agent/api-client'
-import { Button, Tabs, toaster, type TabItem } from '@agent/design-system'
-import { DEFAULT_SERVER_CONFIG, type SettingsBridge } from '@agent/platform'
+import { computed, onMounted, ref } from 'vue'
+import { Cpu, Search, SlidersHorizontal } from 'lucide-vue-next'
+import { NumberInput, Switch, Tabs, toaster, type TabItem } from '@agent/design-system'
+import {
+  AGENT_LIMITS_BOUNDS,
+  DEFAULT_CHAT_LIMITS,
+  type SettingsBridge,
+} from '@agent/platform'
+import { bindMafRuntime } from '../services/mafRuntime'
 import ModelSection from './settings/ModelSection.vue'
 import SearchSection from './settings/SearchSection.vue'
 
-const subTab = ref<'server' | 'model' | 'search'>('server')
+bindMafRuntime()
+
+const CONTEXT_PRESETS = [
+  { label: '32K', value: 32_000 },
+  { label: '64K', value: 64_000 },
+  { label: '128K', value: 128_000 },
+  { label: '200K', value: 200_000 },
+  { label: '1M', value: 1_000_000 },
+] as const
+
+const subTab = ref<'model' | 'search' | 'limits'>('model')
 const subTabItems: TabItem[] = [
-  { value: 'server', label: '服务地址', icon: Globe },
   { value: 'model', label: '模型配置', icon: Cpu },
   { value: 'search', label: '搜索配置', icon: Search },
+  { value: 'limits', label: '上下文约束', icon: SlidersHorizontal },
 ]
 
-const serverUrl = ref('')
+const maxContextTokens = ref(DEFAULT_CHAT_LIMITS.maxContextTokens)
+const lastCustomTokens = ref<number>(AGENT_LIMITS_BOUNDS.maxContextTokens.defaultEnabled)
 const saving = ref(false)
-const currentEffective = ref(getApiBaseUrl())
+
+const contextCapEnabled = computed(() => maxContextTokens.value > 0)
 
 function getSettingsBridge(): SettingsBridge | undefined {
   if (typeof window === 'undefined') return undefined
@@ -28,84 +44,112 @@ onMounted(async () => {
   if (bridge) {
     try {
       const all = await bridge.get()
-      serverUrl.value = all.server?.serverUrl ?? ''
-      setApiBaseUrl(serverUrl.value)
+      const current = all.chat?.maxContextTokens ?? DEFAULT_CHAT_LIMITS.maxContextTokens
+      maxContextTokens.value = current
+      if (current > 0) lastCustomTokens.value = current
     } catch {
       // 忽略首次读取失败
     }
   }
-  currentEffective.value = getApiBaseUrl()
 })
 
-async function save() {
+async function persistContextTokens(value: number) {
+  if (!Number.isFinite(value)) return
   saving.value = true
   try {
-    const trimmed = serverUrl.value.trim().replace(/\/+$/, '')
     const bridge = getSettingsBridge()
     if (bridge) {
-      const updated = await bridge.update({ server: { serverUrl: trimmed } })
-      serverUrl.value = updated.server?.serverUrl ?? trimmed
+      const updated = await bridge.update({ chat: { maxContextTokens: value } })
+      maxContextTokens.value = updated.chat.maxContextTokens
+    } else {
+      maxContextTokens.value = value <= 0 ? 0 : Math.round(value)
     }
-    setApiBaseUrl(serverUrl.value)
-    currentEffective.value = getApiBaseUrl()
-    toaster.success({
-      title: '已更新 MafService 服务地址',
-      description: currentEffective.value || '已恢复默认同源地址',
-    })
+    if (maxContextTokens.value > 0) {
+      lastCustomTokens.value = maxContextTokens.value
+      toaster.success({
+        title: `已设置上下文 Token 上限为 ${maxContextTokens.value.toLocaleString()}`,
+      })
+    } else {
+      toaster.success({ title: '已关闭本地上下文上限（交由模型原生上下文窗口决定）' })
+    }
   } finally {
     saving.value = false
   }
 }
 
-async function reset() {
-  serverUrl.value = DEFAULT_SERVER_CONFIG.serverUrl
-  await save()
+function onToggleContextCap(enabled: boolean) {
+  void persistContextTokens(enabled ? lastCustomTokens.value : 0)
 }
 </script>
 
 <template>
   <Tabs v-model="subTab" :items="subTabItems" list-class="px-6 pt-2">
-    <template #server>
-      <div class="space-y-4 p-6">
-        <div>
-          <h3 class="text-sm font-semibold text-foreground">MafService 后端服务地址</h3>
-          <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
-            由 Chat 微应用注册的服务连接配置。当前生效地址：
-            <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-              {{ currentEffective || '(同源反代)' }}
-            </code>
-          </p>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <input
-            v-model="serverUrl"
-            type="url"
-            placeholder="http://localhost:15100"
-            class="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-none focus:border-primary"
-            @keydown.enter="void save()"
-          />
-          <Button size="sm" :disabled="saving" @click="void save()">保存</Button>
-          <Button
-            v-if="serverUrl"
-            size="sm"
-            variant="ghost"
-            :disabled="saving"
-            title="恢复默认"
-            @click="void reset()"
-          >
-            <RotateCcw class="size-3.5" />
-          </Button>
-        </div>
-      </div>
-    </template>
-
     <template #model>
       <ModelSection v-if="subTab === 'model'" />
     </template>
 
     <template #search>
       <SearchSection v-if="subTab === 'search'" />
+    </template>
+
+    <template #limits>
+      <div class="space-y-5 p-6">
+        <div class="flex items-start justify-between gap-6">
+          <div class="min-w-0 space-y-1">
+            <span class="block text-sm font-medium text-foreground">启用上下文 Token 上限</span>
+            <span class="block text-xs leading-relaxed text-muted-foreground">
+              默认关闭（不设上限），直接交由所选模型的原生上下文窗口决定；开启后将自动裁剪较早历史消息并在超限时保护拦截。
+            </span>
+          </div>
+          <Switch
+            :model-value="contextCapEnabled"
+            :disabled="saving"
+            aria-label="启用上下文 Token 上限"
+            class="pt-0.5"
+            @update:model-value="onToggleContextCap"
+          />
+        </div>
+
+        <div
+          v-if="contextCapEnabled"
+          class="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4"
+        >
+          <div class="flex items-center justify-between gap-4">
+            <span class="text-xs font-medium text-foreground">最大输入上下文预算</span>
+            <span class="flex shrink-0 items-center gap-1.5">
+              <NumberInput
+                :model-value="maxContextTokens"
+                :min="AGENT_LIMITS_BOUNDS.maxContextTokens.minEnabled"
+                :max="AGENT_LIMITS_BOUNDS.maxContextTokens.max"
+                :step="4000"
+                :disabled="saving"
+                class="w-36"
+                @commit="persistContextTokens"
+              />
+              <span class="text-xs text-muted-foreground">Tokens</span>
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="me-1 text-[11px] text-muted-foreground">快捷预设：</span>
+            <button
+              v-for="preset in CONTEXT_PRESETS"
+              :key="preset.value"
+              type="button"
+              :disabled="saving"
+              class="h-6 cursor-pointer rounded-md border px-2 font-mono text-[11px] transition-colors disabled:opacity-50"
+              :class="
+                maxContextTokens === preset.value
+                  ? 'border-primary bg-primary/10 font-medium text-primary'
+                  : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground'
+              "
+              @click="persistContextTokens(preset.value)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+        </div>
+      </div>
     </template>
   </Tabs>
 </template>

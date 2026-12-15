@@ -1,4 +1,4 @@
-import type { ChatAttachmentDto } from '@agent/api-client'
+import type { ChatAttachmentDto } from '@kiriyama-agent/remote-sdk'
 import { hasDesktopBridge, type DesignStorageBridge } from '@agent/platform'
 import { readWebCanvasManifest } from '../composables/useCanvasMentions'
 

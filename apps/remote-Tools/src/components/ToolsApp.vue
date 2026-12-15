@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   Accordion,
   ArkDialog,
@@ -49,9 +49,11 @@ const activeBuiltin = ref<BuiltinPluginEntry | undefined>(undefined)
 const activeMcpPlugin = ref<McpPluginDescriptorDto | undefined>(undefined)
 const editingMcpRecord = ref<McpServerRecord | undefined>(undefined)
 
-// 拖拽安装遮罩与错误弹窗状态
+// 拖拽安装遮罩、安装忙碌态与错误弹窗状态
 const dragDepth = ref(0)
 const isDraggingOver = computed(() => dragDepth.value > 0)
+const installingDrop = ref(false)
+const installingPackageName = ref('')
 const installErrorOpen = ref(false)
 const installErrorMessage = ref('')
 
@@ -71,6 +73,7 @@ const readmeTitle = ref('')
 const readmeContent = ref('')
 const otaUrl = ref('')
 const installingOta = ref(false)
+const isInstallingBusy = computed(() => installingDrop.value || installingOta.value)
 
 const {
   searchQuery,
@@ -255,69 +258,93 @@ function hasFilePayload(event: DragEvent): boolean {
 }
 
 function handleDragEnter(event: DragEvent) {
-  if (!hasFilePayload(event)) return
+  if (isInstallingBusy.value || !hasFilePayload(event)) return
   dragDepth.value += 1
 }
 
 function handleDragOver(event: DragEvent) {
-  if (!hasFilePayload(event)) return
+  if (isInstallingBusy.value || !hasFilePayload(event)) return
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'copy'
   }
 }
 
 function handleDragLeave(event: DragEvent) {
-  if (!hasFilePayload(event)) return
+  if (isInstallingBusy.value || !hasFilePayload(event)) return
   dragDepth.value = Math.max(0, dragDepth.value - 1)
 }
 
+const MIN_INSTALL_MASK_MS = 350
+
 async function handleDrop(event: DragEvent) {
   dragDepth.value = 0
+  if (isInstallingBusy.value) return
   const file = event.dataTransfer?.files?.[0]
   if (!file) return
 
-  // 若用户在「扩展微应用」页签拖入，优先按微应用安装；否则先按工具插件尝试，未找到 manifest.json 自动回退微应用安装
-  if (activeTab.value === 'apps') {
-    const appResult = await installDroppedRemoteApp(file)
-    if (appResult.ok) {
+  installingPackageName.value = file.name || ''
+  installingDrop.value = true
+  const startedAt = performance.now()
+  await nextTick()
+
+  try {
+    // 若用户在「扩展微应用」页签拖入，优先按微应用安装；否则先按工具插件尝试，未找到 manifest.json 自动回退微应用安装
+    if (activeTab.value === 'apps') {
+      const appResult = await installDroppedRemoteApp(file)
+      const waitMs = MIN_INSTALL_MASK_MS - (performance.now() - startedAt)
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
+
+      if (appResult.ok) {
+        toaster.success({
+          title: `已安装扩展微应用「${appResult.app.manifest.name}」v${appResult.app.activeVersion}`,
+        })
+        return
+      }
+      installErrorMessage.value = appResult.error
+      installErrorOpen.value = true
+      return
+    }
+
+    const result = await installDroppedFile(file)
+    if (result.ok) {
+      const waitMs = MIN_INSTALL_MASK_MS - (performance.now() - startedAt)
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
+
+      activeTab.value = 'builtin'
       toaster.success({
-        title: `已安装扩展微应用「${appResult.app.manifest.name}」v${appResult.app.activeVersion}`,
+        title: result.upgraded
+          ? t('tools.dropInstall.upgraded', {
+              name: result.plugin.manifest.name,
+              version: result.plugin.manifest.version,
+            })
+          : t('tools.dropInstall.installed', { name: result.plugin.manifest.name }),
       })
       return
     }
-    installErrorMessage.value = appResult.error
+
+    // 智能识别：若是含 app.manifest.json 的扩展微应用包，自动走微应用安装通道
+    if (result.error.includes('manifest.json')) {
+      const appResult = await installDroppedRemoteApp(file)
+      if (appResult.ok) {
+        const waitMs = MIN_INSTALL_MASK_MS - (performance.now() - startedAt)
+        if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
+
+        activeTab.value = 'apps'
+        toaster.success({
+          title: `已安装扩展微应用「${appResult.app.manifest.name}」v${appResult.app.activeVersion}`,
+        })
+        return
+      }
+    }
+
+    const waitMs = MIN_INSTALL_MASK_MS - (performance.now() - startedAt)
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
+    installErrorMessage.value = result.error
     installErrorOpen.value = true
-    return
+  } finally {
+    installingDrop.value = false
+    installingPackageName.value = ''
   }
-
-  const result = await installDroppedFile(file)
-  if (result.ok) {
-    activeTab.value = 'builtin'
-    toaster.success({
-      title: result.upgraded
-        ? t('tools.dropInstall.upgraded', {
-            name: result.plugin.manifest.name,
-            version: result.plugin.manifest.version,
-          })
-        : t('tools.dropInstall.installed', { name: result.plugin.manifest.name }),
-    })
-    return
-  }
-
-  // 智能识别：若是含 app.manifest.json 的扩展微应用包，自动走微应用安装通道
-  if (result.error.includes('manifest.json')) {
-    const appResult = await installDroppedRemoteApp(file)
-    if (appResult.ok) {
-      activeTab.value = 'apps'
-      toaster.success({
-        title: `已安装扩展微应用「${appResult.app.manifest.name}」v${appResult.app.activeVersion}`,
-      })
-      return
-    }
-  }
-
-  installErrorMessage.value = result.error
-  installErrorOpen.value = true
 }
 
 async function openRemoteReadme(app: InstalledRemoteAppDto) {
@@ -340,8 +367,10 @@ async function handleRollbackRemoteApp(app: InstalledRemoteAppDto) {
 
 async function handleOtaInstall() {
   const url = otaUrl.value.trim()
-  if (!url || installingOta.value) return
+  if (!url || isInstallingBusy.value) return
+  installingPackageName.value = url.split('/').pop()?.split('?')[0] ?? url
   installingOta.value = true
+  await nextTick()
   try {
     const result = await installRemoteAppFromUrl(url)
     if (result.ok) {
@@ -354,6 +383,7 @@ async function handleOtaInstall() {
     }
   } finally {
     installingOta.value = false
+    installingPackageName.value = ''
   }
 }
 
@@ -377,9 +407,72 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
     @dragleave.prevent="handleDragLeave"
     @drop.prevent="handleDrop"
   >
+    <!-- 安装进行中轻量覆盖遮罩层 -->
+    <div
+      v-if="isInstallingBusy"
+      class="install-busy-overlay"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      :aria-label="t('tools.dropInstall.busyAriaLabel')"
+    >
+      <div class="install-spinner-wrap">
+        <svg class="spinner-ring" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <circle
+            class="spinner-track"
+            cx="24"
+            cy="24"
+            r="22"
+            stroke-width="2"
+          />
+          <circle
+            class="spinner-arc"
+            cx="24"
+            cy="24"
+            r="22"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-dasharray="42 98"
+          />
+        </svg>
+
+        <div class="spinner-core">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="3" y="3" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.6" />
+            <rect
+              class="microapp-icon-tile"
+              x="11.5"
+              y="2.5"
+              width="6"
+              height="6"
+              rx="1.5"
+              transform="rotate(12 11.5 2.5)"
+              stroke="currentColor"
+              stroke-width="1.6"
+            />
+            <rect x="3" y="11" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.6" />
+            <rect x="11" y="11" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.6" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="install-text-group">
+        <div class="install-title">
+          {{ t('tools.dropInstall.busyTitle') }}<span class="install-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
+        </div>
+        <div class="install-subtitle">
+          {{
+            installingPackageName
+              ? t('tools.dropInstall.busySubtitleNamed', { name: installingPackageName })
+              : t('tools.dropInstall.busySubtitle')
+          }}
+        </div>
+      </div>
+    </div>
+
     <!-- 拖拽安装全窗口遮罩层 -->
     <div
-      v-if="isDraggingOver"
+      v-else-if="isDraggingOver"
       class="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm"
     >
       <div
@@ -425,7 +518,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
         :model-value="activeTab"
         :items="tabItems"
         variant="line"
-        @update:model-value="(val) => (activeTab = val as 'builtin' | 'mcp')"
+        @update:model-value="(val) => (activeTab = val as 'builtin' | 'apps' | 'mcp')"
       />
 
       <div class="min-h-0 flex-1 overflow-y-auto py-4">
@@ -994,3 +1087,166 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
     </ArkDialog.Root>
   </div>
 </template>
+
+<style scoped>
+.install-busy-overlay {
+  --brand-purple: #69499a;
+  --brand-purple-soft: #ede9f5;
+  --brand-purple-tint: #f5f2fa;
+  --brand-purple-border: #e2daee;
+  --overlay-bg: rgba(255, 255, 255, 0.82);
+
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: var(--overlay-bg);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: wait;
+  user-select: none;
+  pointer-events: auto;
+}
+
+:global(.dark) .install-busy-overlay {
+  --brand-purple: #cbb4f6;
+  --brand-purple-soft: rgba(203, 180, 246, 0.16);
+  --brand-purple-tint: rgba(203, 180, 246, 0.1);
+  --brand-purple-border: rgba(203, 180, 246, 0.24);
+  --overlay-bg: rgba(20, 18, 24, 0.78);
+}
+
+.install-spinner-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.spinner-ring {
+  position: absolute;
+  inset: 0;
+  width: 48px;
+  height: 48px;
+  animation: spinSmooth 1.4s cubic-bezier(0.5, 0.15, 0.5, 0.85) infinite;
+}
+
+.spinner-track {
+  stroke: var(--brand-purple-soft);
+}
+
+.spinner-arc {
+  stroke: var(--brand-purple);
+}
+
+.spinner-core {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--brand-purple-tint);
+  border: 1px solid var(--brand-purple-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand-purple);
+}
+
+.microapp-icon-tile {
+  animation: tileSoftPulse 1.6s ease-in-out infinite;
+}
+
+.install-text-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: min(88%, 360px);
+}
+
+.install-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-foreground, #1f2937);
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.install-dots {
+  display: inline-flex;
+  width: 15px;
+  margin-left: 1px;
+}
+
+.install-dots span {
+  animation: dotFade 1.4s ease-in-out infinite;
+}
+
+.install-dots span:nth-child(1) {
+  animation-delay: 0s;
+}
+
+.install-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.install-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+.install-subtitle {
+  font-size: 12px;
+  color: var(--color-muted-foreground, #6b7280);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes spinSmooth {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tileSoftPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes dotFade {
+  0%,
+  20% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
+  80%,
+  100% {
+    opacity: 0.2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner-ring,
+  .microapp-icon-tile,
+  .install-dots span {
+    animation: none;
+  }
+}
+</style>

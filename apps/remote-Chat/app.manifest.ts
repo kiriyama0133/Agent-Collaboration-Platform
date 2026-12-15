@@ -19,12 +19,12 @@ export const manifest = defineRemoteApp({
     order: 10,
   },
   settingsTab: {
-    id: 'maf-server',
+    id: 'chat-runtime',
     label: {
-      'zh-CN': 'MafService 服务',
-      en: 'MafService',
+      'zh-CN': 'Chat 模型与搜索',
+      en: 'Chat Runtime',
     },
-    icon: 'lucide:globe',
+    icon: 'lucide:message-square',
     order: 50,
   },
   dockWidgets: [
@@ -41,6 +41,10 @@ export const manifest = defineRemoteApp({
     sidebar: './ChatSidebar',
     settings: './ChatSettings',
   },
+  nativeModule: {
+    entry: 'native/Maf.Chat.dll',
+  },
+  permissions: ['native:invoke'],
   readme: 'README.md',
 })
 

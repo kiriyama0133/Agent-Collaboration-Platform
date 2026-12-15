@@ -1,19 +1,12 @@
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
-import { app } from 'electron'
+import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { asc, eq } from 'drizzle-orm'
-import {
-  createStderrLogger,
-  normalizeToolResult,
-  parsePluginManifest,
-  type PluginManifest,
-  type ToolContext,
-  type ToolReturnValue,
-} from '@kiriyama-agent/tool-sdk'
+import { parsePluginManifest, type PluginManifest } from '@kiriyama-agent/tool-sdk'
 import type {
   InstalledToolPluginDto,
   PluginInstallResult,
@@ -21,6 +14,7 @@ import type {
 } from '@agent/platform'
 import type { AppDatabase } from './db'
 import { toolPlugins, type ToolPluginRow } from './db/schema'
+import type { PluginWorkerRequest, PluginWorkerResponse } from './pluginWorker'
 
 const execFileAsync = promisify(execFile)
 
@@ -53,6 +47,7 @@ export interface PluginManager {
     workspaceDir?: string
   ): Promise<PluginToolInvokeResult>
   readScript(pluginId: string, relativePath: string): Promise<string | null>
+  disposeAll(): void
 }
 
 function toDto(row: ToolPluginRow): InstalledToolPluginDto {
@@ -75,8 +70,123 @@ function toDto(row: ToolPluginRow): InstalledToolPluginDto {
   }
 }
 
+const TOOL_TIMEOUT_MS = 60_000
+const WORKER_IDLE_TTL_MS = 3 * 60_000
+const SAFE_ENV_KEYS = [
+  'PATH',
+  'Path',
+  'PATHEXT',
+  'SystemRoot',
+  'COMSPEC',
+  'TEMP',
+  'TMP',
+  'HOME',
+  'USERPROFILE',
+  'LANG',
+  'LC_ALL',
+]
+
+interface PendingInvocation {
+  resolve: (result: PluginToolInvokeResult) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+interface WorkerSlot {
+  proc: UtilityProcess
+  pending: Map<string, PendingInvocation>
+  idleTimer: ReturnType<typeof setTimeout> | null
+}
+
+function buildSanitizedEnv(): Record<string, string> {
+  const env: Record<string, string> = { NODE_ENV: process.env.NODE_ENV ?? 'production' }
+  for (const key of SAFE_ENV_KEYS) {
+    const val = process.env[key]
+    if (typeof val === 'string') env[key] = val
+  }
+  return env
+}
+
 export function createPluginManager(db: AppDatabase): PluginManager {
   const pluginsRoot = join(app.getPath('userData'), 'plugins')
+  const workers = new Map<string, WorkerSlot>()
+
+  function killWorker(pluginId: string, reason = '插件工作进程已终止'): void {
+    const slot = workers.get(pluginId)
+    if (!slot) return
+    workers.delete(pluginId)
+
+    if (slot.idleTimer) clearTimeout(slot.idleTimer)
+    for (const item of slot.pending.values()) {
+      clearTimeout(item.timer)
+      item.reject(new Error(reason))
+    }
+    slot.pending.clear()
+
+    try {
+      slot.proc.kill()
+    } catch {
+      // 子进程已退出
+    }
+  }
+
+  function refreshIdleTimer(pluginId: string, slot: WorkerSlot): void {
+    if (slot.idleTimer) {
+      clearTimeout(slot.idleTimer)
+      slot.idleTimer = null
+    }
+    if (slot.pending.size === 0) {
+      slot.idleTimer = setTimeout(() => killWorker(pluginId, '空闲回收'), WORKER_IDLE_TTL_MS)
+    }
+  }
+
+  function ensureWorker(pluginId: string, cwd: string): WorkerSlot {
+    const existing = workers.get(pluginId)
+    if (existing) return existing
+
+    const workerScript = join(__dirname, 'pluginWorker.js')
+    const proc = utilityProcess.fork(workerScript, [], {
+      serviceName: `kiriyama-plugin:${pluginId}`,
+      cwd,
+      env: buildSanitizedEnv(),
+      stdio: 'pipe',
+    })
+
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      process.stderr.write(chunk)
+    })
+
+    const slot: WorkerSlot = {
+      proc,
+      pending: new Map(),
+      idleTimer: null,
+    }
+
+    proc.on('message', (raw: unknown) => {
+      const msg = raw as PluginWorkerResponse
+      if (!msg || typeof msg.requestId !== 'string') return
+
+      const pending = slot.pending.get(msg.requestId)
+      if (!pending) return
+
+      slot.pending.delete(msg.requestId)
+      clearTimeout(pending.timer)
+      refreshIdleTimer(pluginId, slot)
+
+      if (msg.ok) pending.resolve(msg.result)
+      else pending.reject(new Error(msg.error))
+    })
+
+    proc.once('exit', (code) => {
+      if (workers.get(pluginId) === slot) {
+        killWorker(pluginId, `插件工作进程异常退出 (exit=${code})`)
+      }
+    })
+
+    workers.set(pluginId, slot)
+    refreshIdleTimer(pluginId, slot)
+    return slot
+  }
 
   function findRow(pluginId: string): ToolPluginRow | undefined {
     return db.select().from(toolPlugins).where(eq(toolPlugins.id, pluginId)).get()
@@ -162,7 +272,7 @@ export function createPluginManager(db: AppDatabase): PluginManager {
         const upgraded = Boolean(existing)
 
         // 若拖入的正是目标安装目录本身，避免原地 rm 误删
-        if (resolve(pluginSourceDir) !== resolve(installDir)) {
+        if (resolvePath(pluginSourceDir) !== resolvePath(installDir)) {
           await rm(installDir, { recursive: true, force: true })
           await cp(pluginSourceDir, installDir, { recursive: true, force: true })
         }
@@ -200,6 +310,7 @@ export function createPluginManager(db: AppDatabase): PluginManager {
           })
           .run()
 
+        if (upgraded) killWorker(storedManifest.id, '插件已升级，重启工作进程')
         const saved = findRow(storedManifest.id)
         if (!saved) {
           return { ok: false, error: '插件元数据写入 SQLite 数据库后未能读取，请重试。' }
@@ -220,6 +331,7 @@ export function createPluginManager(db: AppDatabase): PluginManager {
       const existing = findRow(pluginId)
       if (!existing) return false
 
+      killWorker(pluginId, '插件已卸载')
       if (isPathInside(pluginsRoot, existing.installDir)) {
         await rm(existing.installDir, { recursive: true, force: true }).catch(() => undefined)
       }
@@ -232,6 +344,7 @@ export function createPluginManager(db: AppDatabase): PluginManager {
       const existing = findRow(pluginId)
       if (!existing) return null
 
+      if (!enabled) killWorker(pluginId, '插件已禁用')
       db.update(toolPlugins)
         .set({ enabled, updatedAt: new Date() })
         .where(eq(toolPlugins.id, pluginId))
@@ -248,6 +361,7 @@ export function createPluginManager(db: AppDatabase): PluginManager {
       const existing = findRow(pluginId)
       if (!existing) return null
 
+      killWorker(pluginId, '插件配置变更，重启工作进程')
       db.update(toolPlugins)
         .set({ configJson: JSON.stringify(config), updatedAt: new Date() })
         .where(eq(toolPlugins.id, pluginId))
@@ -268,7 +382,7 @@ export function createPluginManager(db: AppDatabase): PluginManager {
       if (skill.content) return skill.content
       if (!skill.file) return null
 
-      const resolvedFile = resolve(existing.installDir, skill.file)
+      const resolvedFile = resolvePath(existing.installDir, skill.file)
       if (!isPathInside(existing.installDir, resolvedFile)) return null
 
       try {
@@ -314,31 +428,47 @@ export function createPluginManager(db: AppDatabase): PluginManager {
         throw new Error(`Node 插件工具 "${toolName}" 缺少执行入口 file`)
       }
 
-      const resolvedFile = resolve(existing.installDir, toolEntry.file)
+      const resolvedFile = resolvePath(existing.installDir, toolEntry.file)
       if (!isPathInside(existing.installDir, resolvedFile)) {
         throw new Error(`工具 "${toolName}" 脚本路径越界：${toolEntry.file}`)
       }
 
-      const pluginRequire = createRequire(resolvedFile)
-      delete pluginRequire.cache[resolvedFile]
-      const loaded = pluginRequire(resolvedFile) as Record<string, unknown>
-
-      const context: ToolContext<Record<string, string | number | boolean>> = {
-        logger: createStderrLogger(`${pluginId}:${toolName}`),
-        config: dto.config,
-        signal: AbortSignal.timeout(60_000),
-        workspaceDir,
+      const slot = ensureWorker(pluginId, existing.installDir)
+      if (slot.idleTimer) {
+        clearTimeout(slot.idleTimer)
+        slot.idleTimer = null
       }
 
-      const rawOutput = await executeLoadedModule(loaded, toolName, args ?? {}, context)
-      return normalizeToolResult(rawOutput)
+      const requestId = randomUUID()
+      const sendToWorker = slot.proc.postMessage.bind(slot.proc)
+      return new Promise<PluginToolInvokeResult>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          slot.pending.delete(requestId)
+          killWorker(pluginId, `插件 "${pluginId}" 执行超时（${TOOL_TIMEOUT_MS / 1000}s），已强制终止进程`)
+          reject(new Error(`工具 "${toolName}" 执行超时（${TOOL_TIMEOUT_MS / 1000}s）`))
+        }, TOOL_TIMEOUT_MS)
+
+        slot.pending.set(requestId, { resolve, reject, timer })
+
+        const request: PluginWorkerRequest = {
+          requestId,
+          pluginId,
+          resolvedFile,
+          toolName,
+          args: args ?? {},
+          config: dto.config,
+          workspaceDir,
+          timeoutMs: TOOL_TIMEOUT_MS,
+        }
+        sendToWorker(request)
+      })
     },
 
     async readScript(pluginId: string, relativePath: string): Promise<string | null> {
       const existing = findRow(pluginId)
       if (!existing || !existing.enabled) return null
 
-      const resolvedFile = resolve(existing.installDir, relativePath)
+      const resolvedFile = resolvePath(existing.installDir, relativePath)
       if (!isPathInside(existing.installDir, resolvedFile)) return null
 
       try {
@@ -347,48 +477,13 @@ export function createPluginManager(db: AppDatabase): PluginManager {
         return null
       }
     },
-  }
-}
 
-async function executeLoadedModule(
-  loaded: Record<string, unknown>,
-  toolName: string,
-  args: Record<string, unknown>,
-  context: ToolContext<Record<string, string | number | boolean>>
-): Promise<ToolReturnValue> {
-  const candidates: unknown[] = [loaded[toolName], loaded.default, loaded]
-
-  for (const candidate of candidates) {
-    if (!candidate) continue
-
-    // 1. DefinedToolPlugin（包含 tools 数组）
-    if (typeof candidate === 'object' && 'tools' in candidate && Array.isArray((candidate as { tools?: unknown }).tools)) {
-      const found = (candidate as { tools: Array<{ name?: string; invoke?: unknown }> }).tools.find(
-        (item) => item?.name === toolName && typeof item.invoke === 'function'
-      )
-      if (found) {
-        return (found.invoke as (a: Record<string, unknown>, c: typeof context) => Promise<ToolReturnValue>)(args, context)
+    disposeAll(): void {
+      for (const pluginId of Array.from(workers.keys())) {
+        killWorker(pluginId, '应用正在退出')
       }
-    }
-
-    // 2. DefinedTool（带 invoke 方法）
-    if (typeof candidate === 'object' && 'invoke' in candidate && typeof (candidate as { invoke?: unknown }).invoke === 'function') {
-      return (candidate as { invoke: (a: Record<string, unknown>, c: typeof context) => Promise<ToolReturnValue> }).invoke(
-        args,
-        context
-      )
-    }
-
-    // 3. 直接导出的执行函数
-    if (typeof candidate === 'function') {
-      return (candidate as (a: Record<string, unknown>, c: typeof context) => Promise<ToolReturnValue> | ToolReturnValue)(
-        args,
-        context
-      )
-    }
+    },
   }
-
-  throw new Error(`脚本中未找到工具 "${toolName}" 的可执行导出（支持 definePlugin / defineTool / 命名函数导出）`)
 }
 
 function sanitizePluginDirName(id: string): string {
@@ -396,7 +491,7 @@ function sanitizePluginDirName(id: string): string {
 }
 
 function isPathInside(rootDir: string, targetPath: string): boolean {
-  const rel = relative(resolve(rootDir), resolve(targetPath))
+  const rel = relative(resolvePath(rootDir), resolvePath(targetPath))
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
@@ -448,7 +543,7 @@ async function validateToolFiles(pluginDir: string, manifest: PluginManifest): P
     if (!tool.file) {
       return `Node 插件工具「${tool.name}」缺少必填字段 file（如 tools/index.cjs）。`
     }
-    const resolvedFile = resolve(pluginDir, tool.file)
+    const resolvedFile = resolvePath(pluginDir, tool.file)
     if (!isPathInside(pluginDir, resolvedFile)) {
       return `工具「${tool.name}」的文件路径越界：${tool.file}`
     }
@@ -472,7 +567,7 @@ async function validateSkillFiles(pluginDir: string, manifest: PluginManifest): 
   const checks: Array<{ name: string; file: string; resolvedFile: string }> = []
   for (const skill of manifest.skills) {
     if (!skill.file) continue
-    const resolvedFile = resolve(pluginDir, skill.file)
+    const resolvedFile = resolvePath(pluginDir, skill.file)
     if (!isPathInside(pluginDir, resolvedFile)) {
       return `Skill「${skill.name}」的文档路径越界：${skill.file}`
     }
@@ -500,7 +595,7 @@ async function inlinePluginIcon(pluginDir: string, icon?: string): Promise<strin
     return icon
   }
 
-  const resolvedIcon = resolve(pluginDir, icon)
+  const resolvedIcon = resolvePath(pluginDir, icon)
   if (!isPathInside(pluginDir, resolvedIcon)) return undefined
 
   const mime = ICON_MIME_BY_EXT[extname(resolvedIcon).toLowerCase()]

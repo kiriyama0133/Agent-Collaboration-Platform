@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS remote_apps (
   name TEXT NOT NULL,
   active_version TEXT NOT NULL,
   previous_version TEXT,
+  active_dir TEXT,
+  previous_dir TEXT,
   install_root TEXT NOT NULL,
   manifest_json TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
@@ -70,12 +72,24 @@ CREATE TABLE IF NOT EXISTS remote_apps (
 );
 `
 
+function ensureRemoteAppColumns(sqlite: DatabaseSync): void {
+  const cols = sqlite.prepare('PRAGMA table_info(remote_apps)').all() as Array<{ name?: string }>
+  const names = new Set(cols.map((col) => col.name))
+  if (!names.has('active_dir')) {
+    sqlite.exec('ALTER TABLE remote_apps ADD COLUMN active_dir TEXT')
+  }
+  if (!names.has('previous_dir')) {
+    sqlite.exec('ALTER TABLE remote_apps ADD COLUMN previous_dir TEXT')
+  }
+}
+
 function createClient() {
   const sqlite = new DatabaseSync(join(app.getPath('userData'), 'agent.db'))
 
   // WAL：文件树读取与 agent 写入会并发命中同一份库
   sqlite.exec('PRAGMA journal_mode = WAL')
   sqlite.exec(SCHEMA_SQL)
+  ensureRemoteAppColumns(sqlite)
 
   // 不传 schema：只有一张表，`db.select().from(projects)` 已经拿到完整类型，
   // 传 schema 只是为了 db.query.* 的关系查询，这里用不到

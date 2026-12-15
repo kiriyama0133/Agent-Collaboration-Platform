@@ -7,13 +7,13 @@
     "dev": "vite",
     "build": "vite build",
     "build:desktop": "vite build --mode desktop",
-    "pack:remote": "kiriyama-pack-remote --manifest ./app.manifest.ts --out ./.dist --zip",
+    "build:native": "dotnet publish native/Maf.Chat.csproj -c Release -o native/dist",
+    "pack:remote": "npm run build:native && kiriyama-pack-remote --manifest ./app.manifest.ts --out ./.dist --zip",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "lint": "oxlint -c ../../.oxlintrc.json --deny-warnings src"
   },
   "dependencies": {
-    "@agent/api-client": "workspace:*",
     "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
     "@agent/locales": "workspace:*",

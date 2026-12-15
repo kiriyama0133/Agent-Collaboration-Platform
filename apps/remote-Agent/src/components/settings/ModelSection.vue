@@ -21,6 +21,7 @@ const {
   saving,
   canApply,
   current,
+  keepsStoredKey,
   load,
   selectProvider,
   apply,
@@ -111,7 +112,7 @@ onUnmounted(disconnect)
             spellcheck="false"
             autocomplete="off"
             :class="[fieldClass, 'pr-9 font-mono']"
-            :placeholder="t('settings.model.apiKeyPlaceholder')"
+            :placeholder="keepsStoredKey ? '••••••••••••••••' : t('settings.model.apiKeyPlaceholder')"
           />
           <button
             type="button"
@@ -123,7 +124,9 @@ onUnmounted(disconnect)
             <Eye v-else class="size-4" />
           </button>
         </div>
-        <p :class="hintClass">{{ t('settings.model.apiKeyHint') }}</p>
+        <p :class="hintClass">
+          {{ keepsStoredKey ? t('settings.model.apiKeyStored') : t('settings.model.apiKeyHint') }}
+        </p>
       </div>
 
       <div class="space-y-1.5">

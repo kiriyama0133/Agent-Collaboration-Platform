@@ -11,8 +11,8 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
-  # .NET 侧按真实路径加载 Maf.dll 与 e_sqlite3.dll，asar 里的路径它打不开
-  - '**/node_modules/@agent/maf/dist/**'
+  # node-api-dotnet 原生加载器必须从真实磁盘路径 dlopen
+  - '**/node_modules/node-api-dotnet/**'
 extraResources:
   # 生产环境只内置纯基座（host-app + remote-Tools）；其余业务微应用（Chat / Agent / Design 等）通过动态安装与 OTA 分发
   - from: ../host-app/dist

@@ -45,7 +45,8 @@ export interface RemoteAppManager {
   uninstall(appId: string): Promise<boolean>
   readReadme(appId: string): Promise<string | null>
   checkUpdates(registryUrl: string): Promise<RemoteAppRegistryItemDto[]>
-  resolveRemoteDir(appId: string): string | null
+  resolveRemoteDir(appId: string, releaseDir?: string): string | null
+  resolveNativeModule(appId: string): string | null
   readPrivateFile(appId: string, relativePath: string): Promise<string | null>
   writePrivateFile(appId: string, relativePath: string, content: string): Promise<void>
   pickPath(
@@ -71,11 +72,15 @@ export function createRemoteAppManager(
     return db.select().from(remoteApps).where(eq(remoteApps.id, appId)).get()
   }
 
+  // 启动时在加载任何原生 .dll 前清理上一轮升级或卸载遗留的孤立目录
+  void pruneOrphanedAppDirs(appsRoot, () => db.select().from(remoteApps).all())
+
   function toDto(row: RemoteAppRow): InstalledRemoteAppDto {
     const manifest = JSON.parse(row.manifestJson) as RemoteAppManifestDto
     const entryFile = manifest.entry || 'remoteEntry.js'
     const origin = getStaticOrigin()
-    const basePath = `/remotes/${encodeURIComponent(row.id)}/${entryFile}?v=${encodeURIComponent(row.activeVersion)}`
+    const activeFolder = resolveActiveFolder(row)
+    const basePath = `/remotes/${encodeURIComponent(row.id)}/@${encodeURIComponent(activeFolder)}/${entryFile}`
     const entryPath = origin ? `${origin}${basePath}` : basePath
 
     return {
@@ -180,21 +185,20 @@ export function createRemoteAppManager(
         },
       }
 
+      const now = new Date()
       const safeAppFolder = sanitizeSegment(manifest.id)
-      const safeVersionFolder = sanitizeSegment(manifest.version)
+      const shortHash = sanitizeSegment((manifest.sha256 ?? '').slice(0, 8) || 'local')
+      const releaseFolder = `${sanitizeSegment(manifest.version)}-${shortHash}-${now.getTime().toString(36)}`
       const installRoot = join(appsRoot, safeAppFolder)
-      const versionDir = join(installRoot, safeVersionFolder)
+      const versionDir = join(installRoot, releaseFolder)
 
       await mkdir(installRoot, { recursive: true })
-      await rm(versionDir, { recursive: true, force: true })
       await cp(sourceDir, versionDir, { recursive: true })
 
       const existing = findRow(manifest.id)
-      const now = new Date()
-      const previousVersion =
-        existing && existing.activeVersion !== manifest.version
-          ? existing.activeVersion
-          : existing?.previousVersion ?? null
+      const prevFolderToRetire = existing ? resolvePreviousFolder(existing) : null
+      const nextPreviousDir = existing ? resolveActiveFolder(existing) : null
+      const previousVersion = existing ? existing.activeVersion : null
 
       if (existing) {
         db.update(remoteApps)
@@ -204,6 +208,8 @@ export function createRemoteAppManager(
             name: manifest.name,
             activeVersion: manifest.version,
             previousVersion,
+            activeDir: releaseFolder,
+            previousDir: nextPreviousDir,
             installRoot,
             manifestJson: JSON.stringify(storedManifest),
             enabled: true,
@@ -211,6 +217,11 @@ export function createRemoteAppManager(
           })
           .where(eq(remoteApps.id, manifest.id))
           .run()
+
+        // 仅尝试异步清理已被挤出回滚槽位的更早期目录（若含已加载 .dll 则留待下次重启清理）
+        if (prevFolderToRetire && prevFolderToRetire !== nextPreviousDir && prevFolderToRetire !== releaseFolder) {
+          void rm(join(installRoot, prevFolderToRetire), { recursive: true, force: true }).catch(() => undefined)
+        }
       } else {
         db.insert(remoteApps)
           .values({
@@ -220,6 +231,8 @@ export function createRemoteAppManager(
             name: manifest.name,
             activeVersion: manifest.version,
             previousVersion: null,
+            activeDir: releaseFolder,
+            previousDir: null,
             installRoot,
             manifestJson: JSON.stringify(storedManifest),
             enabled: true,
@@ -297,11 +310,12 @@ export function createRemoteAppManager(
       if (!existing) {
         return { ok: false, error: `微应用 "${appId}" 未安装。` }
       }
-      if (!existing.previousVersion) {
+      const prevFolder = resolvePreviousFolder(existing)
+      if (!existing.previousVersion || !prevFolder) {
         return { ok: false, error: `微应用 "${existing.name}" 没有可回滚的历史版本。` }
       }
 
-      const prevDir = join(existing.installRoot, sanitizeSegment(existing.previousVersion))
+      const prevDir = join(existing.installRoot, prevFolder)
       const prevManifestPath = join(prevDir, 'app.manifest.json')
       const prevInfo = await stat(prevManifestPath).catch(() => null)
       if (!prevInfo?.isFile()) {
@@ -326,10 +340,13 @@ export function createRemoteAppManager(
         },
       }
 
+      const currentFolder = resolveActiveFolder(existing)
       db.update(remoteApps)
         .set({
           activeVersion: existing.previousVersion,
           previousVersion: existing.activeVersion,
+          activeDir: prevFolder,
+          previousDir: currentFolder,
           guid: parsed.data.guid,
           name: parsed.data.name,
           manifestJson: JSON.stringify(storedManifest),
@@ -372,7 +389,7 @@ export function createRemoteAppManager(
 
       const manifest = JSON.parse(existing.manifestJson) as RemoteAppManifestDto
       const readmeRel = manifest.readme || 'README.md'
-      const versionDir = join(existing.installRoot, sanitizeSegment(existing.activeVersion))
+      const versionDir = join(existing.installRoot, resolveActiveFolder(existing))
       const resolvedFile = resolve(versionDir, readmeRel)
       if (!isPathInside(versionDir, resolvedFile)) return null
 
@@ -407,10 +424,31 @@ export function createRemoteAppManager(
       )
     },
 
-    resolveRemoteDir(appId: string): string | null {
+    resolveRemoteDir(appId: string, releaseDir?: string): string | null {
       const row = findRow(appId)
       if (!row || !row.enabled) return null
-      return join(row.installRoot, sanitizeSegment(row.activeVersion))
+      const activeFolder = resolveActiveFolder(row)
+      if (!releaseDir) {
+        return join(row.installRoot, activeFolder)
+      }
+      const clean = sanitizeSegment(releaseDir)
+      const prevFolder = resolvePreviousFolder(row)
+      if (clean !== activeFolder && clean !== prevFolder) {
+        return null
+      }
+      return join(row.installRoot, clean)
+    },
+
+    resolveNativeModule(appId: string): string | null {
+      const row = findRow(appId)
+      if (!row || !row.enabled) return null
+      const manifest = JSON.parse(row.manifestJson) as RemoteAppManifestDto
+      if (!manifest.permissions?.includes('native:invoke') || !manifest.nativeModule?.entry) {
+        return null
+      }
+      const versionDir = join(row.installRoot, resolveActiveFolder(row))
+      const target = resolve(versionDir, manifest.nativeModule.entry)
+      return isPathInside(versionDir, target) ? target : null
     },
 
     async readPrivateFile(appId: string, relativePath: string): Promise<string | null> {
@@ -472,6 +510,15 @@ function sanitizeSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]+/g, '-')
 }
 
+function resolveActiveFolder(row: RemoteAppRow): string {
+  return row.activeDir ? sanitizeSegment(row.activeDir) : sanitizeSegment(row.activeVersion)
+}
+
+function resolvePreviousFolder(row: RemoteAppRow): string | null {
+  if (row.previousDir) return sanitizeSegment(row.previousDir)
+  return row.previousVersion ? sanitizeSegment(row.previousVersion) : null
+}
+
 function isPathInside(rootDir: string, targetPath: string): boolean {
   const rel = relative(rootDir, targetPath)
   return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel)
@@ -518,17 +565,59 @@ async function inlineIconIfLocal(
   }
 }
 
+async function pruneOrphanedAppDirs(
+  appsRoot: string,
+  listRows: () => RemoteAppRow[]
+): Promise<void> {
+  const rootEntries = await readdir(appsRoot, { withFileTypes: true }).catch(() => [])
+  if (rootEntries.length === 0) return
+
+  const rows = listRows()
+  const retainedByFolder = new Map<string, Set<string>>()
+  for (const row of rows) {
+    const appFolder = sanitizeSegment(row.id)
+    const keep = new Set<string>([resolveActiveFolder(row)])
+    const prev = resolvePreviousFolder(row)
+    if (prev) keep.add(prev)
+    retainedByFolder.set(appFolder, keep)
+  }
+
+  await Promise.all(
+    rootEntries
+      .filter((appEntry) => appEntry.isDirectory())
+      .map(async (appEntry) => {
+        const appDir = join(appsRoot, appEntry.name)
+        const keep = retainedByFolder.get(appEntry.name)
+        if (!keep) {
+          await rm(appDir, { recursive: true, force: true }).catch(() => undefined)
+          return
+        }
+        const subEntries = await readdir(appDir, { withFileTypes: true }).catch(() => [])
+        await Promise.all(
+          subEntries
+            .filter((sub) => !keep.has(sub.name))
+            .map((sub) => rm(join(appDir, sub.name), { recursive: true, force: true }).catch(() => undefined))
+        )
+      })
+  )
+}
+
 async function extractZipArchive(zipPath: string, destDir: string): Promise<void> {
   if (process.platform === 'win32') {
-    const escapedSrc = zipPath.replaceAll("'", "''")
-    const escapedDest = destDir.replaceAll("'", "''")
-    await execFileAsync('powershell.exe', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      `Expand-Archive -LiteralPath '${escapedSrc}' -DestinationPath '${escapedDest}' -Force`,
-    ])
-    return
+    try {
+      await execFileAsync('tar.exe', ['-xf', zipPath, '-C', destDir])
+      return
+    } catch {
+      const escapedSrc = zipPath.replaceAll("'", "''")
+      const escapedDest = destDir.replaceAll("'", "''")
+      await execFileAsync('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${escapedSrc}', '${escapedDest}')`,
+      ])
+      return
+    }
   }
   await execFileAsync('unzip', ['-o', '-q', zipPath, '-d', destDir])
 }

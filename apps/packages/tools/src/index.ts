@@ -24,7 +24,7 @@ export {
 } from './contract'
 export { ToolRegistry, toolRegistry } from './registry'
 export { adaptSdkPluginToToolProvider, type AdaptSdkPluginOptions } from './sdkAdapter'
-export { syncInstalledPluginsToRegistry } from './installedPlugins'
+export { bindHostPluginExecutor, syncInstalledPluginsToRegistry } from './installedPlugins'
 export {
   mcpServerConfigDtoSchema,
   mcpServerListSchema,

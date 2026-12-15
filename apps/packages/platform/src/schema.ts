@@ -9,13 +9,26 @@ import { clampAppSettings, SETTINGS_GROUPS, type AppSettings, type SettingsGroup
  * 不会把 zod 打进浏览器产物。
  */
 export const SETTINGS_SCHEMAS = {
-  agent: z.object({ maxRounds: z.number().int() }),
+  chat: z.object({ maxContextTokens: z.number().int().optional().default(0) }),
+  agent: z.object({
+    maxRounds: z.number().int().optional().default(50),
+    maxContextTokens: z.number().int().optional().default(0),
+  }),
+  design: z.object({
+    maxRounds: z.number().int().optional().default(50),
+    maxContextTokens: z.number().int().optional().default(0),
+  }),
   shell: z.object({
     defaultTimeoutSeconds: z.number().int(),
     maxTimeoutSeconds: z.number().int(),
     maxOutputChars: z.number().int(),
   }),
-  provider: z.object({ endpoint: z.string(), modelId: z.string(), apiKey: z.string() }),
+  provider: z.object({
+    endpoint: z.string(),
+    modelId: z.string(),
+    apiKey: z.string().optional().default(''),
+    encryptedApiKey: z.string().optional(),
+  }),
   server: z.object({ serverUrl: z.string() }),
 } satisfies Record<SettingsGroup, z.ZodType>
 

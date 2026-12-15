@@ -18,6 +18,45 @@ export interface ChatUsage {
   reasoningTokens: number
 }
 
+export type MafAgentMode = 'agent' | 'plan'
+
+export interface MafPlanStepDto {
+  id: string
+  title: string
+  description: string
+}
+
+export interface MafPlanOptionDto {
+  id: string
+  label: string
+  description: string
+  recommended?: boolean
+}
+
+export interface MafPlanProposalDto {
+  requestId: string
+  title: string
+  summary: string
+  steps: MafPlanStepDto[]
+  question: string
+  options: MafPlanOptionDto[]
+}
+
+export interface MafPlanDecisionDto {
+  approved: boolean
+  selectedOptionId?: string | null
+  selectedOptionLabel?: string | null
+  customInput?: string | null
+}
+
+export interface MafPlanDecisionInput {
+  requestId: string
+  approved: boolean
+  selectedOptionId?: string | null
+  selectedOptionLabel?: string | null
+  customInput?: string | null
+}
+
 /** 与 Maf.Application.Boundaries.Conversations.ChatStreamEvent 对应 */
 export type ChatStreamEventName =
   | 'turn_started'
@@ -26,6 +65,8 @@ export type ChatStreamEventName =
   | 'message_delta'
   | 'tool_call'
   | 'tool_result'
+  | 'plan_approval_requested'
+  | 'plan_approval_resolved'
   | 'usage'
   | 'turn_finished'
   | 'error'
@@ -54,6 +95,9 @@ export interface ChatStreamEvent {
   estimatedInputTokens?: number
   budgetTokens?: number
   droppedMessages?: number
+  /** Plan 模式 Human-in-the-Loop 规划提案与审批结果 */
+  plan?: MafPlanProposalDto
+  planDecision?: MafPlanDecisionDto
 }
 
 /** 落库的 trace 步骤（历史会话回放用），与 Maf.Application 的 ChatTraceStep 对应 */
@@ -162,6 +206,10 @@ export interface MafStartChatRequest {
   prompt: string
   /** 这一轮允许模型往返几轮；null 走运行时策略默认值 */
   maxRounds?: number | null
+  /** 单轮输入上下文 Token 预算上限；null 或 <=0 表示不限制（默认不限制） */
+  maxContextTokens?: number | null
+  /** 执行模式：agent（直接读写执行）或 plan（先只读规划 + HITL 人工确认 + 后执行） */
+  mode?: MafAgentMode | null
   attachments?: ChatAttachmentDto[]
 }
 
@@ -209,8 +257,10 @@ export const NATIVE_CHANNELS = {
   invoke: 'agent:native:invoke',
 } as const
 
-/** 桌面端注册的 Agent 运行时模块 id，与 `apps/desktop/src/main/nativeModules.ts` 的注册表对应 */
-export const MAF_MODULE_ID = 'maf'
+export const CHAT_MODULE_ID = 'remote-chat'
+export const AGENT_MODULE_ID = 'remote-agent'
+export const DESIGN_MODULE_ID = 'remote-design'
+export const MAF_MODULE_ID = CHAT_MODULE_ID
 
 /**
  * 渲染进程可用的 maf 通道。
@@ -254,6 +304,8 @@ export interface MafBridge {
     failed: boolean,
     attachments?: readonly ChatAttachmentDto[]
   ): Promise<MafResult<{ accepted: boolean }>>
+  /** 提交 Plan 模式 Human-in-the-Loop 审批结果（支持选择预设项及附加自定义说明） */
+  submitPlanDecision(input: MafPlanDecisionInput): Promise<MafResult<{ accepted: boolean }>>
   configureAi(input: MafAiConfigInput): Promise<MafResult<MafAiConfigDto>>
   currentSnapshot(): Promise<MafResult<MafRuntimeSnapshot>>
   configureSearch(input: MafSearchConfigInput): Promise<MafResult<MafSearchConfigDto>>
@@ -348,6 +400,8 @@ export function createMafBridge(invoke: NativeInvoke): MafBridge {
         conversationId: request.conversationId,
         prompt: request.prompt,
         maxRounds: request.maxRounds ?? null,
+        maxContextTokens: request.maxContextTokens ?? null,
+        mode: request.mode ?? null,
         attachments: request.attachments ?? [],
       }),
     nextChatEvent: (streamId) => call<ChatStreamEvent | null>('Chat.next', { streamId }),
@@ -362,6 +416,14 @@ export function createMafBridge(invoke: NativeInvoke): MafBridge {
         result,
         failed,
         attachments: attachments ?? [],
+      }),
+    submitPlanDecision: (input) =>
+      call<{ accepted: boolean }>('Chat.submitPlanDecision', {
+        requestId: input.requestId,
+        approved: input.approved,
+        selectedOptionId: input.selectedOptionId ?? null,
+        selectedOptionLabel: input.selectedOptionLabel ?? null,
+        customInput: input.customInput ?? null,
       }),
     configureAi: (input) => call<MafAiConfigDto>('Settings.configureAi', input),
     currentSnapshot: () => call<MafRuntimeSnapshot>('Settings.snapshot', {}),
@@ -394,6 +456,7 @@ export function createUnavailableMafBridge(reason: MafErrorDto = UNAVAILABLE): M
     cancelChat: () => undefined,
     registerClientTools: fail,
     submitToolResult: fail,
+    submitPlanDecision: fail,
     configureAi: fail,
     currentSnapshot: fail,
     configureSearch: fail,

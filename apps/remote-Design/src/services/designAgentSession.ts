@@ -1,73 +1,42 @@
 import {
-  createConversation,
-  createConversationConnection,
-  fetchConversations,
-  fetchMessages,
-  HubConnectionTimeoutError,
-  parseServerError,
-  registerClientTools,
-  startHubConnection,
-  streamChat,
-  submitToolResult,
-  type ChatStreamEvent,
-  type ConversationDto,
-  type ConversationMessageDto,
-  type HubConnection,
-} from '@agent/api-client'
-import {
   clampAgentLimits,
   DEFAULT_AGENT_LIMITS,
   hasDesktopBridge,
+  type AgentLimits,
   type AppSettings,
 } from '@agent/platform'
+import {
+  isMafError,
+  type ChatStreamEvent,
+  type ConversationDto,
+  type ConversationMessageDto,
+  type MafAgentMode,
+  type MafPlanDecisionDto,
+  type MafPlanDecisionInput,
+  type MafPlanProposalDto,
+} from '@kiriyama-agent/remote-sdk'
 import { MICRO_APP_IDS, toOutcome, toolRegistry, type AgentImage } from '@agent/tools'
 import openPencilDesignSkill from '../../../../tools/openpencil-plugin/skills/openpencil-design/SKILL.md?raw'
 import { resetStyleGuideSession, setStyleGuideSession } from './designStyleGuides'
+import { formatMentionsContextBlock, type MentionedLayerRef } from './designMentions'
 import { ensureOpenPencilToolsRegistered } from './designTools'
+import { getMafClient } from './mafRuntime'
 
-const NETWORK_ERROR_PATTERN =
-  /failed to complete negotiation|failed to fetch|networkerror|err_connection|econnrefused|load failed|connection closed|unable to connect|websocket/i
-
-async function resolveMaxRounds(): Promise<number> {
+async function resolveDesignLimits(): Promise<AgentLimits> {
   const settingsBridge = hasDesktopBridge()
     ? (window as { agentBridge?: { settings?: { get(): Promise<AppSettings> } } }).agentBridge?.settings
     : undefined
-  if (!settingsBridge) return DEFAULT_AGENT_LIMITS.maxRounds
+  if (!settingsBridge) return DEFAULT_AGENT_LIMITS
 
   const current = await settingsBridge.get().catch(() => undefined)
-  return current ? clampAgentLimits(current.agent).maxRounds : DEFAULT_AGENT_LIMITS.maxRounds
-}
-
-let connectionPromise: Promise<HubConnection> | undefined
-
-async function connect(): Promise<HubConnection> {
-  ensureOpenPencilToolsRegistered()
-  if (connectionPromise) return connectionPromise
-
-  const pending = (async () => {
-    const connection = createConversationConnection()
-    await startHubConnection(connection)
-    return connection
-  })()
-
-  connectionPromise = pending
-  try {
-    return await pending
-  } catch (error) {
-    connectionPromise = undefined
-    throw error
-  }
+  return current ? clampAgentLimits(current.design) : DEFAULT_AGENT_LIMITS
 }
 
 export function describeDesignAgentError(error: unknown): string {
-  if (error instanceof HubConnectionTimeoutError) {
-    return '连接 MafService 超时，请确认后端已启动后重试'
+  if (isMafError(error)) {
+    return error.message
   }
-  const { message } = parseServerError(error)
-  if (message && NETWORK_ERROR_PATTERN.test(message)) {
-    return '无法连接到后端服务，请确认 MafService 已启动并检查网络后重试'
-  }
-  return message || (error instanceof Error ? error.message : 'Agent 执行失败')
+  return error instanceof Error ? error.message : 'Design Agent 执行失败'
 }
 
 export interface DesignAgentHandlers {
@@ -75,23 +44,42 @@ export interface DesignAgentHandlers {
   thoughtDelta(text: string): void
   toolStart(callId: string, name: string, args: Record<string, unknown>): void
   toolResult(callId: string, result: string, failed: boolean, images?: AgentImage[]): void
+  planRequested(plan: MafPlanProposalDto): void
+  planResolved(decision: MafPlanDecisionDto): void
   delta(text: string): void
+}
+
+export async function submitDesignPlanDecision(input: MafPlanDecisionInput): Promise<boolean> {
+  return getMafClient().submitPlanDecision(input)
 }
 
 export function designAgentIdOf(canvasId: string): string {
   return `openpencil:${canvasId}`
 }
 
+async function syncCanvasTools(canvasId: string): Promise<void> {
+  ensureOpenPencilToolsRegistered()
+  const client = getMafClient()
+  if (!client.bridge.isAvailable) return
+
+  // 仅上报声明允许注入到 remote-design 的工具，避免跨微应用泄漏工具集
+  await client.registerClientTools(
+    designAgentIdOf(canvasId),
+    toolRegistry.getDefinitions(MICRO_APP_IDS.design)
+  )
+}
+
 export async function listDesignConversations(canvasId: string): Promise<ConversationDto[]> {
-  const connection = await connect()
-  return fetchConversations(connection, { agentId: designAgentIdOf(canvasId) })
+  const client = getMafClient()
+  if (!client.bridge.isAvailable) return []
+  await syncCanvasTools(canvasId)
+  return client.listConversations({ agentId: designAgentIdOf(canvasId) })
 }
 
 export async function loadDesignConversationMessages(
   conversationId: string
 ): Promise<ConversationMessageDto[]> {
-  const connection = await connect()
-  return fetchMessages(connection, conversationId)
+  return getMafClient().getMessages(conversationId)
 }
 
 export async function runDesignAgentTurn(
@@ -100,43 +88,46 @@ export async function runDesignAgentTurn(
   conversationId: string | null,
   prompt: string,
   handlers: DesignAgentHandlers,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  mentions: MentionedLayerRef[] = [],
+  mode: MafAgentMode = 'agent'
 ): Promise<string> {
   const agentId = designAgentIdOf(canvasId)
-  const connection = await connect()
-  if (signal?.aborted) return conversationId ?? ''
+  const client = getMafClient()
 
-  // 仅上报声明允许注入到 remote-design 的工具，严禁将 remote-agent 的 fs/shell 等工具泄漏给画布会话
-  await registerClientTools(connection, agentId, toolRegistry.getDefinitions(MICRO_APP_IDS.design))
+  await syncCanvasTools(canvasId)
   if (signal?.aborted) return conversationId ?? ''
 
   const isFirstTurn = !conversationId
+  const titleSeed =
+    prompt.trim() || (mentions[0] ? `@${mentions[0].name}` : '') || canvasName
   const activeConversationId =
     conversationId ??
-    (await createConversation(connection, prompt.slice(0, 30) || canvasName, agentId))
+    (await client.createConversation(titleSeed.slice(0, 30), agentId)).id
   if (signal?.aborted) return activeConversationId
 
-  // 按会话维度隔离风格指南去重缓存：同一会话重复拉取同一 styleKey 不会重复膨胀上下文
   setStyleGuideSession(activeConversationId)
   if (isFirstTurn) resetStyleGuideSession(activeConversationId)
 
-  // 首轮仅挂载不到 100 Token 的轻量风格索引与三阶段流程；具体风格规范由模型按需调 pencil_get_style_guide 读取
+  const mentionsContext = formatMentionsContextBlock(mentions)
   const skillContext = isFirstTurn ? `\n\n<design_skill>\n${openPencilDesignSkill.trim()}\n</design_skill>` : ''
-  const enrichedPrompt = `${prompt.trim()}\n\n[当前 OpenPencil 画布：${canvasName} (${canvasId})，开始绘制前请先按需调用 pencil_get_style_guide 读取对应风格规范]${skillContext}`
+  const enrichedPrompt = `${prompt.trim()}\n\n[当前 OpenPencil 画布：${canvasName} (${canvasId})，开始绘制前请先按需调用 pencil_get_style_guide 读取对应风格规范]${mentionsContext}${skillContext}`
 
-  const maxRounds = await resolveMaxRounds()
+  const limits = await resolveDesignLimits()
 
-  for await (const event of streamChat(
-    connection,
-    activeConversationId,
-    enrichedPrompt,
-    maxRounds,
-    [],
-    [],
+  for await (const event of client.streamChat(
+    {
+      conversationId: activeConversationId,
+      prompt: enrichedPrompt,
+      maxRounds: limits.maxRounds,
+      maxContextTokens: limits.maxContextTokens > 0 ? limits.maxContextTokens : null,
+      mode,
+      attachments: [],
+    },
     signal
   )) {
     if (signal?.aborted) break
-    await handleEvent(event, connection, handlers, signal)
+    await handleEvent(event, handlers, signal)
   }
 
   return activeConversationId
@@ -144,7 +135,6 @@ export async function runDesignAgentTurn(
 
 async function handleEvent(
   event: ChatStreamEvent,
-  connection: HubConnection,
   handlers: DesignAgentHandlers,
   signal?: AbortSignal
 ): Promise<void> {
@@ -159,13 +149,19 @@ async function handleEvent(
       handlers.delta(event.content ?? '')
       return
     case 'tool_call':
-      await executeToolCall(event, connection, handlers, signal)
+      await executeToolCall(event, handlers, signal)
       return
     case 'tool_result':
       handlers.toolResult(event.toolCallId ?? '', event.result ?? '', event.failed === true)
       return
+    case 'plan_approval_requested':
+      if (event.plan) handlers.planRequested(event.plan)
+      return
+    case 'plan_approval_resolved':
+      if (event.planDecision) handlers.planResolved(event.planDecision)
+      return
     case 'error':
-      throw new Error(event.message ?? 'Agent 执行失败')
+      throw new Error(event.message ?? 'Design Agent 执行失败')
     default:
       return
   }
@@ -173,7 +169,6 @@ async function handleEvent(
 
 async function executeToolCall(
   event: ChatStreamEvent,
-  connection: HubConnection,
   handlers: DesignAgentHandlers,
   signal?: AbortSignal
 ): Promise<void> {
@@ -204,5 +199,5 @@ async function executeToolCall(
 
   handlers.toolResult(callId, content, failed, images)
   if (signal?.aborted) return
-  await submitToolResult(connection, callId, content, failed, images)
+  await getMafClient().submitToolResult(callId, content, failed, images ?? [])
 }

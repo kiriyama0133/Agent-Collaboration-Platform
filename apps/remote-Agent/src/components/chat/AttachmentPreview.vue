@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from '@agent/locales'
 import { Image as ImageIcon, X } from 'lucide-vue-next'
-import type { ChatAttachmentDto } from '@agent/api-client'
+import type { ChatAttachmentDto } from '@kiriyama-agent/remote-sdk'
 
 const props = withDefaults(
   defineProps<{ attachment: ChatAttachmentDto; size?: 'sm' | 'md'; removable?: boolean }>(),
