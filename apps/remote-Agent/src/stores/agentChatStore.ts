@@ -262,7 +262,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
         else reply.steps.push({ id: crypto.randomUUID(), kind: 'thought', status: 'running', content: thought })
       },
       toolStart(callId, name, args) {
-        closeRunningSteps(reply)
+        closeRunningSteps(reply, 'thought')
         reply.steps.push({
           id: crypto.randomUUID(),
           kind: 'tool',
@@ -289,7 +289,10 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
         // 命令不改单一路径，可能建目录、装依赖、跑构建；文件树必须整体重读
         if (!failed && step?.toolName === COMMAND_TOOL_NAME) onWorkspaceChange?.()
 
-        reply.phase = 'thinking'
+        const hasRunningTools = reply.steps.some(
+          (candidate) => candidate.kind === 'tool' && candidate.status === 'running'
+        )
+        reply.phase = hasRunningTools ? 'tool_running' : 'thinking'
       },
       fileChanged(change) {
         onFileChange?.(change)

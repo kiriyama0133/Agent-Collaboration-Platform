@@ -1,7 +1,10 @@
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Maf.Design.Application;
 using Maf.Design.Domain;
 using Maf.Design.Infrastructure;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -55,6 +58,117 @@ public sealed class DesignRuntimeTests
         {
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public async Task DesignTurnRunner_ExecutesMultipleCanvasToolsConcurrently_AndAcceptsOutOfOrderParallelCompletions()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-design-parallel-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings();
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-design", "deepseek-chat", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("openpencil:c-parallel", "并行画布测试", null);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:design-parallel", "openpencil:c-parallel", [Decl("pencil_draw_frame"), Decl("pencil_draw_text")]);
+
+            var parallelProvider = new ParallelCanvasToolsInspectProvider();
+            var runner = new DesignTurnRunner(
+                parallelProvider,
+                aiSettings,
+                store,
+                broker,
+                NullLogger<DesignTurnRunner>.Instance);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "并行绘制卡片与标题", 40, null);
+            var receivedCallIds = new List<string>();
+            var reply = new StringBuilder();
+
+            await foreach (var evt in runner.RunAsync(prepared, "wc:design-parallel", 5))
+            {
+                if (evt.Event == "tool_call" && evt.ToolCallId is { } callId)
+                {
+                    receivedCallIds.Add(callId);
+                    if (receivedCallIds.Count == 2)
+                    {
+                        var firstId = receivedCallIds[0];
+                        var secondId = receivedCallIds[1];
+                        _ = Task.Run(async () =>
+                        {
+                            while (!broker.TryComplete("wc:design-parallel", secondId, "text-node-created", false))
+                            {
+                                await Task.Delay(5);
+                            }
+                            while (!broker.TryComplete("wc:design-parallel", firstId, "frame-node-created", false))
+                            {
+                                await Task.Delay(5);
+                            }
+                        });
+                    }
+                }
+                else if (evt.Event == "message_delta")
+                {
+                    reply.Append(evt.Content);
+                }
+            }
+
+            Assert.Equal(2, receivedCallIds.Count);
+            Assert.Contains("frame-node-created", parallelProvider.JoinedToolResults);
+            Assert.Contains("text-node-created", parallelProvider.JoinedToolResults);
+            Assert.Equal("画布并行绘制完成", reply.ToString());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class ParallelCanvasToolsInspectProvider : IAiClientProvider, IChatClient
+    {
+        private int _round;
+        public string JoinedToolResults { get; private set; } = string.Empty;
+
+        public IChatClient CreateClient(AiConfig config) => this;
+
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId)
+            => new("deepseek", false, null, null);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            if (_round == 0)
+            {
+                _round++;
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [
+                    new FunctionCallContent("call-d1", "pencil_draw_frame"),
+                    new FunctionCallContent("call-d2", "pencil_draw_text")
+                ]);
+                yield break;
+            }
+
+            JoinedToolResults = string.Join(
+                "|",
+                messages
+                    .SelectMany(m => m.Contents)
+                    .OfType<FunctionResultContent>()
+                    .Select(r => $"{r.CallId}:{r.Result}"));
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "画布并行绘制完成");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
     }
 
     private static ClientToolDeclaration Decl(string name, string schema = """{"type":"object","properties":{}}""")

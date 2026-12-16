@@ -114,30 +114,38 @@ export async function runDesignAgentTurn(
   const enrichedPrompt = `${prompt.trim()}\n\n[当前 OpenPencil 画布：${canvasName} (${canvasId})，开始绘制前请先按需调用 pencil_get_style_guide 读取对应风格规范]${mentionsContext}${skillContext}`
 
   const limits = await resolveDesignLimits()
+  const inflightTools = new Set<Promise<void>>()
 
-  for await (const event of client.streamChat(
-    {
-      conversationId: activeConversationId,
-      prompt: enrichedPrompt,
-      maxRounds: limits.maxRounds,
-      maxContextTokens: limits.maxContextTokens > 0 ? limits.maxContextTokens : null,
-      mode,
-      attachments: [],
-    },
-    signal
-  )) {
-    if (signal?.aborted) break
-    await handleEvent(event, handlers, signal)
+  try {
+    for await (const event of client.streamChat(
+      {
+        conversationId: activeConversationId,
+        prompt: enrichedPrompt,
+        maxRounds: limits.maxRounds,
+        maxContextTokens: limits.maxContextTokens > 0 ? limits.maxContextTokens : null,
+        mode,
+        attachments: [],
+      },
+      signal
+    )) {
+      if (signal?.aborted) break
+      handleEvent(event, handlers, inflightTools, signal)
+    }
+  } finally {
+    if (inflightTools.size > 0) {
+      await Promise.allSettled(inflightTools)
+    }
   }
 
   return activeConversationId
 }
 
-async function handleEvent(
+function handleEvent(
   event: ChatStreamEvent,
   handlers: DesignAgentHandlers,
+  inflightTools: Set<Promise<void>>,
   signal?: AbortSignal
-): Promise<void> {
+): void {
   switch (event.event) {
     case 'thought_start':
       handlers.thoughtStart(event.content ?? '')
@@ -148,9 +156,14 @@ async function handleEvent(
     case 'message_delta':
       handlers.delta(event.content ?? '')
       return
-    case 'tool_call':
-      await executeToolCall(event, handlers, signal)
+    case 'tool_call': {
+      // 并行执行画布工具并并行回传结果
+      const task = executeToolCall(event, handlers, signal).finally(() => {
+        inflightTools.delete(task)
+      })
+      inflightTools.add(task)
       return
+    }
     case 'tool_result':
       handlers.toolResult(event.toolCallId ?? '', event.result ?? '', event.failed === true)
       return
@@ -199,5 +212,7 @@ async function executeToolCall(
 
   handlers.toolResult(callId, content, failed, images)
   if (signal?.aborted) return
-  await getMafClient().submitToolResult(callId, content, failed, images ?? [])
+  await getMafClient()
+    .submitToolResult(callId, content, failed, images ?? [])
+    .catch(() => false)
 }

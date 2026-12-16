@@ -56,19 +56,27 @@ export async function streamAgentTurn(
   if (signal?.aborted) return
 
   const client = getMafClient()
-  for await (const event of client.streamChat(
-    {
-      conversationId: context.conversationId,
-      prompt: buildPrompt(context),
-      maxRounds: limits.maxRounds,
-      maxContextTokens: limits.maxContextTokens > 0 ? limits.maxContextTokens : null,
-      mode: context.mode ?? 'agent',
-      attachments: context.attachments ?? [],
-    },
-    signal
-  )) {
-    if (signal?.aborted) break
-    await handleEvent(event, handlers, signal)
+  const inflightTools = new Set<Promise<void>>()
+
+  try {
+    for await (const event of client.streamChat(
+      {
+        conversationId: context.conversationId,
+        prompt: buildPrompt(context),
+        maxRounds: limits.maxRounds,
+        maxContextTokens: limits.maxContextTokens > 0 ? limits.maxContextTokens : null,
+        mode: context.mode ?? 'agent',
+        attachments: context.attachments ?? [],
+      },
+      signal
+    )) {
+      if (signal?.aborted) break
+      handleEvent(event, handlers, inflightTools, signal)
+    }
+  } finally {
+    if (inflightTools.size > 0) {
+      await Promise.allSettled(inflightTools)
+    }
   }
 }
 
@@ -96,11 +104,12 @@ function buildPrompt(context: AgentTurnContext): string {
   return notes.length > 0 ? `${body}\n\n${notes.join('\n\n')}` : body
 }
 
-async function handleEvent(
+function handleEvent(
   event: ChatStreamEvent,
   handlers: AgentTurnHandlers,
+  inflightTools: Set<Promise<void>>,
   signal?: AbortSignal
-): Promise<void> {
+): void {
   switch (event.event) {
     case 'thought_start':
       handlers.thoughtStart(event.content ?? '')
@@ -111,9 +120,14 @@ async function handleEvent(
     case 'message_delta':
       handlers.delta(event.content ?? '')
       return
-    case 'tool_call':
-      await runTool(event, handlers, signal)
+    case 'tool_call': {
+      // 并行启动工具并并行回传结果，不阻塞下一条并发 tool_call 事件拉取
+      const task = runTool(event, handlers, signal).finally(() => {
+        inflightTools.delete(task)
+      })
+      inflightTools.add(task)
       return
+    }
     case 'tool_result':
       handlers.toolResult(event.toolCallId ?? '', event.result ?? '', event.failed === true)
       return
@@ -139,9 +153,15 @@ async function runTool(
   const name = event.toolName ?? ''
   const args = (event.args ?? {}) as Record<string, unknown>
 
+  const tool = getTool(name)
+  // 原生服务端工具（如 get_current_time / web_search）在 C# 内直接执行并通过 tool_result 回推，前端仅登记步骤，不回传 submitToolResult
+  if (!tool && (name === 'get_current_time' || name === 'web_search')) {
+    handlers.toolStart(callId, name, args)
+    return
+  }
+
   handlers.toolStart(callId, name, args)
 
-  const tool = getTool(name)
   let content: string
   let change: AgentFileChange | undefined
   let images: AgentImage[] | undefined
@@ -167,8 +187,10 @@ async function runTool(
 
   if (signal?.aborted) return
 
-  const accepted = await getMafClient().submitToolResult(callId, content, failed, images ?? [])
-  if (!accepted) {
+  const accepted = await getMafClient()
+    .submitToolResult(callId, content, failed, images ?? [])
+    .catch(() => false)
+  if (!accepted && !signal?.aborted) {
     console.warn(`[agent] 运行时丢弃了已过期的工具结果：${callId}`)
   }
 }

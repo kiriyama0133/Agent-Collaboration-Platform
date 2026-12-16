@@ -96,7 +96,7 @@ public sealed class ChatTurnRunner(
                 .UseFunctionInvocation(loggerFactory: null, configure: fic =>
                 {
                     fic.MaximumIterationsPerRequest = MaxChatRounds;
-                    fic.AllowConcurrentInvocation = false;
+                    fic.AllowConcurrentInvocation = true;
                 })
                 .Build();
 
@@ -110,6 +110,7 @@ public sealed class ChatTurnRunner(
                     ChatOptions = new ChatOptions
                     {
                         MaxOutputTokens = adapter.MaxOutputTokens,
+                        AllowMultipleToolCalls = true,
                         Tools = wrappedTools.Count > 0 ? wrappedTools : null
                     }
                 });
@@ -136,7 +137,7 @@ public sealed class ChatTurnRunner(
                 model,
                 question?.Text ?? string.Empty,
                 state.Answer.ToString(),
-                state.Steps,
+                state.SnapshotSteps(),
                 state.TotalUsage.IsEmpty ? null : state.TotalUsage,
                 question?.Attachments), cancellationToken);
 
@@ -208,13 +209,25 @@ public sealed class ChatTurnRunner(
         ProviderAdapter adapter,
         int? inputTokenBudget)
     {
+        private readonly Lock _stepsGate = new();
+        private readonly List<ChatTraceStep> _steps = [];
+
         public ProviderAdapter Adapter { get; } = adapter;
         public int? InputTokenBudget { get; } = inputTokenBudget;
         public int Round { get; set; }
         public bool AbortedWithError { get; set; }
         public StringBuilder Answer { get; } = new();
-        public List<ChatTraceStep> Steps { get; } = [];
         public TokenUsage TotalUsage { get; set; } = TokenUsage.Zero;
+
+        public void AddStep(ChatTraceStep step)
+        {
+            lock (_stepsGate) _steps.Add(step);
+        }
+
+        public IReadOnlyList<ChatTraceStep> SnapshotSteps()
+        {
+            lock (_stepsGate) return [.. _steps];
+        }
     }
 
     private sealed class TracingServerAIFunction(
@@ -245,7 +258,7 @@ public sealed class ChatTurnRunner(
                 };
                 var clipped = Clip(text);
                 await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, false), cancellationToken);
-                state.Steps.Add(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, false));
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, false));
                 return clipped;
             }
             catch (OperationCanceledException)
@@ -257,7 +270,7 @@ public sealed class ChatTurnRunner(
                 logger.LogWarning(ex, "Server tool {ToolName} failed", Name);
                 var clipped = Clip(ex.Message);
                 await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, true), cancellationToken);
-                state.Steps.Add(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, true));
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, true));
                 return clipped;
             }
         }
@@ -321,7 +334,7 @@ public sealed class ChatTurnRunner(
 
             if (thought.Length > 0)
             {
-                state.Steps.Add(new ChatTraceStep("thought", thought.ToString(), null, null, null, 0, false));
+                state.AddStep(new ChatTraceStep("thought", thought.ToString(), null, null, null, 0, false));
             }
 
             if (roundUsage is not null)

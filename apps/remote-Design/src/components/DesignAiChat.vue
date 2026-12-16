@@ -565,6 +565,10 @@ async function submit(promptText?: string, explicitMentions?: MentionedLayerRef[
             step.status = failed ? 'failed' : 'completed'
             if (images?.length) step.images = images
           }
+          const hasRunningTools = reactiveAssistant.steps.some(
+            (item) => item.kind === 'tool' && item.status === 'running'
+          )
+          reactiveAssistant.phase = hasRunningTools ? 'tool_running' : 'thinking'
         },
         planRequested(plan) {
           reactiveAssistant.plan = plan

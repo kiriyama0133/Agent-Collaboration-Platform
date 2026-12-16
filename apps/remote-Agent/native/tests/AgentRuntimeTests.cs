@@ -358,4 +358,122 @@ public sealed class AgentRuntimeTests
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
     }
+
+    [Fact]
+    public async Task AgentTurnRunner_ExecutesMultipleClientToolsConcurrently_AndAcceptsOutOfOrderParallelCompletions()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-parallel-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-parallel", "deepseek-flash", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-parallel", "并行工具测试", null);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:parallel", "proj-parallel", [Decl("read_file_a"), Decl("read_file_b")]);
+
+            var parallelProvider = new ParallelToolsInspectProvider();
+            var runner = new AgentTurnRunner(
+                parallelProvider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "并行读取两个文件", 40, null);
+
+            var bothEmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var receivedCallIds = new List<string>();
+            var reply = new StringBuilder();
+
+            await foreach (var evt in runner.RunAsync(prepared, "wc:parallel", 5))
+            {
+                if (evt.Event == "tool_call" && evt.ToolCallId is { } callId)
+                {
+                    receivedCallIds.Add(callId);
+                    // 关键断言：只有当第 2 个 tool_call 也到达前端（未等第 1 个完成）时，才触发乱序并行回传
+                    if (receivedCallIds.Count == 2)
+                    {
+                        bothEmitted.TrySetResult();
+                        var firstId = receivedCallIds[0];
+                        var secondId = receivedCallIds[1];
+                        _ = Task.Run(async () =>
+                        {
+                            await bothEmitted.Task;
+                            // 故意先回传第 2 个工具，再回传第 1 个工具（验证乱序并行回传）
+                            while (!broker.TryComplete("wc:parallel", secondId, "content-of-B", false))
+                            {
+                                await Task.Delay(5);
+                            }
+                            while (!broker.TryComplete("wc:parallel", firstId, "content-of-A", false))
+                            {
+                                await Task.Delay(5);
+                            }
+                        });
+                    }
+                }
+                else if (evt.Event == "message_delta")
+                {
+                    reply.Append(evt.Content);
+                }
+            }
+
+            Assert.Equal(2, receivedCallIds.Count);
+            Assert.Contains("content-of-A", parallelProvider.JoinedToolResults);
+            Assert.Contains("content-of-B", parallelProvider.JoinedToolResults);
+            Assert.Equal("并行读取完成", reply.ToString());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class ParallelToolsInspectProvider : IAiClientProvider, IChatClient
+    {
+        private int _round;
+        public string JoinedToolResults { get; private set; } = string.Empty;
+
+        public IChatClient CreateClient(AiConfig config) => this;
+
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId)
+            => new("deepseek", false, null, null);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            if (_round == 0)
+            {
+                _round++;
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [
+                    new FunctionCallContent("call-p1", "read_file_a"),
+                    new FunctionCallContent("call-p2", "read_file_b")
+                ]);
+                yield break;
+            }
+
+            JoinedToolResults = string.Join(
+                "|",
+                messages
+                    .SelectMany(m => m.Contents)
+                    .OfType<FunctionResultContent>()
+                    .Select(r => $"{r.CallId}:{r.Result}"));
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "并行读取完成");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
 }

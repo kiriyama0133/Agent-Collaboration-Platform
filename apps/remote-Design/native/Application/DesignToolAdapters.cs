@@ -1,0 +1,100 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+
+namespace Maf.Design.Application;
+
+/// <summary>
+/// 将前端 OpenPencil 画布工具 (<see cref="IClientTool"/>) 适配为支持并发调用的 <see cref="AIFunction"/>。
+/// </summary>
+internal static class DesignToolAdapters
+{
+    public const int MaxIdleRounds = 3;
+    public const int MaxToolResultChars = 12_000;
+    private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
+
+    public static List<AITool> WrapAll(
+        IReadOnlyList<IClientTool> tools,
+        DesignTurnState state,
+        ChannelWriter<ChatStreamEvent> writer,
+        ILogger logger)
+        => tools.Select(t => (AITool)new InvocableClientAIFunction(t, state, writer, logger)).ToList();
+
+    public static string Clip(string text)
+        => text.Length <= MaxToolResultChars ? text : $"{text[..MaxToolResultChars]}\n…[truncated {text.Length - MaxToolResultChars} chars]";
+
+    private static async Task CheckToolHealthAsync(
+        bool failed,
+        FunctionInvocationContext? ctx,
+        DesignTurnState state,
+        ChannelWriter<ChatStreamEvent> writer,
+        CancellationToken cancellationToken)
+    {
+        if (state.RecordToolOutcomeAndCheckStuck(failed, MaxIdleRounds))
+        {
+            if (ctx is not null) ctx.Terminate = true;
+            await writer.WriteAsync(
+                ChatStreamEvents.Error("tool_stuck", $"连续 {MaxIdleRounds} 次画布工具调用失败，本轮已中止"),
+                cancellationToken);
+        }
+    }
+
+    private sealed class InvocableClientAIFunction(
+        IClientTool clientTool,
+        DesignTurnState state,
+        ChannelWriter<ChatStreamEvent> writer,
+        ILogger logger) : AIFunction
+    {
+        public override string Name => clientTool.Definition.Name;
+        public override string Description => clientTool.Definition.Description;
+        public override JsonElement JsonSchema => clientTool.Parameters;
+
+        protected override async ValueTask<object?> InvokeCoreAsync(
+            AIFunctionArguments arguments,
+            CancellationToken cancellationToken)
+        {
+            var ctx = FunctionInvokingChatClient.CurrentContext;
+            var callId = ctx?.CallContent.CallId ?? Guid.NewGuid().ToString("N");
+            var argsJson = arguments.Count > 0
+                ? JsonSerializer.SerializeToElement(arguments, WireOptions)
+                : (JsonElement?)null;
+
+            await writer.WriteAsync(ChatStreamEvents.ToolCall(callId, Name, argsJson), cancellationToken);
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var dict = arguments.Count > 0
+                    ? arguments.ToDictionary(kv => kv.Key, kv => kv.Value)
+                    : null;
+                var outcome = await clientTool.InvokeAsync(callId, dict, cancellationToken);
+                var resultText = Clip(outcome.Result);
+
+                if (outcome.Attachments is { Count: > 0 })
+                {
+                    state.ToolImagesByCallId[callId] = DesignMessageFactory.BuildSyntheticToolImageMessage(Name, outcome.Attachments);
+                }
+
+                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, outcome.Failed), cancellationToken);
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, resultText, sw.ElapsedMilliseconds, outcome.Failed));
+
+                await CheckToolHealthAsync(outcome.Failed, ctx, state, writer, cancellationToken);
+                return resultText;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Design tool {ToolName} failed", Name);
+                var resultText = Clip(ex.Message);
+                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, true), cancellationToken);
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, resultText, sw.ElapsedMilliseconds, true));
+                await CheckToolHealthAsync(true, ctx, state, writer, cancellationToken);
+                return resultText;
+            }
+        }
+    }
+}
