@@ -8,8 +8,11 @@ export {
 export {
   definePlugin,
   defineTool,
+  defineUiExtension,
   normalizeToolResult,
   zodToToolJsonSchema,
+  type AnyDefinedUiExtension,
+  type DefinedPlugin,
   type DefinedTool,
   type DefinedToolPlugin,
   type DefinePluginOptions,
@@ -31,6 +34,7 @@ export {
   pluginSkillEntrySchema,
   pluginSkillModeSchema,
   pluginToolEntrySchema,
+  pluginUiExtensionSchema,
   type PluginAppId,
   type PluginConfigField,
   type PluginConfigFieldType,
@@ -41,4 +45,16 @@ export {
   type PluginSkillEntry,
   type PluginSkillMode,
   type PluginToolEntry,
+  type PluginUiExtensionEntry,
 } from './manifest'
+export {
+  getPluginUiRuntime,
+  PLUGIN_UI_RUNTIME_KEY,
+  type ComposerToolbarSlotContext,
+  type DefinedUiExtension,
+  type DefineUiExtensionOptions,
+  type PluginPromptAttachment,
+  type PluginPromptContribution,
+  type PluginUiMountProps,
+  type PluginUiRuntimeBridge,
+} from './uiContract'

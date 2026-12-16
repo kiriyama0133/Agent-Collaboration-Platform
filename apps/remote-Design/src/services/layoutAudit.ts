@@ -3,6 +3,7 @@ import type {
   LayoutAuditIssueDto,
   LayoutAuditOptions,
   LayoutAuditReportDto,
+  TextMeasurementInput,
   TextMeasurementResult,
 } from '../types/canvas'
 
@@ -34,11 +35,21 @@ function isBoxInside(outer: Box, inner: Box, tolerance = 4): boolean {
   )
 }
 
-function isIntentionalLabelOnShape(
+/**
+ * 判断两个同级节点是否属于合法的视觉叠加：
+ * 1. 文字/图标叠在矩形/圆底板上（如按钮、徽章）；
+ * 2. 矢量路径（VECTOR/LINE/STAR/POLYGON）在图表/插画容器内的多层曲线、面积图、参考线与数据点叠加。
+ */
+function isIntentionalOverlay(
   a: { type: string; x: number; y: number; width: number; height: number },
   b: { type: string; x: number; y: number; width: number; height: number }
 ): boolean {
-  const shapeTypes = new Set(['RECTANGLE', 'ELLIPSE'])
+  const vectorTypes = new Set(['VECTOR', 'LINE'])
+  if (vectorTypes.has(a.type) || vectorTypes.has(b.type)) {
+    return true
+  }
+
+  const shapeTypes = new Set(['RECTANGLE', 'ROUNDED_RECTANGLE', 'ELLIPSE'])
   const labelTypes = new Set(['TEXT', 'VECTOR', 'STAR', 'POLYGON'])
   const boxA: Box = { x: a.x, y: a.y, w: a.width, h: a.height }
   const boxB: Box = { x: b.x, y: b.y, w: b.width, h: b.height }
@@ -66,26 +77,32 @@ function getMeasureContext(): CanvasRenderingContext2D | null {
 }
 
 /**
- * 文本精确度量：基于 Canvas 2D 字体测量计算单行/折行后的像素宽高，
- * 避免 AI 盲猜按钮文字宽度或文本高度导致截断与溢出。
+ * 文本精确度量：基于 Canvas 2D 字体测量计算字重/行高/折行后的像素宽高。
  */
 export function measureTextMetrics(
   text: string,
   fontSize: number,
-  maxWidth?: number
+  maxWidth?: number,
+  fontWeight = 400,
+  customLineHeight?: number
 ): TextMeasurementResult {
   const safeFontSize = Math.max(8, fontSize || 14)
-  const lineHeight = Math.ceil(safeFontSize * 1.4)
+  const safeWeight = Math.min(900, Math.max(100, Math.round(fontWeight || 400)))
+  const lineHeight =
+    customLineHeight && customLineHeight > 0
+      ? Math.ceil(customLineHeight)
+      : Math.ceil(safeFontSize * 1.4)
   const ctx = getMeasureContext()
   if (ctx) {
-    ctx.font = `${safeFontSize}px Inter, system-ui, -apple-system, sans-serif`
+    ctx.font = `${safeWeight} ${safeFontSize}px Inter, system-ui, -apple-system, sans-serif`
   }
 
   const widthOf = (segment: string): number => {
     if (ctx) return ctx.measureText(segment).width
+    const weightBoost = safeWeight >= 600 ? 1.05 : 1
     let width = 0
     for (const ch of segment) {
-      width += ch.charCodeAt(0) > 255 ? safeFontSize : safeFontSize * 0.58
+      width += (ch.charCodeAt(0) > 255 ? safeFontSize : safeFontSize * 0.58) * weightBoost
     }
     return width
   }
@@ -107,7 +124,6 @@ export function measureTextMetrics(
       continue
     }
 
-    // 逐字符/词折行统计，兼容中英文混排
     let currentLine = ''
     for (const ch of paragraph) {
       const next = currentLine + ch
@@ -134,10 +150,22 @@ export function measureTextMetrics(
   }
 }
 
+export function measureBatchTextMetrics(items: TextMeasurementInput[]): TextMeasurementResult[] {
+  return items.map((item) => {
+    const measured = measureTextMetrics(
+      item.text,
+      item.fontSize,
+      item.maxWidth,
+      item.fontWeight,
+      item.lineHeight
+    )
+    if (item.key !== undefined) measured.key = item.key
+    return measured
+  })
+}
+
 /**
- * 布局体检器：在 AI 视觉自检前发现文字溢出、子元素越界、未嵌套进父 Frame 的浮层、
- * 以及非 Auto Layout 容器内的同级重叠；自动排除“文字/图标刻意叠在按钮底板上”的误报噪音，
- * 并支持按规则与严重级别过滤。
+ * 布局体检器：自动豁免图表矢量曲线叠加与合法底板标签，支持 ignoreNodeIds 过滤并返回修复建议。
  */
 export function auditCurrentPageLayout(
   editor: Editor,
@@ -146,6 +174,7 @@ export function auditCurrentPageLayout(
   editor.layOutStaleCurrentPage()
   const pageId = editor.state.currentPageId
   const layers = editor.getLayerTree()
+  const ignoredSet = new Set(options.ignoreNodeIds ?? [])
   const issues: LayoutAuditIssueDto[] = []
 
   const topFrames = editor
@@ -153,18 +182,45 @@ export function auditCurrentPageLayout(
     .filter((node) => node.type === 'FRAME' && node.visible)
 
   for (const { node } of layers) {
-    if (!node.visible) continue
+    if (!node.visible || ignoredSet.has(node.id)) continue
 
-    // 1. 精确文本溢出检测
-    if (node.type === 'TEXT' && node.text) {
-      const metrics = measureTextMetrics(node.text, node.fontSize || 14, Math.max(node.width, 1))
-      if (node.width < (node.fontSize || 14) * 1.4 || metrics.height > node.height + 6) {
+    // 1. 精确文本溢出检测（按实际字宽测量，不再误判单个窄数字如 "0"）
+    if (node.type === 'TEXT' && node.text && node.textAutoResize !== 'WIDTH_AND_HEIGHT') {
+      const customLh =
+        node.lineHeight?.unit === 'PIXELS'
+          ? node.lineHeight.value
+          : node.lineHeight?.unit === 'PERCENT'
+            ? ((node.fontSize || 14) * node.lineHeight.value) / 100
+            : undefined
+      const unwrapped = measureTextMetrics(
+        node.text,
+        node.fontSize || 14,
+        undefined,
+        node.fontWeight || 400,
+        customLh
+      )
+      const wrapped = measureTextMetrics(
+        node.text,
+        node.fontSize || 14,
+        Math.max(node.width, 1),
+        node.fontWeight || 400,
+        customLh
+      )
+      const singleLineForcedWrap =
+        !node.text.includes('\n') &&
+        wrapped.lineCount > 1 &&
+        node.height < (customLh ?? Math.ceil((node.fontSize || 14) * 1.4)) * 1.75
+      const heightOverflow =
+        node.textAutoResize === 'NONE' && wrapped.height > node.height + 6
+
+      if (singleLineForcedWrap || heightOverflow || node.width < Math.min(unwrapped.width, 8)) {
         issues.push({
           code: 'text-likely-overflow',
           severity: 'warning',
           nodeId: node.id,
           nodeName: node.name,
-          message: `Text "${node.text.slice(0, 24)}" may overflow its ${Math.round(node.width)}x${Math.round(node.height)} box (measured ~${metrics.width}x${metrics.height}px, ${metrics.lineCount} lines).`,
+          message: `Text "${node.text.slice(0, 24)}" may wrap/overflow its ${Math.round(node.width)}x${Math.round(node.height)} box (single-line ~${unwrapped.width}px, wrapped ~${wrapped.width}x${wrapped.height}px, ${wrapped.lineCount} lines).`,
+          suggestion: `Call pencil_update_nodes with { id: "${node.id}", width: ${Math.max(Math.ceil(node.width), unwrapped.width + 4)}, height: ${Math.max(Math.ceil(node.height), unwrapped.height)} } or set widthSizing="HUG" / textAutoResize="WIDTH_AND_HEIGHT".`,
         })
       }
     }
@@ -172,7 +228,7 @@ export function auditCurrentPageLayout(
     // 2. 子元素越界检测
     if (node.parentId && node.parentId !== pageId) {
       const parent = editor.getNode(node.parentId)
-      if (parent && parent.type === 'FRAME') {
+      if (parent && parent.type === 'FRAME' && !ignoredSet.has(parent.id)) {
         const overflowRight = node.x + node.width > parent.width + 2
         const overflowBottom = node.y + node.height > parent.height + 2
         if (node.x < -2 || node.y < -2 || overflowRight || overflowBottom) {
@@ -182,6 +238,7 @@ export function auditCurrentPageLayout(
             nodeId: node.id,
             nodeName: node.name,
             message: `Child "${node.name}" (${Math.round(node.x)},${Math.round(node.y)} ${Math.round(node.width)}x${Math.round(node.height)}) extends outside parent frame "${parent.name}" (${Math.round(parent.width)}x${Math.round(parent.height)}).`,
+            suggestion: `Clamp x/y/width/height inside "${parent.name}" (${Math.round(parent.width)}x${Math.round(parent.height)}) or set widthSizing="FILL" on Auto Layout children.`,
           })
         }
       }
@@ -199,28 +256,35 @@ export function auditCurrentPageLayout(
           severity: 'warning',
           nodeId: node.id,
           nodeName: node.name,
-          message: `"${node.name}" sits visually inside frame "${enclosing.name}" (${enclosing.id}) without parentId. Nest it with parentId so exports and Auto Layout work properly.`,
+          message: `"${node.name}" sits visually inside frame "${enclosing.name}" (${enclosing.id}) without parentId.`,
+          suggestion: `Call pencil_reparent_nodes with [{ id: "${node.id}", parentId: "${enclosing.id}", preserveWorldPosition: true }].`,
         })
       }
     }
 
-    // 4. 容器 Auto Layout 建议与同级碰撞检测（排除合法的文字/图标压在按钮底板上）
+    // 4. 容器 Auto Layout 建议与同级碰撞检测（自动豁免图表 VECTOR 路径叠加与底板文字）
     if (node.type === 'FRAME') {
-      const children = editor.getChildren(node.id).filter((child) => child.visible)
+      const children = editor
+        .getChildren(node.id)
+        .filter((child) => child.visible && !ignoredSet.has(child.id))
       if (children.length >= 2 && node.layoutMode === 'NONE') {
-        issues.push({
-          code: 'non-autolayout-container',
-          severity: 'info',
-          nodeId: node.id,
-          nodeName: node.name,
-          message: `Frame "${node.name}" has ${children.length} children without Auto Layout. Consider setting layoutMode ("VERTICAL" or "HORIZONTAL") + itemSpacing + padding.`,
-        })
+        const hasVectorOverlay = children.some((child) => child.type === 'VECTOR')
+        if (!hasVectorOverlay) {
+          issues.push({
+            code: 'non-autolayout-container',
+            severity: 'info',
+            nodeId: node.id,
+            nodeName: node.name,
+            message: `Frame "${node.name}" has ${children.length} children without Auto Layout.`,
+            suggestion: `Set layoutMode ("VERTICAL" or "HORIZONTAL") + itemSpacing + padding via pencil_update_nodes.`,
+          })
+        }
 
         for (let i = 0; i < children.length; i += 1) {
           for (let j = i + 1; j < children.length; j += 1) {
             const a = children[i]
             const b = children[j]
-            if (isIntentionalLabelOnShape(a, b)) continue
+            if (isIntentionalOverlay(a, b)) continue
             const area = overlapArea(
               { x: a.x, y: a.y, w: a.width, h: a.height },
               { x: b.x, y: b.y, w: b.width, h: b.height }
@@ -233,6 +297,7 @@ export function auditCurrentPageLayout(
                 nodeId: b.id,
                 nodeName: b.name,
                 message: `Sibling "${b.name}" overlaps "${a.name}" by ${Math.round((area / smallerArea) * 100)}% inside "${node.name}".`,
+                suggestion: `Enable Auto Layout on "${node.name}", adjust "${b.name}" x/y, or pass ignoreNodeIds: ["${b.id}"] if overlap is intentional.`,
               })
             }
           }

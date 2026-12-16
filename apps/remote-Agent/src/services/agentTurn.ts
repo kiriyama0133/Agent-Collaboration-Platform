@@ -5,10 +5,10 @@ import type {
   MafPlanDecisionDto,
   MafPlanDecisionInput,
   MafPlanProposalDto,
+  PluginPromptContribution,
 } from '@kiriyama-agent/remote-sdk'
 import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/tools'
 import { getTool, resolveAgentLimits, syncTools } from './agentSession'
-import type { CanvasReference } from './canvasMentions'
 import { getMafClient } from './mafRuntime'
 
 export interface AgentTurnContext {
@@ -16,7 +16,7 @@ export interface AgentTurnContext {
   prompt: string
   mode?: MafAgentMode
   references?: string[]
-  canvasReferences?: CanvasReference[]
+  pluginContributions?: PluginPromptContribution[]
   attachments?: ChatAttachmentDto[]
   filePath?: string
   fileName?: string
@@ -37,7 +37,7 @@ export interface AgentPrompt {
   text: string
   mode?: MafAgentMode
   references: string[]
-  canvasReferences?: CanvasReference[]
+  pluginContributions?: PluginPromptContribution[]
   attachments: ChatAttachmentDto[]
 }
 
@@ -86,19 +86,19 @@ function buildPrompt(context: AgentTurnContext): string {
   if (context.references && context.references.length > 0) {
     notes.push(`[引用文件]\n${context.references.map((path) => `- ${path}`).join('\n')}`)
   }
-  if (context.canvasReferences && context.canvasReferences.length > 0) {
+  if (context.pluginContributions && context.pluginContributions.length > 0) {
     notes.push(
-      `[引用 OpenPencil 画布]\n${context.canvasReferences
-        .map((item) => `- ${item.name} (canvasId: ${item.id})`)
-        .join('\n')}\n请优先一次性调用 pencil_get_design_bundle 同步读取画布的完整层级结构树、语义 Token、SVG 代码与视觉预览图，无需逐个节点反复查询。`
+      `[引用扩展上下文]\n${context.pluginContributions
+        .map((item) => `- ${item.promptNote}`)
+        .join('\n')}`
     )
   }
   if (context.filePath) notes.push(`[当前打开的文件：${context.filePath}]`)
 
   const body =
     context.prompt.trim() ||
-    ((context.attachments?.length ?? 0) > 0 || (context.canvasReferences?.length ?? 0) > 0
-      ? '（见引用画布/附图）'
+    ((context.attachments?.length ?? 0) > 0 || (context.pluginContributions?.length ?? 0) > 0
+      ? '（见引用上下文/附图）'
       : '')
 
   return notes.length > 0 ? `${body}\n\n${notes.join('\n\n')}` : body
@@ -121,7 +121,6 @@ function handleEvent(
       handlers.delta(event.content ?? '')
       return
     case 'tool_call': {
-      // 并行启动工具并并行回传结果，不阻塞下一条并发 tool_call 事件拉取
       const task = runTool(event, handlers, signal).finally(() => {
         inflightTools.delete(task)
       })
@@ -154,8 +153,8 @@ async function runTool(
   const args = (event.args ?? {}) as Record<string, unknown>
 
   const tool = getTool(name)
-  // 原生服务端工具（如 get_current_time / web_search）在 C# 内直接执行并通过 tool_result 回推，前端仅登记步骤，不回传 submitToolResult
-  if (!tool && (name === 'get_current_time' || name === 'web_search')) {
+  // 原生服务端工具（如 get_current_time / web_search / C# Native MCP 工具）在 C# 内直接执行并通过 tool_result 回推
+  if (!tool) {
     handlers.toolStart(callId, name, args)
     return
   }
@@ -167,19 +166,14 @@ async function runTool(
   let images: AgentImage[] | undefined
   let failed = false
 
-  if (!tool) {
-    content = `本端没有名为 ${name} 的工具`
+  try {
+    const outcome = toOutcome(await tool.execute(args))
+    content = outcome.content
+    change = outcome.change
+    images = outcome.images
+  } catch (error) {
+    content = error instanceof Error ? error.message : String(error)
     failed = true
-  } else {
-    try {
-      const outcome = toOutcome(await tool.execute(args))
-      content = outcome.content
-      change = outcome.change
-      images = outcome.images
-    } catch (error) {
-      content = error instanceof Error ? error.message : String(error)
-      failed = true
-    }
   }
 
   if (change) handlers.fileChanged(change)

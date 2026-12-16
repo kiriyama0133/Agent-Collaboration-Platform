@@ -12,15 +12,21 @@ namespace Maf.Design.Application;
 internal static class DesignToolAdapters
 {
     public const int MaxIdleRounds = 3;
-    public const int MaxToolResultChars = 12_000;
+    public const int MaxToolResultChars = 32_000;
     private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
 
     public static List<AITool> WrapAll(
         IReadOnlyList<IClientTool> tools,
+        IReadOnlyList<AIFunction> serverFunctions,
         DesignTurnState state,
         ChannelWriter<ChatStreamEvent> writer,
         ILogger logger)
-        => tools.Select(t => (AITool)new InvocableClientAIFunction(t, state, writer, logger)).ToList();
+    {
+        var wrapped = new List<AITool>(tools.Count + serverFunctions.Count);
+        wrapped.AddRange(tools.Select(t => (AITool)new InvocableClientAIFunction(t, state, writer, logger)));
+        wrapped.AddRange(serverFunctions.Select(fn => (AITool)new TracingServerAIFunction(fn, state, writer, logger)));
+        return wrapped;
+    }
 
     public static string Clip(string text)
         => text.Length <= MaxToolResultChars ? text : $"{text[..MaxToolResultChars]}\n…[truncated {text.Length - MaxToolResultChars} chars]";
@@ -94,6 +100,56 @@ internal static class DesignToolAdapters
                 state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, resultText, sw.ElapsedMilliseconds, true));
                 await CheckToolHealthAsync(true, ctx, state, writer, cancellationToken);
                 return resultText;
+            }
+        }
+    }
+
+    private sealed class TracingServerAIFunction(
+        AIFunction inner,
+        DesignTurnState state,
+        ChannelWriter<ChatStreamEvent> writer,
+        ILogger logger) : DelegatingAIFunction(inner)
+    {
+        protected override async ValueTask<object?> InvokeCoreAsync(
+            AIFunctionArguments arguments,
+            CancellationToken cancellationToken)
+        {
+            var ctx = FunctionInvokingChatClient.CurrentContext;
+            var callId = ctx?.CallContent.CallId ?? Guid.NewGuid().ToString("N");
+            var argsJson = arguments.Count > 0
+                ? JsonSerializer.SerializeToElement(arguments, WireOptions)
+                : (JsonElement?)null;
+
+            await writer.WriteAsync(ChatStreamEvents.ToolCall(callId, Name, argsJson), cancellationToken);
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var raw = await base.InvokeCoreAsync(arguments, cancellationToken);
+                var text = raw switch
+                {
+                    null => string.Empty,
+                    string str => str,
+                    JsonElement { ValueKind: JsonValueKind.String } jsonStr => jsonStr.GetString() ?? string.Empty,
+                    _ => JsonSerializer.Serialize(raw, WireOptions)
+                };
+                var clipped = Clip(text);
+                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, false), cancellationToken);
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, false));
+                await CheckToolHealthAsync(false, ctx, state, writer, cancellationToken);
+                return clipped;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Server MCP tool {ToolName} failed", Name);
+                var clipped = Clip(ex.Message);
+                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, true), cancellationToken);
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, true));
+                await CheckToolHealthAsync(true, ctx, state, writer, cancellationToken);
+                return clipped;
             }
         }
     }

@@ -1,4 +1,10 @@
-export { generatePluginGuid } from '@kiriyama-agent/tool-sdk'
+export {
+  generatePluginGuid,
+  type ComposerToolbarSlotContext,
+  type PluginPromptAttachment,
+  type PluginPromptContribution,
+  type PluginUiMountProps,
+} from '@kiriyama-agent/plugin-tool'
 export {
   createUnavailableMafBridge,
   DEFAULT_AGENT_ID,
@@ -19,6 +25,10 @@ export {
   type MafChatStreamHandle,
   type MafConversationListOptions,
   type MafErrorDto,
+  type MafMcpServerDto,
+  type MafMcpServerInput,
+  type MafMcpStatus,
+  type MafMcpTransport,
   type MafPlanDecisionDto,
   type MafPlanDecisionInput,
   type MafPlanOptionDto,

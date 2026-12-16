@@ -8,6 +8,7 @@ import type {
   MafAgentMode,
   MafPlanDecisionDto,
   MafPlanProposalDto,
+  PluginPromptContribution,
 } from '@kiriyama-agent/remote-sdk'
 import type { AgentFileChange, AgentImage } from '@agent/tools'
 import {
@@ -17,7 +18,6 @@ import {
   type AgentTurnContext,
   type AgentTurnHandlers,
 } from '../services/agentTurn'
-import { captureActiveCanvasAttachment, type CanvasReference } from '../services/canvasMentions'
 import { COMMAND_TOOL_NAME } from '../services/shellTools'
 import { onMafSettingsChanged } from '../services/mafRuntime'
 import * as session from '../services/agentSession'
@@ -57,8 +57,8 @@ export interface AgentMessage {
   error?: string
   /** 用户消息里 @ 引用的文件路径，只用于回看时展示 */
   references?: string[]
-  /** 用户消息引用的 OpenPencil 画布实例 */
-  canvasReferences?: CanvasReference[]
+  /** 用户消息通过插件扩展插槽引用的上下文条目 */
+  pluginContributions?: Array<Pick<PluginPromptContribution, 'id' | 'label' | 'tooltip'>>
   /** 用户消息带的图片 */
   attachments?: ChatAttachmentDto[]
   /** Plan 模式规划提案与 Human-in-the-Loop 确认状态 */
@@ -214,13 +214,16 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
     if (isRunning.value) return
     isRunning.value = true
 
-    // 若引用了当前活画布，顺带抓取一张 PNG 预览附图随本轮一起发送
+    // 若插件扩展条目声明了按需多模态附图（如实时画布 PNG 预览），在发送前解析并合并
     const extraAttachments: ChatAttachmentDto[] = []
-    if (prompt.canvasReferences && prompt.canvasReferences.length > 0) {
-      for (const refCanvas of prompt.canvasReferences) {
+    if (prompt.pluginContributions && prompt.pluginContributions.length > 0) {
+      for (const item of prompt.pluginContributions) {
+        if (!item.resolveAttachments) continue
         // eslint-disable-next-line no-await-in-loop
-        const preview = await captureActiveCanvasAttachment(refCanvas)
-        if (preview) extraAttachments.push(preview)
+        const resolved = await Promise.resolve(item.resolveAttachments()).catch(() => [])
+        for (const attachment of resolved) {
+          extraAttachments.push(attachment)
+        }
       }
     }
     const mergedAttachments = [...prompt.attachments, ...extraAttachments]
@@ -234,7 +237,11 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       steps: [],
       startedAt: Date.now(),
       references: prompt.references,
-      canvasReferences: prompt.canvasReferences,
+      pluginContributions: prompt.pluginContributions?.map((item) => ({
+        id: item.id,
+        label: item.label,
+        tooltip: item.tooltip,
+      })),
       attachments: mergedAttachments,
     })
     messages.value.push({
@@ -329,7 +336,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
           prompt: prompt.text,
           mode: prompt.mode ?? mode.value,
           references: prompt.references,
-          canvasReferences: prompt.canvasReferences,
+          pluginContributions: prompt.pluginContributions,
           attachments: mergedAttachments,
         },
         handlers,

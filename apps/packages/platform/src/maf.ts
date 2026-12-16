@@ -195,6 +195,37 @@ export interface MafRuntimeSnapshot {
   search: MafSearchConfigDto
 }
 
+export type MafMcpTransport = 'stdio' | 'http' | 'sse' | 'streamable-http'
+export type MafMcpStatus = 'disabled' | 'idle' | 'connected' | 'error'
+
+export interface MafMcpServerDto {
+  id: string
+  name: string
+  transport: MafMcpTransport
+  command?: string | null
+  args: string[]
+  env: Record<string, string>
+  endpoint?: string | null
+  headers: Record<string, string>
+  enabled: boolean
+  status: MafMcpStatus
+  toolCount: number
+  toolNames: string[]
+  lastError?: string | null
+}
+
+export interface MafMcpServerInput {
+  id?: string | null
+  name: string
+  transport: MafMcpTransport
+  command?: string | null
+  args?: string[] | null
+  env?: Record<string, string> | null
+  endpoint?: string | null
+  headers?: Record<string, string> | null
+  enabled?: boolean
+}
+
 export interface MafConversationListOptions {
   /** 只取某个 agent 的会话；null = 不限。Chat 传 DEFAULT_AGENT_ID，agent 传项目 id */
   agentId?: string | null
@@ -309,6 +340,10 @@ export interface MafBridge {
   configureAi(input: MafAiConfigInput): Promise<MafResult<MafAiConfigDto>>
   currentSnapshot(): Promise<MafResult<MafRuntimeSnapshot>>
   configureSearch(input: MafSearchConfigInput): Promise<MafResult<MafSearchConfigDto>>
+  listMcpServers(): Promise<MafResult<MafMcpServerDto[]>>
+  upsertMcpServer(input: MafMcpServerInput): Promise<MafResult<MafMcpServerDto>>
+  setMcpServerEnabled(id: string, enabled: boolean): Promise<MafResult<MafMcpServerDto>>
+  removeMcpServer(id: string): Promise<MafResult<{ removed: boolean }>>
 }
 
 /**
@@ -428,6 +463,11 @@ export function createMafBridge(invoke: NativeInvoke): MafBridge {
     configureAi: (input) => call<MafAiConfigDto>('Settings.configureAi', input),
     currentSnapshot: () => call<MafRuntimeSnapshot>('Settings.snapshot', {}),
     configureSearch: (input) => call<MafSearchConfigDto>('Settings.configureSearch', input),
+    listMcpServers: () => call<MafMcpServerDto[]>('Mcp.list', {}),
+    upsertMcpServer: (input) => call<MafMcpServerDto>('Mcp.upsert', input),
+    setMcpServerEnabled: (id, enabled) =>
+      call<MafMcpServerDto>('Mcp.setEnabled', { id, enabled }),
+    removeMcpServer: (id) => call<{ removed: boolean }>('Mcp.remove', { id }),
   }
 }
 
@@ -460,5 +500,9 @@ export function createUnavailableMafBridge(reason: MafErrorDto = UNAVAILABLE): M
     configureAi: fail,
     currentSnapshot: fail,
     configureSearch: fail,
+    listMcpServers: fail,
+    upsertMcpServer: fail,
+    setMcpServerEnabled: fail,
+    removeMcpServer: fail,
   }
 }

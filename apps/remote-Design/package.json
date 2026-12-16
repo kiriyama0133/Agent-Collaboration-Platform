@@ -21,7 +21,6 @@
     "@agent/platform": "workspace:*",
     "@agent/tools": "workspace:*",
     "@kiriyama-agent/remote-sdk": "workspace:*",
-    "@kiriyama-agent/tool-sdk": "workspace:*",
     "@open-pencil/canvaskit": "^0.17.0",
     "@open-pencil/core": "^0.17.0",
     "@open-pencil/vue": "^0.17.0",

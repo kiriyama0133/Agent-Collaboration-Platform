@@ -17,8 +17,17 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "vue": ["./node_modules/vue"],
+      "@agent/design-system": ["../packages/design-system/src/index.ts"],
+      "@kiriyama-agent/plugin-tool": ["../packages/plugin-tool/src/index.ts"],
+      "@kiriyama-agent/plugin-tool/ui": ["../packages/plugin-tool/src/ui.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.vue",
+    "../../tools/openpencil-plugin/env.d.ts"
+  ]
 }

@@ -3,7 +3,7 @@ import {
   z,
   type PluginDependency,
   type PluginManifest,
-} from '@kiriyama-agent/tool-sdk'
+} from '@kiriyama-agent/plugin-tool'
 
 export interface FsNodePluginConfig extends Record<string, unknown> {
   rootDir?: string

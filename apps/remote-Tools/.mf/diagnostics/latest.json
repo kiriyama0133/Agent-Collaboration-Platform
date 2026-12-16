@@ -1,10 +1,10 @@
 {
   "latestErrorEvent": {
     "code": "TYPE-001",
-    "message": "Failed to generate type declaration. Execute the below cmd to reproduce and fix the error. #TYPE-001\nargs: {\"cmd\":\"npx vue-tsc --project E:\\\\AgentWebApplication\\\\apps\\\\remote-Tools\\\\node_modules\\\\.federation\\\\tsconfig.3530ce6c0304d3dc9b3aa9d36837a182.json\"}\nView the docs to see how to solve: https://module-federation.io/guide/troubleshooting/type#type-001",
+    "message": "Failed to generate type declaration. Execute the below cmd to reproduce and fix the error. #TYPE-001\nargs: {\"cmd\":\"npx vue-tsc --project E:\\\\AgentWebApplication\\\\apps\\\\remote-Tools\\\\node_modules\\\\.federation\\\\tsconfig.c0dbeb9a70fa53f57d0ff116a5229c90.json\"}\nView the docs to see how to solve: https://module-federation.io/guide/troubleshooting/type#type-001",
     "args": {
-      "cmd": "npx vue-tsc --project E:\\AgentWebApplication\\apps\\remote-Tools\\node_modules\\.federation\\tsconfig.3530ce6c0304d3dc9b3aa9d36837a182.json"
+      "cmd": "npx vue-tsc --project E:\\AgentWebApplication\\apps\\remote-Tools\\node_modules\\.federation\\tsconfig.c0dbeb9a70fa53f57d0ff116a5229c90.json"
     },
-    "timestamp": 1797346457330
+    "timestamp": 1797429509405
   }
 }

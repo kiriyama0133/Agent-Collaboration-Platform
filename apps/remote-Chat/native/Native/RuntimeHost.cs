@@ -153,12 +153,13 @@ internal static class RuntimeHost
             var searchSettings = new SearchSettings(store);
             var searchClient = new HttpSearchClient(searchSettings);
             var clientProvider = new AiClientProvider();
+            var mcp = new McpToolManager(store, RingLog.CreateLogger<McpToolManager>());
             IServerTool[] tools = [new GetCurrentTimeTool(), new WebSearchTool(searchClient, searchSettings)];
 
             var conversations = new ConversationService(store, aiSettings);
-            var runner = new ChatTurnRunner(clientProvider, aiSettings, store, tools, RingLog.CreateLogger<ChatTurnRunner>());
+            var runner = new ChatTurnRunner(clientProvider, aiSettings, store, tools, RingLog.CreateLogger<ChatTurnRunner>(), mcp);
 
-            _current = new RuntimeServices(store, aiSettings, searchSettings, conversations, runner);
+            _current = new RuntimeServices(store, aiSettings, searchSettings, mcp, conversations, runner);
             return _current;
         }
     }
@@ -197,5 +198,6 @@ internal sealed record RuntimeServices(
     SqliteConversationStore Store,
     AiSettings AiSettings,
     SearchSettings SearchSettings,
+    McpToolManager Mcp,
     ConversationService Conversations,
     ChatTurnRunner Runner);

@@ -144,10 +144,12 @@ function onLeave(element: Element) {
     </button>
 
     <Transition @enter="onEnter" @after-enter="onAfterEnter" @leave="onLeave">
-      <div v-if="open" class="trace-collapse border-t border-border/60 px-2.5 py-2">
-        <TransitionGroup name="trace-step" tag="ol" class="relative space-y-3">
-          <AgentStepRow v-for="step in steps" :key="step.id" :step="step" :theme="theme" />
-        </TransitionGroup>
+      <div v-if="open" class="trace-collapse border-t border-border/60">
+        <div class="max-h-80 overflow-y-auto px-2.5 py-2">
+          <TransitionGroup name="trace-step" tag="ol" class="relative space-y-3">
+            <AgentStepRow v-for="step in steps" :key="step.id" :step="step" :theme="theme" />
+          </TransitionGroup>
+        </div>
       </div>
     </Transition>
   </div>

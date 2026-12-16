@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { ChatAttachmentDto, MafAgentMode } from '@kiriyama-agent/remote-sdk'
+import type {
+  ChatAttachmentDto,
+  ComposerToolbarSlotContext,
+  MafAgentMode,
+  PluginPromptContribution,
+} from '@kiriyama-agent/remote-sdk'
+import { PluginSlot } from '@kiriyama-agent/remote-sdk/ui'
 import { ArkPopover, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { AtSign, Check, FileText, ListChecks, PenTool, SendHorizontal, Sparkles, Square, X } from 'lucide-vue-next'
+import { AtSign, Blocks, FileText, ListChecks, SendHorizontal, Sparkles, Square, X } from 'lucide-vue-next'
 import { matchMentions, useFileMentions, type MentionFile } from '../../composables/useFileMentions'
 import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import type { AgentPrompt } from '../../services/agentTurn'
-import {
-  listReferenceableCanvases,
-  type CanvasMentionItem,
-  type CanvasReference,
-} from '../../services/canvasMentions'
 import AttachmentPreview from './AttachmentPreview.vue'
 import MentionMenu from './MentionMenu.vue'
 
@@ -24,18 +25,14 @@ const { files, loading, ensure, invalidate } = useFileMentions()
 
 const draft = ref('')
 const references = ref<MentionFile[]>([])
-const canvasReferences = ref<CanvasReference[]>([])
+const pluginContributions = ref<PluginPromptContribution[]>([])
 const attachments = ref<ChatAttachmentDto[]>([])
 const textarea = ref<HTMLTextAreaElement>()
 
 const menuOpen = ref(false)
-const canvasMenuOpen = ref(false)
-const availableCanvases = ref<CanvasMentionItem[]>([])
-const loadingCanvases = ref(false)
 const query = ref('')
 const active = ref(0)
 
-/** 弹层贴着输入卡片上沿展开，宽度与卡片一致，用户不用在「输入」和「列表」之间来回找 */
 const positioning = { placement: 'top-start' as const, gutter: 6, sameWidth: true }
 
 const matches = computed(() => matchMentions(files.value, query.value))
@@ -44,12 +41,39 @@ const canSend = computed(
     !props.disabled &&
     (draft.value.trim().length > 0 ||
       attachments.value.length > 0 ||
-      canvasReferences.value.length > 0)
+      pluginContributions.value.length > 0)
 )
 
-/** 本次补全要替换的 `@` 位置；-1 表示没有正在编辑的 token */
+const composerToolbarContext = computed<ComposerToolbarSlotContext>(() => ({
+  disabled: props.disabled,
+  contributions: pluginContributions.value,
+  upsertContribution(item) {
+    const idx = pluginContributions.value.findIndex((entry) => entry.id === item.id)
+    if (idx >= 0) {
+      pluginContributions.value.splice(idx, 1, item)
+    } else {
+      pluginContributions.value.push(item)
+    }
+    textarea.value?.focus()
+  },
+  removeContribution(id) {
+    pluginContributions.value = pluginContributions.value.filter((entry) => entry.id !== id)
+    textarea.value?.focus()
+  },
+  toggleContribution(item) {
+    if (pluginContributions.value.some((entry) => entry.id === item.id)) {
+      pluginContributions.value = pluginContributions.value.filter((entry) => entry.id !== item.id)
+    } else {
+      pluginContributions.value.push(item)
+    }
+    textarea.value?.focus()
+  },
+  hasContribution(id) {
+    return pluginContributions.value.some((entry) => entry.id === id)
+  },
+}))
+
 let tokenStart = -1
-/** 被 Esc 关掉的那个 `@`：光标没离开它之前不重开，否则 Esc 等于没按 */
 let dismissedAt = -1
 
 watch(matches, () => {
@@ -70,7 +94,6 @@ function close() {
 }
 
 function onOpenChange(details: { open: boolean }) {
-  // 打开只由输入/按钮驱动；这里只接住弹层自己想关的情况
   if (!details.open) close()
 }
 
@@ -81,10 +104,6 @@ function autoGrow() {
   element.style.height = `${Math.min(element.scrollHeight, 112)}px`
 }
 
-/**
- * 每次开菜单都重扫一遍文件树：新建和 agent 落盘都不通知这里，
- * 靠缓存会出现「补全里有、点开打不开」。同一次输入过程中不重复扫。
- */
 function openMenu() {
   const element = textarea.value
   if (!element) return
@@ -100,7 +119,6 @@ function openMenu() {
   if (tokenStart < 0) tokenStart = element.selectionStart ?? draft.value.length
 }
 
-/** 从光标往回找一个 `@`：前面必须是行首或空白，`a@b.com` 这种邮箱不能触发 */
 function syncMention() {
   const element = textarea.value
   if (!element) return
@@ -128,7 +146,6 @@ function apply(file: MentionFile) {
   const element = textarea.value
   const caret = element?.selectionStart ?? draft.value.length
   const start = tokenStart >= 0 ? tokenStart : caret
-  // 顺手吃掉 `@` 后面那个空格，别在正文里留下 "…  后面" 这种双空格
   const tail = draft.value.slice(caret)
   draft.value = draft.value.slice(0, start) + (tail.startsWith(' ') ? tail.slice(1) : tail)
 
@@ -145,30 +162,8 @@ function removeReference(path: string) {
   textarea.value?.focus()
 }
 
-async function onCanvasMenuOpenChange(details: { open: boolean }) {
-  canvasMenuOpen.value = details.open
-  if (!details.open) return
-  loadingCanvases.value = true
-  try {
-    availableCanvases.value = await listReferenceableCanvases()
-  } finally {
-    loadingCanvases.value = false
-  }
-}
-
-function toggleCanvasReference(canvas: CanvasMentionItem) {
-  const exists = canvasReferences.value.some((item) => item.id === canvas.id)
-  if (exists) {
-    canvasReferences.value = canvasReferences.value.filter((item) => item.id !== canvas.id)
-  } else {
-    canvasReferences.value.push({ id: canvas.id, name: canvas.name })
-  }
-  canvasMenuOpen.value = false
-  textarea.value?.focus()
-}
-
-function removeCanvasReference(canvasId: string) {
-  canvasReferences.value = canvasReferences.value.filter((item) => item.id !== canvasId)
+function removeContribution(id: string) {
+  pluginContributions.value = pluginContributions.value.filter((item) => item.id !== id)
   textarea.value?.focus()
 }
 
@@ -176,7 +171,6 @@ function removeAttachment(index: number) {
   attachments.value = attachments.value.filter((_, current) => current !== index)
 }
 
-/** 只收图片：从浏览器拖一段文字或 HTML 进来，input 框自己能处理 */
 function imageFiles(data: DataTransfer | null): File[] {
   if (!data) return []
 
@@ -199,7 +193,6 @@ async function addImages(images: File[]) {
 
   for (const image of images.slice(0, room)) {
     try {
-      // 串行：一张截图解码 + 重编码要几十毫秒，并行处理反而卡住输入
       // eslint-disable-next-line no-await-in-loop
       attachments.value.push(await fileToAttachment(image))
     } catch {
@@ -208,7 +201,6 @@ async function addImages(images: File[]) {
   }
 }
 
-/** 粘贴图片：浏览器默认会把它当成一段 HTML/文件名塞进 textarea，必须拦下来 */
 function onPaste(event: ClipboardEvent) {
   if (props.disabled) return
 
@@ -230,12 +222,10 @@ function onDrop(event: DragEvent) {
   const images = imageFiles(event.dataTransfer)
   if (images.length === 0) return
 
-  // 不拦默认行为的话浏览器会直接打开这张图，整个应用被顶掉
   event.preventDefault()
   void addImages(images)
 }
 
-/** 工具栏按钮：在光标处插一个 `@` 再把菜单打开，和手打 `@` 走同一条路径 */
 function insertMention() {
   const element = textarea.value
   if (props.disabled || !element) return
@@ -261,26 +251,25 @@ function insertMention() {
 function submit() {
   const text = draft.value.trim()
   if (props.disabled) return
-  // 只发图片或只引用画布是合法的：正文为空时后端会收到一句占位说明
-  if (!text && attachments.value.length === 0 && canvasReferences.value.length === 0) return
+  if (!text && attachments.value.length === 0 && pluginContributions.value.length === 0) return
 
   emit('submit', {
     text,
     mode: mode.value,
     references: references.value.map((file) => file.path),
-    canvasReferences: canvasReferences.value.length > 0 ? [...canvasReferences.value] : undefined,
+    pluginContributions:
+      pluginContributions.value.length > 0 ? [...pluginContributions.value] : undefined,
     attachments: attachments.value,
   })
   draft.value = ''
   references.value = []
-  canvasReferences.value = []
+  pluginContributions.value = []
   attachments.value = []
   close()
   void nextTick(autoGrow)
 }
 
 function onKeydown(event: KeyboardEvent) {
-  // 中文输入法正在选词时，Enter / 方向键都属于输入法，不能抢
   if (event.isComposing) return
 
   if (menuOpen.value) {
@@ -316,7 +305,6 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-/** 把一段文字填进输入框（空状态里的示例提示用），直接可发送 */
 function fill(text: string) {
   draft.value = text
   void nextTick(() => {
@@ -360,21 +348,22 @@ onMounted(autoGrow)
             />
           </div>
 
-          <div v-if="references.length > 0 || canvasReferences.length > 0" class="flex flex-wrap gap-1 px-2 pt-2">
+          <div
+            v-if="references.length > 0 || pluginContributions.length > 0"
+            class="flex flex-wrap gap-1 px-2 pt-2"
+          >
             <span
-              v-for="canvas in canvasReferences"
-              :key="canvas.id"
+              v-for="item in pluginContributions"
+              :key="item.id"
               class="inline-flex max-w-[52%] items-center gap-1 rounded-md border border-primary/35 bg-primary/10 py-0.5 pe-0.5 ps-1.5 text-[11px] text-primary"
             >
-              <PenTool class="size-3 shrink-0" />
-              <span class="truncate" :title="`OpenPencil 画布：${canvas.name} (${canvas.id})`">{{
-                canvas.name
-              }}</span>
+              <Blocks class="size-3 shrink-0" />
+              <span class="truncate" :title="item.tooltip ?? item.label">{{ item.label }}</span>
               <button
                 type="button"
                 class="ms-0.5 flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm opacity-70 transition-colors hover:bg-primary/20 hover:opacity-100"
-                title="移除画布引用"
-                @click="removeCanvasReference(canvas.id)"
+                title="移除扩展引用"
+                @click="removeContribution(item.id)"
               >
                 <X class="size-2.5" />
               </button>
@@ -458,64 +447,14 @@ onMounted(autoGrow)
             >
               <AtSign class="size-3.5" />
             </button>
-            <ArkPopover.Root
-              :open="canvasMenuOpen"
-              :positioning="{ placement: 'top-start', gutter: 6 }"
-              @open-change="onCanvasMenuOpenChange"
-            >
-              <ArkPopover.Trigger as-child>
-                <button
-                  type="button"
-                  class="flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
-                  :class="canvasReferences.length > 0 ? 'text-primary' : 'text-muted-foreground'"
-                  title="引用 OpenPencil 画布"
-                  :disabled="props.disabled"
-                >
-                  <PenTool class="size-3.5" />
-                </button>
-              </ArkPopover.Trigger>
-              <ArkPopover.Positioner class="z-50">
-                <ArkPopover.Content
-                  class="w-64 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none"
-                >
-                  <div class="mb-1 flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                    <span>引用 OpenPencil 画布</span>
-                    <span class="text-[10px] opacity-75">{{ availableCanvases.length }}</span>
-                  </div>
-                  <div v-if="loadingCanvases" class="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                    正在读取画布列表…
-                  </div>
-                  <div
-                    v-else-if="availableCanvases.length === 0"
-                    class="px-2 py-3 text-center text-[11px] text-muted-foreground"
-                  >
-                    暂无可用画布，请先在 OpenPencil 中创建
-                  </div>
-                  <div v-else class="max-h-52 space-y-0.5 overflow-y-auto">
-                    <button
-                      v-for="canvas in availableCanvases"
-                      :key="canvas.id"
-                      type="button"
-                      class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground"
-                      @click="toggleCanvasReference(canvas)"
-                    >
-                      <PenTool class="size-3.5 shrink-0 text-primary" />
-                      <div class="min-w-0 flex-1">
-                        <div class="truncate font-medium text-foreground">{{ canvas.name }}</div>
-                        <div class="truncate text-[10px] text-muted-foreground">
-                          {{ canvas.active ? '当前激活画布' : canvas.id }}
-                          <template v-if="canvas.nodeCount !== undefined"> · {{ canvas.nodeCount }} 图层</template>
-                        </div>
-                      </div>
-                      <Check
-                        v-if="canvasReferences.some((item) => item.id === canvas.id)"
-                        class="size-3.5 shrink-0 text-primary"
-                      />
-                    </button>
-                  </div>
-                </ArkPopover.Content>
-              </ArkPopover.Positioner>
-            </ArkPopover.Root>
+
+            <!-- 可扩展插件工具栏插槽（安装并启用 openpencil-plugin 等插件后自动挂载扩展按钮） -->
+            <PluginSlot
+              slot="composer:toolbar"
+              app-id="remote-agent"
+              :context="composerToolbarContext"
+            />
+
             <span class="hidden truncate text-[10.5px] text-muted-foreground/60 sm:inline">
               {{ t('agent.chat.hint') }}
             </span>

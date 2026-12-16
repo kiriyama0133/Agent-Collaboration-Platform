@@ -23,17 +23,22 @@ export {
   toOutcome,
 } from './contract'
 export { ToolRegistry, toolRegistry } from './registry'
-export { adaptSdkPluginToToolProvider, type AdaptSdkPluginOptions } from './sdkAdapter'
-export { bindHostPluginExecutor, syncInstalledPluginsToRegistry } from './installedPlugins'
 export {
-  mcpServerConfigDtoSchema,
-  mcpServerListSchema,
-  mcpServerRecordSchema,
-  mcpTransportSchema,
-  parseMcpServerList,
-  toWireMcpConfig,
-  validateMcpServerConfig,
-  type McpServerConfigDto,
-  type McpServerRecord,
-  type McpTransportType,
-} from './mcp'
+  PluginUiRegistry,
+  pluginUiRegistry,
+  type PluginUiProvider,
+  type RegisteredPluginUiExtension,
+} from './uiRegistry'
+export {
+  adaptSdkPluginToToolProvider,
+  adaptSdkPluginToUiProvider,
+  registerSdkPlugin,
+  type AdaptSdkPluginOptions,
+} from './sdkAdapter'
+export {
+  bindHostPluginExecutor,
+  getActiveWorkspaceDir,
+  registerWebSdkPlugins,
+  setActiveWorkspaceDir,
+  syncInstalledPluginsToRegistry,
+} from './installedPlugins'

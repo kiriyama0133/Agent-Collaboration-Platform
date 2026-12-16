@@ -3,7 +3,7 @@ import {
   pluginDependencySchema,
   pluginPlatformSchema,
   z,
-} from '@kiriyama-agent/tool-sdk'
+} from '@kiriyama-agent/plugin-tool'
 
 /** 当前宿主微前端 ABI 契约版本（破坏性变更升主版本） */
 export const HOST_API_VERSION = '1.0.0'
@@ -142,7 +142,7 @@ export const remoteAppManifestSchema = z.object({
   nativeModule: remoteAppNativeModuleSchema.optional(),
   /** 可选：应用说明文档相对路径（如 'README.md'），供 remote-Tools 详情页渲染展示 */
   readme: z.string().trim().min(1).optional(),
-  /** 依赖的 @kiriyama-agent/tool-sdk 工具插件列表（id + guid，缺失时 Toast 提醒） */
+  /** 依赖的 @kiriyama-agent/plugin-tool 插件列表（id + guid，缺失时 Toast 提醒） */
   dependencies: z.array(pluginDependencySchema).default([]),
   /** 申请的受控 IPC / Node 原生能力白名单（缺省为空数组，零特权） */
   permissions: z.array(remoteAppPermissionSchema).default([]),

@@ -1,3 +1,4 @@
+import type { AnyDefinedUiExtension, DefinedToolPlugin } from '@kiriyama-agent/plugin-tool'
 import {
   createStaticToolProvider,
   type AgentTool,
@@ -6,6 +7,8 @@ import {
   type ToolPlatform,
 } from './contract'
 import { toolRegistry, type ToolRegistry } from './registry'
+import { adaptSdkPluginToToolProvider, adaptSdkPluginToUiProvider } from './sdkAdapter'
+import { pluginUiRegistry, type PluginUiRegistry } from './uiRegistry'
 
 interface InstalledPluginToolEntry {
   name: string
@@ -14,6 +17,15 @@ interface InstalledPluginToolEntry {
   platforms?: readonly ToolPlatform[]
   appIds?: readonly ToolAppScope[]
   parameters: Record<string, unknown>
+}
+
+interface InstalledPluginUiExtensionEntry {
+  id: string
+  slot: string
+  file?: string
+  platforms?: readonly ToolPlatform[]
+  appIds?: readonly ToolAppScope[]
+  order?: number
 }
 
 interface InstalledPluginDependency {
@@ -37,6 +49,7 @@ interface InstalledPluginRecord {
     appIds?: readonly ToolAppScope[]
     dependencies?: readonly InstalledPluginDependency[]
     tools: InstalledPluginToolEntry[]
+    uiExtensions?: InstalledPluginUiExtensionEntry[]
   }
 }
 
@@ -51,13 +64,59 @@ interface DesktopPluginsBridgeLike {
   readScript?(pluginId: string, relativePath: string): Promise<string | null>
 }
 
-const PROVIDER_PREFIX = 'installed-plugin:'
-const activeProviderIds = new Set<string>()
-let hostPluginExecutor: DesktopPluginsBridgeLike['invokeTool'] | undefined
+interface LoadedBrowserModule {
+  tools?: Array<{
+    name: string
+    description: string
+    jsonSchema: Record<string, unknown>
+    platforms?: readonly ToolPlatform[]
+    appIds?: readonly ToolAppScope[]
+    invoke(args: Record<string, unknown>, context: Record<string, unknown>): Promise<AgentToolOutcome>
+  }>
+  uiExtensions?: AnyDefinedUiExtension[]
+}
 
-/** 由宿主应用在启动认领特权桥后注入一次，避免在 window.agentBridge 上裸露 invokeTool */
+export interface WebSdkPluginSavedState {
+  installed?: boolean
+  enabled?: boolean
+  config?: Record<string, string | number | boolean>
+}
+
+const PROVIDER_PREFIX = 'installed-plugin:'
+const activeToolProviderIds = new Set<string>()
+const activeUiProviderIds = new Set<string>()
+const builtinWebPlugins = new Map<string, DefinedToolPlugin>()
+let webPluginStateReader: (() => Record<string, WebSdkPluginSavedState>) | undefined
+let hostPluginExecutor: DesktopPluginsBridgeLike['invokeTool'] | undefined
+const WORKSPACE_DIR_KEY = Symbol.for('@agent/tools/active-workspace-dir')
+
+export function setActiveWorkspaceDir(dir: string | undefined): void {
+  ;(globalThis as Record<PropertyKey, unknown>)[WORKSPACE_DIR_KEY] = dir?.trim() || undefined
+}
+
+export function getActiveWorkspaceDir(): string | undefined {
+  const val = (globalThis as Record<PropertyKey, unknown>)[WORKSPACE_DIR_KEY]
+  return typeof val === 'string' && val.length > 0 ? val : undefined
+}
+
 export function bindHostPluginExecutor(executor: DesktopPluginsBridgeLike['invokeTool']): void {
   hostPluginExecutor = executor
+}
+
+/**
+ * 注册纯 Web（浏览器）模式下随应用提供的 SDK 插件目录，使其在无 Electron 主进程时也能统一走
+ * `syncInstalledPluginsToRegistry()` 完成工具与 UI 插槽装载，并响应启用/禁用与参数配置。
+ */
+export function registerWebSdkPlugins(
+  plugins: readonly DefinedToolPlugin[],
+  readStates?: () => Record<string, WebSdkPluginSavedState>
+): void {
+  for (const plugin of plugins) {
+    builtinWebPlugins.set(plugin.manifest.id, plugin)
+  }
+  if (readStates) {
+    webPluginStateReader = readStates
+  }
 }
 
 function getPluginsBridge(): DesktopPluginsBridgeLike | null {
@@ -67,76 +126,169 @@ function getPluginsBridge(): DesktopPluginsBridgeLike | null {
   return bridge ?? null
 }
 
-async function loadBrowserPluginTools(
-  plugin: InstalledPluginRecord,
+async function importPluginBrowserScript(
+  pluginId: string,
+  entryFile: string,
   bridge: DesktopPluginsBridgeLike
-): Promise<AgentTool[]> {
-  if (!bridge.readScript) return []
-  const entryFile = plugin.manifest.tools.find((t) => t.file)?.file ?? 'index.js'
-  const source = await bridge.readScript(plugin.id, entryFile)
-  if (!source) return []
+): Promise<LoadedBrowserModule | null> {
+  if (!bridge.readScript) return null
+  const source = await bridge.readScript(pluginId, entryFile)
+  if (!source) return null
 
   const blob = new Blob([source], { type: 'text/javascript' })
   const url = URL.createObjectURL(blob)
   try {
     const mod = (await import(/* @vite-ignore */ url)) as Record<string, unknown>
-    const exported = (mod.default ?? mod) as {
-      tools?: Array<{
-        name: string
-        description: string
-        jsonSchema: Record<string, unknown>
-        platforms?: readonly ToolPlatform[]
-        appIds?: readonly ToolAppScope[]
-        invoke(args: Record<string, unknown>, context: Record<string, unknown>): Promise<AgentToolOutcome>
-      }>
-    }
-    if (!Array.isArray(exported.tools)) return []
-
-    const manifestByName = new Map(plugin.manifest.tools.map((entry) => [entry.name, entry]))
-    return exported.tools.map((tool) => {
-      const entry = manifestByName.get(tool.name)
-      return {
-        definition: {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.jsonSchema,
-        },
-        platforms: tool.platforms ?? entry?.platforms,
-        appIds: tool.appIds ?? entry?.appIds,
-        async execute(args) {
-          return tool.invoke(args, {
-            config: plugin.config,
-            signal: AbortSignal.timeout(60_000),
-            logger: {
-              debug: () => undefined,
-              info: () => undefined,
-              warn: (msg: string) => console.warn(`[plugin:${plugin.id}]`, msg),
-              error: (msg: string) => console.error(`[plugin:${plugin.id}]`, msg),
-            },
-          })
-        },
-      }
-    })
+    return (mod.default ?? mod) as LoadedBrowserModule
   } catch (error) {
-    console.warn(`[tools] 动态装载 browser 插件 "${plugin.id}" 失败:`, error)
-    return []
+    console.warn(`[tools] 动态装载插件脚本 "${pluginId}/${entryFile}" 失败:`, error)
+    return null
   } finally {
     URL.revokeObjectURL(url)
   }
 }
 
+function buildBrowserTools(
+  plugin: InstalledPluginRecord,
+  exported: LoadedBrowserModule
+): AgentTool[] {
+  if (!Array.isArray(exported.tools)) return []
+  const manifestByName = new Map(plugin.manifest.tools.map((entry) => [entry.name, entry]))
+
+  return exported.tools.map((tool) => {
+    const entry = manifestByName.get(tool.name)
+    return {
+      definition: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.jsonSchema,
+      },
+      platforms: tool.platforms ?? entry?.platforms,
+      appIds: tool.appIds ?? entry?.appIds,
+      async execute(args) {
+        return tool.invoke(args, {
+          config: plugin.config,
+          workspaceDir: getActiveWorkspaceDir(),
+          getRootElement: () => (typeof document !== 'undefined' ? document.documentElement : null),
+          signal: AbortSignal.timeout(60_000),
+          logger: {
+            debug: () => undefined,
+            info: () => undefined,
+            warn: (msg: string) => console.warn(`[plugin:${plugin.id}]`, msg),
+            error: (msg: string) => console.error(`[plugin:${plugin.id}]`, msg),
+          },
+        })
+      },
+    }
+  })
+}
+
+function buildUiExtensions(
+  plugin: InstalledPluginRecord,
+  exported: LoadedBrowserModule
+): AnyDefinedUiExtension[] {
+  if (!Array.isArray(exported.uiExtensions)) return []
+  const manifestById = new Map((plugin.manifest.uiExtensions ?? []).map((entry) => [entry.id, entry]))
+
+  return exported.uiExtensions.map((ext) => {
+    const entry = manifestById.get(ext.id)
+    return {
+      id: ext.id,
+      slot: ext.slot,
+      platforms: ext.platforms ?? entry?.platforms,
+      appIds: ext.appIds ?? entry?.appIds,
+      order: typeof entry?.order === 'number' ? entry.order : ext.order,
+      component: ext.component,
+    }
+  })
+}
+
+function syncWebSdkPlugins(registry: ToolRegistry, uiRegistry: PluginUiRegistry): number {
+  const states = webPluginStateReader?.() ?? {}
+  const activeProviders = new Set<string>()
+  let count = 0
+
+  for (const [pluginId, plugin] of builtinWebPlugins) {
+    const saved = states[pluginId]
+    const installed = saved?.installed ?? true
+    const enabled = installed && (saved?.enabled ?? true)
+    const providerId = `${PROVIDER_PREFIX}${pluginId}`
+    if (!enabled) continue
+
+    const mergedConfig: Record<string, string | number | boolean> = {}
+    for (const field of plugin.manifest.config) {
+      if (saved?.config && field.key in saved.config) {
+        mergedConfig[field.key] = saved.config[field.key]!
+      } else if (field.defaultValue !== undefined) {
+        mergedConfig[field.key] = field.defaultValue
+      }
+    }
+
+    if (plugin.tools.length > 0) {
+      const provider = adaptSdkPluginToToolProvider(plugin, {
+        providerId,
+        getConfig: () => mergedConfig,
+        workspaceDir: getActiveWorkspaceDir,
+        getRootElement: () => (typeof document !== 'undefined' ? document.documentElement : null),
+      })
+      const nonConflicting = provider
+        .getTools()
+        .filter((t) => !registry.get(t.definition.name) || registry.hasProvider(providerId))
+      if (nonConflicting.length > 0) {
+        registry.register(
+          createStaticToolProvider(providerId, nonConflicting, {
+            appIds: plugin.manifest.appIds,
+            platforms: plugin.manifest.platforms,
+          })
+        )
+        activeToolProviderIds.add(providerId)
+      }
+    }
+
+    if (plugin.uiExtensions.length > 0) {
+      uiRegistry.register(
+        adaptSdkPluginToUiProvider(plugin, {
+          providerId,
+          getConfig: () => mergedConfig,
+        })
+      )
+      activeUiProviderIds.add(providerId)
+    }
+
+    activeProviders.add(providerId)
+    count += 1
+  }
+
+  for (const id of Array.from(activeToolProviderIds)) {
+    if (!activeProviders.has(id)) {
+      registry.unregister(id)
+      activeToolProviderIds.delete(id)
+    }
+  }
+  for (const id of Array.from(activeUiProviderIds)) {
+    if (!activeProviders.has(id)) {
+      uiRegistry.unregister(id)
+      activeUiProviderIds.delete(id)
+    }
+  }
+
+  return count
+}
+
 /**
- * 动态装载所有已安装且启用的自有插件到全局单例 `toolRegistry`：
- * - `runtime: 'node'` 插件通过 `agentBridge.plugins.invokeTool` 在主进程真正执行 `tools/*.cjs`；
- * - `runtime: 'browser'` 插件在渲染进程动态装载执行；
- * - 严格继承插件级与单工具级的 `platforms`（desktop/browser）与 `appIds`（微前端客户端分流）；
- * - 卸载或禁用插件时立即注销对应 provider，实现热插拔扩展。
+ * 动态装载所有已安装且启用的统一插件到全局 `toolRegistry` 与 `pluginUiRegistry`：
+ * - `runtime: 'node'` 插件工具通过 `invokeTool` 在独立 `utilityProcess` 中执行；若随附 `uiExtensions` 则动态装载 `ui/index.js`；
+ * - `runtime: 'browser'` 插件在渲染进程一次装载同时提供 `tools` 与 `uiExtensions`；
+ * - 卸载或禁用插件时立即同步注销工具与 UI 扩展组件。
  */
 export async function syncInstalledPluginsToRegistry(
-  registry: ToolRegistry = toolRegistry
+  registry: ToolRegistry = toolRegistry,
+  uiRegistry: PluginUiRegistry = pluginUiRegistry
 ): Promise<number> {
   const bridge = getPluginsBridge()
-  if (!bridge) return 0
+  if (!bridge) {
+    return syncWebSdkPlugins(registry, uiRegistry)
+  }
 
   let installed: InstalledPluginRecord[]
   try {
@@ -145,8 +297,11 @@ export async function syncInstalledPluginsToRegistry(
     return 0
   }
 
-  const nextProviderIds = new Set<string>()
-  const enabledPlugins = installed.filter((plugin) => plugin.enabled && plugin.manifest.tools.length > 0)
+  const enabledPlugins = installed.filter(
+    (plugin) =>
+      plugin.enabled &&
+      (plugin.manifest.tools.length > 0 || (plugin.manifest.uiExtensions?.length ?? 0) > 0)
+  )
   const enabledById = new Map(enabledPlugins.map((plugin) => [plugin.id, plugin]))
 
   const satisfiedPlugins = enabledPlugins.filter((plugin) => {
@@ -169,12 +324,20 @@ export async function syncInstalledPluginsToRegistry(
     return true
   })
 
-  // 先清理已卸载、已禁用或前置依赖不满足的旧插件 provider
-  for (const existingId of activeProviderIds) {
-    const stillActive = satisfiedPlugins.some((plugin) => `${PROVIDER_PREFIX}${plugin.id}` === existingId)
-    if (!stillActive) {
+  const satisfiedProviderIds = new Set(
+    satisfiedPlugins.map((plugin) => `${PROVIDER_PREFIX}${plugin.id}`)
+  )
+
+  for (const existingId of Array.from(activeToolProviderIds)) {
+    if (!satisfiedProviderIds.has(existingId)) {
       registry.unregister(existingId)
-      activeProviderIds.delete(existingId)
+      activeToolProviderIds.delete(existingId)
+    }
+  }
+  for (const existingId of Array.from(activeUiProviderIds)) {
+    if (!satisfiedProviderIds.has(existingId)) {
+      uiRegistry.unregister(existingId)
+      activeUiProviderIds.delete(existingId)
     }
   }
 
@@ -182,43 +345,81 @@ export async function syncInstalledPluginsToRegistry(
 
   for (const plugin of satisfiedPlugins) {
     const providerId = `${PROVIDER_PREFIX}${plugin.id}`
-
     let tools: AgentTool[] = []
+    let uiExtensions: AnyDefinedUiExtension[] = []
     const invoke = hostPluginExecutor ?? bridge.invokeTool
-    if (plugin.manifest.runtime === 'node' && invoke) {
-      tools = plugin.manifest.tools.map((entry) => ({
-        definition: {
-          name: entry.name,
-          description: entry.description,
-          parameters: entry.parameters,
-        },
-        platforms: entry.platforms,
-        appIds: entry.appIds,
-        execute: (args) => invoke(plugin.id, entry.name, args),
-      }))
-    } else if (plugin.manifest.runtime === 'browser') {
-      // 顺序装载避免并发 Blob URL 竞争
+
+    if (plugin.manifest.runtime === 'node') {
+      if (invoke && plugin.manifest.tools.length > 0) {
+        tools = plugin.manifest.tools.map((entry) => ({
+          definition: {
+            name: entry.name,
+            description: entry.description,
+            parameters: entry.parameters,
+          },
+          platforms: entry.platforms,
+          appIds: entry.appIds,
+          execute: (args) => invoke(plugin.id, entry.name, args, getActiveWorkspaceDir()),
+        }))
+      }
+      if ((plugin.manifest.uiExtensions?.length ?? 0) > 0) {
+        const uiEntryFile =
+          plugin.manifest.uiExtensions?.find((u) => u.file)?.file ?? 'ui/index.js'
+        // eslint-disable-next-line no-await-in-loop
+        const loadedUi = await importPluginBrowserScript(plugin.id, uiEntryFile, bridge)
+        if (loadedUi) {
+          uiExtensions = buildUiExtensions(plugin, loadedUi)
+        }
+      }
+    } else {
+      const entryFile =
+        plugin.manifest.tools.find((t) => t.file)?.file ??
+        plugin.manifest.uiExtensions?.find((u) => u.file)?.file ??
+        'index.js'
       // eslint-disable-next-line no-await-in-loop
-      tools = await loadBrowserPluginTools(plugin, bridge)
+      const loaded = await importPluginBrowserScript(plugin.id, entryFile, bridge)
+      if (loaded) {
+        tools = buildBrowserTools(plugin, loaded)
+        uiExtensions = buildUiExtensions(plugin, loaded)
+      }
     }
 
-    // 过滤掉与内置 provider 同名的工具（例如内置已加载的 openpencil / snapdom），避免冲突抛错
     const filteredTools = tools.filter((tool) => {
       const existing = registry.get(tool.definition.name)
       return !existing || registry.hasProvider(providerId)
     })
 
-    if (filteredTools.length === 0) continue
+    if (filteredTools.length > 0) {
+      registry.register(
+        createStaticToolProvider(providerId, filteredTools, {
+          appIds: plugin.manifest.appIds,
+          platforms: plugin.manifest.platforms,
+        })
+      )
+      activeToolProviderIds.add(providerId)
+    } else if (activeToolProviderIds.has(providerId)) {
+      registry.unregister(providerId)
+      activeToolProviderIds.delete(providerId)
+    }
 
-    registry.register(
-      createStaticToolProvider(providerId, filteredTools, {
+    if (uiExtensions.length > 0) {
+      uiRegistry.register({
+        id: providerId,
+        pluginId: plugin.id,
         appIds: plugin.manifest.appIds,
         platforms: plugin.manifest.platforms,
+        getConfig: () => plugin.config,
+        extensions: uiExtensions,
       })
-    )
-    activeProviderIds.add(providerId)
-    nextProviderIds.add(providerId)
-    registeredCount += 1
+      activeUiProviderIds.add(providerId)
+    } else if (activeUiProviderIds.has(providerId)) {
+      uiRegistry.unregister(providerId)
+      activeUiProviderIds.delete(providerId)
+    }
+
+    if (filteredTools.length > 0 || uiExtensions.length > 0) {
+      registeredCount += 1
+    }
   }
 
   return registeredCount

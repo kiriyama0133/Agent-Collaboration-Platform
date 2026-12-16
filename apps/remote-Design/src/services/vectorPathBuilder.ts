@@ -186,6 +186,7 @@ export function updateVectorNodePathData(
   pathData: string,
   options: VectorPathOptions
 ): void {
+  const existing = editor.getNode(nodeId)
   const svgMarkup = buildSvgMarkup(pathData, width, height, options)
   const fallbackColor = normalizePaintHex(options.fill) ?? normalizePaintHex(options.stroke) ?? '#111111'
   const vectorized = svgToVectorPaths(
@@ -203,12 +204,14 @@ export function updateVectorNodePathData(
 
   const vec = vectorized.paths[0]
   const explicit = buildExplicitPaints(options)
+  const rawSvg = pathData.trim().startsWith('<svg')
+  // PATCH 语义：纯 path d 更新且未显式传 fill/stroke 时，保留节点原有着色，防止意外重置颜色
   editor.updateNode(nodeId, {
     vectorNetwork: vec.vectorNetwork,
     fillGeometry: [],
     strokeGeometry: [],
-    fills: explicit.fills ?? vec.fills,
-    strokes: explicit.strokes ?? vec.strokes,
+    fills: explicit.fills ?? (rawSvg ? vec.fills : (existing?.fills ?? vec.fills)),
+    strokes: explicit.strokes ?? (rawSvg ? vec.strokes : (existing?.strokes ?? vec.strokes)),
     strokeCap: 'ROUND',
     strokeJoin: 'ROUND',
   })

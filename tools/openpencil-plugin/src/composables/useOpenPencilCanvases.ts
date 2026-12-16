@@ -8,8 +8,7 @@ export interface StoredCanvasManifest {
 export function readWebCanvasManifest(): StoredCanvasManifest | null {
   try {
     const raw = localStorage.getItem(DESIGN_STORAGE_KEY)
-    if (!raw) return null
-    return JSON.parse(raw) as StoredCanvasManifest
+    return raw ? (JSON.parse(raw) as StoredCanvasManifest) : null
   } catch {
     return null
   }

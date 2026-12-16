@@ -12,14 +12,14 @@
     "lint": "oxlint -c ../../.oxlintrc.json --deny-warnings src"
   },
   "dependencies": {
-    "@agent/api-client": "workspace:*",
     "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
+    "@agent/fs": "workspace:*",
     "@agent/locales": "workspace:*",
     "@agent/platform": "workspace:*",
     "@agent/tool-snapdom": "workspace:*",
     "@agent/tools": "workspace:*",
-    "@kiriyama-agent/tool-sdk": "workspace:*",
+    "@kiriyama-agent/plugin-tool": "workspace:*",
     "lucide-vue-next": "^0.475.0",
     "pinia": "^3.0.1",
     "vue": "^3.5.13",

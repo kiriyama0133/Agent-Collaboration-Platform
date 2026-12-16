@@ -1,5 +1,5 @@
 import { inject, provide, ref, type Component, type InjectionKey, type Ref } from 'vue'
-import type { ToolExecutionResult } from '@kiriyama-agent/tool-sdk'
+import type { ToolExecutionResult } from '@kiriyama-agent/plugin-tool'
 import {
   createUnavailableMafBridge,
   createUnavailableStoreBridge,

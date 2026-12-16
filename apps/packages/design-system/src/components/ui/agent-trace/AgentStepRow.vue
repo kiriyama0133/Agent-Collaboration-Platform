@@ -14,7 +14,11 @@ const props = defineProps<{ step: AgentStep; theme?: 'light' | 'dark' }>()
 
 const { t } = useI18n()
 
+const PREVIEW_CHAR_LIMIT = 480
+
 const expanded = ref(false)
+const argsExpanded = ref(false)
+const resultExpanded = ref(false)
 // 工具改了文件时 diff 默认摊开：这是用户点开 trace 最想看的那一块
 const diffOpen = ref(true)
 
@@ -31,7 +35,7 @@ const change = computed(() => props.step.change)
 const fileName = computed(() => change.value?.path.slice(change.value.path.lastIndexOf('/') + 1) ?? '')
 const stat = computed(() => (change.value ? countLineChanges(change.value.before, change.value.after) : undefined))
 
-const argsText = computed(() => {
+const fullArgsText = computed(() => {
   if (props.step.args == null) return ''
   const args = props.step.args as Record<string, unknown>
   if (!change.value) return JSON.stringify(args, null, 2)
@@ -42,6 +46,19 @@ const argsText = computed(() => {
   delete rest.old_string
   delete rest.new_string
   return Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : ''
+})
+
+const argsOverflow = computed(() => fullArgsText.value.length > PREVIEW_CHAR_LIMIT)
+const argsText = computed(() =>
+  argsOverflow.value && !argsExpanded.value
+    ? `${fullArgsText.value.slice(0, PREVIEW_CHAR_LIMIT)}…`
+    : fullArgsText.value
+)
+
+const resultOverflow = computed(() => (props.step.result?.length ?? 0) > PREVIEW_CHAR_LIMIT)
+const resultText = computed(() => {
+  const raw = props.step.result ?? ''
+  return resultOverflow.value && !resultExpanded.value ? `${raw.slice(0, PREVIEW_CHAR_LIMIT)}…` : raw
 })
 
 // 推理文本可能很长，超过三行才折叠
@@ -88,8 +105,16 @@ const dotClass = computed(() => {
     </p>
 
     <template v-if="argsText">
-      <div class="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
-        {{ t('chat.trace.args') }}
+      <div class="mt-1 flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-muted-foreground/70">
+        <span>{{ t('chat.trace.args') }}</span>
+        <button
+          v-if="argsOverflow"
+          type="button"
+          class="cursor-pointer normal-case text-primary hover:underline"
+          @click="argsExpanded = !argsExpanded"
+        >
+          {{ argsExpanded ? '收起' : `展开 (${fullArgsText.length})` }}
+        </button>
       </div>
       <pre
         class="mt-0.5 max-h-24 overflow-auto rounded-md bg-background/80 p-2 font-mono text-[11px] leading-relaxed text-foreground/80"
@@ -130,24 +155,34 @@ const dotClass = computed(() => {
       <div class="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
         {{ t('chat.trace.image') }}
       </div>
-      <!-- 截图是模型看到的东西，回看时也要能看见，否则只有一句"已截图" -->
+      <!-- 截图是模型看到的东西，回看时也要能看见；懒加载+异步解码防止多步截图同时驻留未压缩位图 -->
       <img
         v-for="image in step.images"
         :key="image.name"
         :src="image.dataUrl"
         :alt="image.name"
+        loading="lazy"
+        decoding="async"
         class="mt-1 max-h-48 w-auto rounded-md border border-border"
         data-snapshot-ignore
       />
     </template>
 
     <template v-if="step.result">
-      <div class="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
-        {{ t('chat.trace.result') }}
+      <div class="mt-1 flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-muted-foreground/70">
+        <span>{{ t('chat.trace.result') }}</span>
+        <button
+          v-if="resultOverflow"
+          type="button"
+          class="cursor-pointer normal-case text-primary hover:underline"
+          @click="resultExpanded = !resultExpanded"
+        >
+          {{ resultExpanded ? '收起' : `展开 (${step.result.length})` }}
+        </button>
       </div>
       <pre
         class="mt-0.5 max-h-24 overflow-auto rounded-md bg-background/80 p-2 font-mono text-[11px] leading-relaxed text-foreground/80"
-      >{{ step.result }}</pre>
+      >{{ resultText }}</pre>
     </template>
   </li>
 </template>

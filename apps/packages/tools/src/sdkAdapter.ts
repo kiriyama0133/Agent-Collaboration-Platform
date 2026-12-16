@@ -2,7 +2,7 @@ import {
   createStderrLogger,
   type DefinedToolPlugin,
   type ToolContext,
-} from '@kiriyama-agent/tool-sdk'
+} from '@kiriyama-agent/plugin-tool'
 import {
   createStaticToolProvider,
   type AgentTool,
@@ -10,6 +10,8 @@ import {
   type ToolPlatform,
   type ToolProvider,
 } from './contract'
+import { toolRegistry, type ToolRegistry } from './registry'
+import { pluginUiRegistry, type PluginUiProvider, type PluginUiRegistry } from './uiRegistry'
 
 export interface AdaptSdkPluginOptions<TConfig extends Record<string, unknown> = Record<string, unknown>> {
   /** 覆盖默认 provider id（默认使用 plugin.manifest.id） */
@@ -24,7 +26,7 @@ export interface AdaptSdkPluginOptions<TConfig extends Record<string, unknown> =
 }
 
 /**
- * 将基于 `@kiriyama-agent/tool-sdk` 编写的标准插件适配为 `@agent/tools` 的 `ToolProvider`，
+ * 将基于 `@kiriyama-agent/plugin-tool` 编写的标准插件适配为 `@agent/tools` 的 `ToolProvider`，
  * 完整继承插件级与单工具级的 `platforms`（desktop/browser）与 `appIds`（微前端分流）契约。
  */
 export function adaptSdkPluginToToolProvider<
@@ -67,4 +69,49 @@ export function adaptSdkPluginToToolProvider<
     appIds: options.appIds ?? plugin.manifest.appIds,
     platforms: options.platforms ?? plugin.manifest.platforms,
   })
+}
+
+export function adaptSdkPluginToUiProvider<
+  TConfig extends Record<string, unknown> = Record<string, unknown>,
+>(
+  plugin: DefinedToolPlugin<TConfig>,
+  options: AdaptSdkPluginOptions<TConfig> = {}
+): PluginUiProvider {
+  const providerId = options.providerId ?? plugin.manifest.id
+  return {
+    id: providerId,
+    pluginId: plugin.manifest.id,
+    appIds: options.appIds ?? plugin.manifest.appIds,
+    platforms: options.platforms ?? plugin.manifest.platforms,
+    getConfig: () => ((options.getConfig?.() ?? {}) as Record<string, unknown>),
+    extensions: plugin.uiExtensions,
+  }
+}
+
+/**
+ * 一次性将统一插件的 `tools` 与 `uiExtensions` 同时注册到全局 `toolRegistry` 和 `pluginUiRegistry`。
+ */
+export function registerSdkPlugin<
+  TConfig extends Record<string, unknown> = Record<string, unknown>,
+>(
+  plugin: DefinedToolPlugin<TConfig>,
+  options: AdaptSdkPluginOptions<TConfig> & {
+    tools?: ToolRegistry
+    ui?: PluginUiRegistry
+  } = {}
+): () => void {
+  const targetTools = options.tools ?? toolRegistry
+  const targetUi = options.ui ?? pluginUiRegistry
+  const cleanups: Array<() => void> = []
+
+  if (plugin.tools.length > 0) {
+    cleanups.push(targetTools.register(adaptSdkPluginToToolProvider(plugin, options)))
+  }
+  if (plugin.uiExtensions.length > 0) {
+    cleanups.push(targetUi.register(adaptSdkPluginToUiProvider(plugin, options)))
+  }
+
+  return () => {
+    for (const cleanup of cleanups) cleanup()
+  }
 }

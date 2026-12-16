@@ -59,6 +59,14 @@ export interface InstalledToolPluginDto {
       content?: string
       mode: 'on-demand' | 'always'
     }>
+    uiExtensions?: Array<{
+      id: string
+      slot: string
+      file?: string
+      platforms?: Array<'desktop' | 'browser'>
+      appIds?: string[]
+      order?: number
+    }>
   }
   installDir: string
   enabled: boolean

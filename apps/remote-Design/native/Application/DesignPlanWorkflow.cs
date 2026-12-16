@@ -153,8 +153,10 @@ internal static class DesignPlanWorkflow
     internal static bool IsReadOnlyDesignTool(string name)
     {
         var lower = name.ToLowerInvariant();
-        return !(lower.Contains("create") || lower.Contains("update") || lower.Contains("delete")
-            || lower.Contains("remove") || lower.Contains("add_page") || lower.Contains("rename")
+        return !(lower.Contains("create") || lower.Contains("update") || lower.Contains("upsert")
+            || lower.Contains("delete") || lower.Contains("remove") || lower.Contains("reparent")
+            || lower.Contains("duplicate") || lower.Contains("arrange") || lower.Contains("instantiate")
+            || lower.Contains("switch_page") || lower.Contains("add_page") || lower.Contains("rename")
             || lower.Contains("draw") || lower.Contains("batch") || lower.Contains("write"));
     }
 

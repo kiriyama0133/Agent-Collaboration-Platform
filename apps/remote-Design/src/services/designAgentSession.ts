@@ -4,6 +4,7 @@ import {
   hasDesktopBridge,
   type AgentLimits,
   type AppSettings,
+  type PluginsBridge,
 } from '@agent/platform'
 import {
   isMafError,
@@ -15,21 +16,55 @@ import {
   type MafPlanDecisionInput,
   type MafPlanProposalDto,
 } from '@kiriyama-agent/remote-sdk'
-import { MICRO_APP_IDS, toOutcome, toolRegistry, type AgentImage } from '@agent/tools'
-import openPencilDesignSkill from '../../../../tools/openpencil-plugin/skills/openpencil-design/SKILL.md?raw'
-import { resetStyleGuideSession, setStyleGuideSession } from './designStyleGuides'
+import {
+  MICRO_APP_IDS,
+  syncInstalledPluginsToRegistry,
+  toOutcome,
+  toolRegistry,
+  type AgentImage,
+} from '@agent/tools'
 import { formatMentionsContextBlock, type MentionedLayerRef } from './designMentions'
-import { ensureOpenPencilToolsRegistered } from './designTools'
 import { getMafClient } from './mafRuntime'
+
+const OPENPENCIL_PLUGIN_ID = 'com.kiriyama.openpencil-studio'
+const OPENPENCIL_SKILL_NAME = 'openpencil-design'
+const STYLE_SESSION_KEY = Symbol.for('@agent/openpencil/style-session')
+
+export function setDesignStyleSession(sessionKey: string): void {
+  ;(globalThis as Record<PropertyKey, unknown>)[STYLE_SESSION_KEY] = sessionKey || 'default'
+}
+
+let activeCanvasIdForSync: string | null = null
+
+toolRegistry.onChange(() => {
+  if (!activeCanvasIdForSync) return
+  const client = getMafClient()
+  if (!client.bridge.isAvailable) return
+  void client
+    .registerClientTools(
+      designAgentIdOf(activeCanvasIdForSync),
+      toolRegistry.getDefinitions(MICRO_APP_IDS.design)
+    )
+    .catch(() => undefined)
+})
 
 async function resolveDesignLimits(): Promise<AgentLimits> {
   const settingsBridge = hasDesktopBridge()
-    ? (window as { agentBridge?: { settings?: { get(): Promise<AppSettings> } } }).agentBridge?.settings
+    ? (window as { agentBridge?: { settings?: { get(): Promise<AppSettings> } } }).agentBridge
+        ?.settings
     : undefined
   if (!settingsBridge) return DEFAULT_AGENT_LIMITS
 
   const current = await settingsBridge.get().catch(() => undefined)
   return current ? clampAgentLimits(current.design) : DEFAULT_AGENT_LIMITS
+}
+
+async function readInstalledOpenPencilSkill(): Promise<string | null> {
+  if (!hasDesktopBridge()) return null
+  const pluginsBridge = (window as { agentBridge?: { plugins?: PluginsBridge } }).agentBridge
+    ?.plugins
+  if (!pluginsBridge?.readSkill) return null
+  return pluginsBridge.readSkill(OPENPENCIL_PLUGIN_ID, OPENPENCIL_SKILL_NAME).catch(() => null)
 }
 
 export function describeDesignAgentError(error: unknown): string {
@@ -58,11 +93,13 @@ export function designAgentIdOf(canvasId: string): string {
 }
 
 async function syncCanvasTools(canvasId: string): Promise<void> {
-  ensureOpenPencilToolsRegistered()
+  activeCanvasIdForSync = canvasId
+  if (toolRegistry.getDefinitions(MICRO_APP_IDS.design).length === 0) {
+    await syncInstalledPluginsToRegistry()
+  }
   const client = getMafClient()
   if (!client.bridge.isAvailable) return
 
-  // 仅上报声明允许注入到 remote-design 的工具，避免跨微应用泄漏工具集
   await client.registerClientTools(
     designAgentIdOf(canvasId),
     toolRegistry.getDefinitions(MICRO_APP_IDS.design)
@@ -99,18 +136,18 @@ export async function runDesignAgentTurn(
   if (signal?.aborted) return conversationId ?? ''
 
   const isFirstTurn = !conversationId
-  const titleSeed =
-    prompt.trim() || (mentions[0] ? `@${mentions[0].name}` : '') || canvasName
+  const titleSeed = prompt.trim() || (mentions[0] ? `@${mentions[0].name}` : '') || canvasName
   const activeConversationId =
-    conversationId ??
-    (await client.createConversation(titleSeed.slice(0, 30), agentId)).id
+    conversationId ?? (await client.createConversation(titleSeed.slice(0, 30), agentId)).id
   if (signal?.aborted) return activeConversationId
 
-  setStyleGuideSession(activeConversationId)
-  if (isFirstTurn) resetStyleGuideSession(activeConversationId)
+  ;(globalThis as Record<PropertyKey, unknown>)[STYLE_SESSION_KEY] = activeConversationId
 
   const mentionsContext = formatMentionsContextBlock(mentions)
-  const skillContext = isFirstTurn ? `\n\n<design_skill>\n${openPencilDesignSkill.trim()}\n</design_skill>` : ''
+  const installedSkill = isFirstTurn ? await readInstalledOpenPencilSkill() : null
+  const skillContext = installedSkill
+    ? `\n\n<design_skill>\n${installedSkill.trim()}\n</design_skill>`
+    : ''
   const enrichedPrompt = `${prompt.trim()}\n\n[当前 OpenPencil 画布：${canvasName} (${canvasId})，开始绘制前请先按需调用 pencil_get_style_guide 读取对应风格规范]${mentionsContext}${skillContext}`
 
   const limits = await resolveDesignLimits()
@@ -157,7 +194,6 @@ function handleEvent(
       handlers.delta(event.content ?? '')
       return
     case 'tool_call': {
-      // 并行执行画布工具并并行回传结果
       const task = executeToolCall(event, handlers, signal).finally(() => {
         inflightTools.delete(task)
       })
@@ -189,25 +225,26 @@ async function executeToolCall(
   const name = event.toolName ?? ''
   const args = (event.args ?? {}) as Record<string, unknown>
 
+  const tool = toolRegistry.get(name, MICRO_APP_IDS.design)
+  // C# 原生内置工具与 Native MCP 工具在原生层执行并自行推送 tool_result，前端仅登记步骤
+  if (!tool) {
+    handlers.toolStart(callId, name, args)
+    return
+  }
+
   handlers.toolStart(callId, name, args)
 
-  const tool = toolRegistry.get(name, MICRO_APP_IDS.design)
   let content: string
   let images: AgentImage[] | undefined
   let failed = false
 
-  if (!tool) {
-    content = `本端未注册工具：${name}`
+  try {
+    const outcome = toOutcome(await tool.execute(args))
+    content = outcome.content
+    images = outcome.images
+  } catch (error) {
+    content = error instanceof Error ? error.message : String(error)
     failed = true
-  } else {
-    try {
-      const outcome = toOutcome(await tool.execute(args))
-      content = outcome.content
-      images = outcome.images
-    } catch (error) {
-      content = error instanceof Error ? error.message : String(error)
-      failed = true
-    }
   }
 
   handlers.toolResult(callId, content, failed, images)

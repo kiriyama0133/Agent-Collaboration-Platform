@@ -15,7 +15,9 @@ import {
   type FileTreeNode,
   type SplitterPanel,
 } from '@agent/design-system'
+import { activateProject } from '@agent/fs'
 import { detectRuntime } from '@agent/platform'
+import { setActiveWorkspaceDir } from '@agent/tools'
 import {
   CircleAlert,
   ClipboardPaste,
@@ -35,6 +37,7 @@ import {
 } from 'lucide-vue-next'
 import { useAgentWorkspace } from '../composables/useAgentWorkspace'
 import { useWorkspaceExport } from '../composables/useWorkspaceExport'
+import { registerProjectIdFallback, setProject } from '../services/agentSession'
 import { bindMafRuntime } from '../services/mafRuntime'
 import { useAgentChatStore } from '../stores/agentChatStore'
 import { useAgentProjectStore } from '../stores/agentProjectStore'
@@ -84,6 +87,7 @@ const { theme } = storeToRefs(globalStore)
 const projectStore = useAgentProjectStore()
 const chatStore = useAgentChatStore()
 const { hasProject, current: currentProject } = storeToRefs(projectStore)
+registerProjectIdFallback(() => projectStore.currentId)
 
 /** 导出能力由平台给出，不靠「是不是浏览器」的猜测；桌面端文件本来就在磁盘上，没有导出 */
 const runtime = detectRuntime()
@@ -367,6 +371,12 @@ watch(
   () => projectStore.currentId,
   async (projectId) => {
     if (!projectId || projectId === loadedProjectId) return
+
+    // 确保热重载/重挂载时 @agent/fs、Node 插件工作区与新 bundle 的 agentSession 严格绑定到当前项目
+    activateProject(projectId)
+    setActiveWorkspaceDir(projectStore.projects.find((item) => item.id === projectId)?.path)
+    setProject(projectId)
+    projectStore.open(projectId)
 
     // 真正换项目才丢会话：只是组件重建时对话还得留着
     const switching = loadedProjectId !== undefined

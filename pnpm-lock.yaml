@@ -26,12 +26,12 @@ importers:
       '@electron-toolkit/utils':
         specifier: ^4.0.0
         version: 4.0.0(electron@44.12.0)
+      '@kiriyama-agent/plugin-tool':
+        specifier: workspace:*
+        version: link:../packages/plugin-tool
       '@kiriyama-agent/remote-sdk':
         specifier: workspace:*
         version: link:../packages/remote-sdk
-      '@kiriyama-agent/tool-sdk':
-        specifier: workspace:*
-        version: link:../packages/tool-sdk
       drizzle-orm:
         specifier: 1.0.0-rc.6
         version: 1.0.0-rc.6(@neondatabase/serverless@1.2.2)(valibot@1.6.0(typescript@5.9.3))(zod@4.6.7)
@@ -256,9 +256,9 @@ importers:
       '@cogineai/mafs-browser':
         specifier: 0.1.0-alpha.0
         version: 0.1.0-alpha.0(zod@4.6.7)
-      '@kiriyama-agent/tool-sdk':
+      '@kiriyama-agent/plugin-tool':
         specifier: workspace:*
-        version: link:../tool-sdk
+        version: link:../plugin-tool
     devDependencies:
       typescript:
         specifier: ~5.7.3
@@ -272,9 +272,9 @@ importers:
       '@agent/platform':
         specifier: workspace:*
         version: link:../platform
-      '@kiriyama-agent/tool-sdk':
+      '@kiriyama-agent/plugin-tool':
         specifier: workspace:*
-        version: link:../tool-sdk
+        version: link:../plugin-tool
     devDependencies:
       '@types/node':
         specifier: ^25.9.12
@@ -334,6 +334,28 @@ importers:
         specifier: ~5.7.3
         version: 5.7.3
 
+  apps/packages/plugin-tool:
+    dependencies:
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@agent/design-system':
+        specifier: workspace:*
+        version: link:../design-system
+      '@types/node':
+        specifier: ^25.9.12
+        version: 25.9.12
+      typescript:
+        specifier: ~5.7.3
+        version: 5.7.3
+      vue:
+        specifier: ^3.5.13
+        version: 3.5.46(typescript@5.7.3)
+
   apps/packages/remote-sdk:
     dependencies:
       '@agent/app-state':
@@ -345,9 +367,12 @@ importers:
       '@agent/platform':
         specifier: workspace:*
         version: link:../platform
-      '@kiriyama-agent/tool-sdk':
+      '@agent/tools':
         specifier: workspace:*
-        version: link:../tool-sdk
+        version: link:../tools
+      '@kiriyama-agent/plugin-tool':
+        specifier: workspace:*
+        version: link:../plugin-tool
       esbuild:
         specifier: ^0.25.12
         version: 0.25.12
@@ -383,24 +408,11 @@ importers:
         specifier: ^2.2.4
         version: 2.2.12(typescript@5.7.3)
 
-  apps/packages/tool-sdk:
-    dependencies:
-      esbuild:
-        specifier: ^0.25.12
-        version: 0.25.12
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      typescript:
-        specifier: ~5.7.3
-        version: 5.7.3
-
   apps/packages/tool-snapdom:
     dependencies:
-      '@kiriyama-agent/tool-sdk':
+      '@kiriyama-agent/plugin-tool':
         specifier: workspace:*
-        version: link:../tool-sdk
+        version: link:../plugin-tool
       '@zumer/snapdom':
         specifier: ^3.9.0
         version: 3.9.0
@@ -411,9 +423,9 @@ importers:
 
   apps/packages/tools:
     dependencies:
-      '@kiriyama-agent/tool-sdk':
+      '@kiriyama-agent/plugin-tool':
         specifier: workspace:*
-        version: link:../tool-sdk
+        version: link:../plugin-tool
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -424,9 +436,6 @@ importers:
 
   apps/remote-Agent:
     dependencies:
-      '@agent/api-client':
-        specifier: workspace:*
-        version: link:../packages/api-client
       '@agent/app-state':
         specifier: workspace:*
         version: link:../packages/app-state
@@ -442,12 +451,12 @@ importers:
       '@agent/platform':
         specifier: workspace:*
         version: link:../packages/platform
-      '@agent/tool-snapdom':
-        specifier: workspace:*
-        version: link:../packages/tool-snapdom
       '@agent/tools':
         specifier: workspace:*
         version: link:../packages/tools
+      '@kiriyama-agent/plugin-tool':
+        specifier: workspace:*
+        version: link:../packages/plugin-tool
       '@kiriyama-agent/remote-sdk':
         specifier: workspace:*
         version: link:../packages/remote-sdk
@@ -497,9 +506,6 @@ importers:
 
   apps/remote-Chat:
     dependencies:
-      '@agent/api-client':
-        specifier: workspace:*
-        version: link:../packages/api-client
       '@agent/app-state':
         specifier: workspace:*
         version: link:../packages/app-state
@@ -570,9 +576,6 @@ importers:
 
   apps/remote-Design:
     dependencies:
-      '@agent/api-client':
-        specifier: workspace:*
-        version: link:../packages/api-client
       '@agent/app-state':
         specifier: workspace:*
         version: link:../packages/app-state
@@ -594,9 +597,6 @@ importers:
       '@kiriyama-agent/remote-sdk':
         specifier: workspace:*
         version: link:../packages/remote-sdk
-      '@kiriyama-agent/tool-sdk':
-        specifier: workspace:*
-        version: link:../packages/tool-sdk
       '@open-pencil/canvaskit':
         specifier: ^0.17.0
         version: 0.17.0
@@ -643,15 +643,15 @@ importers:
 
   apps/remote-Tools:
     dependencies:
-      '@agent/api-client':
-        specifier: workspace:*
-        version: link:../packages/api-client
       '@agent/app-state':
         specifier: workspace:*
         version: link:../packages/app-state
       '@agent/design-system':
         specifier: workspace:*
         version: link:../packages/design-system
+      '@agent/fs':
+        specifier: workspace:*
+        version: link:../packages/fs
       '@agent/locales':
         specifier: workspace:*
         version: link:../packages/locales
@@ -664,9 +664,9 @@ importers:
       '@agent/tools':
         specifier: workspace:*
         version: link:../packages/tools
-      '@kiriyama-agent/tool-sdk':
+      '@kiriyama-agent/plugin-tool':
         specifier: workspace:*
-        version: link:../packages/tool-sdk
+        version: link:../packages/plugin-tool
       lucide-vue-next:
         specifier: ^0.475.0
         version: 0.475.0(vue@3.5.46(typescript@5.7.3))

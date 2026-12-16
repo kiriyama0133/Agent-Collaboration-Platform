@@ -1,7 +1,7 @@
 /**
  * 插件日志契约：
  * Node 插件严禁在 .cjs 中使用 console.log()（会污染 Stdio / IPC 数据流），
- * 所有日志必须通过 context.logger 输出（底层强制走 console.error 或写入日志文件）。
+ * 所有日志必须通过 context.logger 输出（底层强制走 console.error）。
  */
 export interface ToolLogger {
   debug(message: string, meta?: unknown): void

@@ -4,7 +4,7 @@ import {
   z,
   type DefinedToolPlugin,
   type ToolExecutionResult,
-} from '@kiriyama-agent/tool-sdk'
+} from '@kiriyama-agent/plugin-tool'
 import { isIgnoredName } from './ignore'
 import { createDirectory, readTextFile, removeEntry, writeTextFile } from './operations'
 import { normalizePath } from './paths'

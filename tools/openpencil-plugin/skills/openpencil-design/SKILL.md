@@ -1,4 +1,4 @@
-# OpenPencil Design Skill (Index + 3-Stage Workflow)
+# OpenPencil Design Skill (Index + Atomic Workflow)
 
 ## Mandatory Rule: Load Style On Demand First
 Before drawing any complete UI, call **`pencil_get_style_guide(styleKey)`** once for the matching style below (cached per session).
@@ -11,7 +11,12 @@ Before drawing any complete UI, call **`pencil_get_style_guide(styleKey)`** once
 | `wireframe-sketch` | Low-fidelity wireframes, flowcharts, system architecture diagrams |
 | `polish-antipatterns` | Optional refinement checklist during `design_refine` stage |
 
-## 3-Stage Workflow & Core Disciplines
-1. **`design_skeleton`**: Call `pencil_inspect_canvas`, `pencil_get_tokens`, and `pencil_get_style_guide(styleKey)`. Build outer/section Frames with Auto Layout (`layoutMode`, `itemSpacing`, `padding`).
-2. **`design_content`**: Use `pencil_measure_text` before sizing tight buttons/labels. Nest children with strict **`parentId`** (`coordinateSpace: "local"` default) and `$variableName` tokens. Inspect returned read-back receipts & `warnings[]` after every `pencil_upsert_nodes`.
-3. **`design_refine`**: Call **`pencil_check_layout(minSeverity: "warning")`** to fix real layout issues, then **`pencil_render_preview()`** (omit `nodeId` for full canvas, or pass a card `nodeId` to zoom in) to visually verify and refine.
+## High-Efficiency Tool Primitives
+- **Read without bloat**: Use **`pencil_query_nodes({ filter: { ancestorId, types, namePattern, textPattern }, fields })`** to query exact IDs/text/bounds instead of full-page dumps.
+- **Explicit Create vs PATCH**:
+  - **`pencil_create_nodes`**: Pass `tempId` on parent containers so children in the same batch can reference `parentId: tempId`; inspect returned `idMap` for real persisted IDs. Defaults to compact `responseMode: "summary"`. Pass `dryRun: true` to rehearse complex layouts before committing.
+  - **`pencil_update_nodes`**: True **PATCH** by real `id` — omit unchanged fields, pass `null` to clear optional properties (`fill`, `stroke`, `radius`, `lineHeight`, `layoutMode`, `padding`).
+  - **`pencil_reparent_nodes`** & **`pencil_duplicate_node({ keepNames, excludeNames })`**: Move layers or clone a page shell selectively without recreating or deleting subtrees.
+- **Native Typography & Auto Layout Sizing (No manual right-edge math)**:
+  - Use `fontWeight` (`400`–`700`), `textAlign` (`"LEFT" | "CENTER" | "RIGHT"`), `verticalAlign`, `lineHeight`, `letterSpacing`, `textAutoResize`, `widthSizing` / `heightSizing` (`"FIXED" | "HUG" | "FILL"`), and `layoutGrow: 1` directly on nodes. Only use **`pencil_measure_texts`** (batch) when custom pixel geometry is strictly required.
+- **Verify & Refine**: Call **`pencil_check_layout(minSeverity: "warning")`** (chart `path` overlays are auto-exempted; use `ignoreNodeIds` if needed), then **`pencil_render_preview()`** to visually verify.

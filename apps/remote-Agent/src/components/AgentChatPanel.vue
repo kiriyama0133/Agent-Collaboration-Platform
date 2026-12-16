@@ -14,12 +14,12 @@ import { useI18n } from '@agent/locales'
 import { globalStore } from '@agent/app-state'
 import {
   AlertCircle,
+  Blocks,
   Check,
   FileText,
   History,
   Loader2,
   MessageSquareText,
-  PenTool,
   Plus,
   Sparkles,
 } from 'lucide-vue-next'
@@ -187,17 +187,17 @@ function nameOf(path: string) {
               {{ message.content }}
             </div>
             <div
-              v-if="message.references?.length || message.canvasReferences?.length"
+              v-if="message.references?.length || message.pluginContributions?.length"
               class="flex max-w-[85%] flex-wrap justify-end gap-1"
             >
               <span
-                v-for="canvas in message.canvasReferences"
-                :key="canvas.id"
+                v-for="item in message.pluginContributions"
+                :key="item.id"
                 class="inline-flex max-w-[180px] items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] text-primary"
-                :title="`OpenPencil 画布：${canvas.name} (${canvas.id})`"
+                :title="item.tooltip ?? item.label"
               >
-                <PenTool class="size-2.5 shrink-0" />
-                <span class="truncate">{{ canvas.name }}</span>
+                <Blocks class="size-2.5 shrink-0" />
+                <span class="truncate">{{ item.label }}</span>
               </span>
               <span
                 v-for="path in message.references"

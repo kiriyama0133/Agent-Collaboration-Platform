@@ -150,10 +150,11 @@ internal static class RuntimeHost
             var aiSettings = new AiSettings(store);
             var clientProvider = new AiClientProvider();
             var broker = new ClientToolBroker(RingLog.CreateLogger<ClientToolBroker>());
+            var mcp = new McpToolManager(store, RingLog.CreateLogger<McpToolManager>());
             var sessions = new SessionService(store, aiSettings);
-            var runner = new DesignTurnRunner(clientProvider, aiSettings, store, broker, RingLog.CreateLogger<DesignTurnRunner>());
+            var runner = new DesignTurnRunner(clientProvider, aiSettings, store, broker, RingLog.CreateLogger<DesignTurnRunner>(), mcp);
 
-            _current = new RuntimeServices(store, aiSettings, broker, sessions, runner);
+            _current = new RuntimeServices(store, aiSettings, broker, mcp, sessions, runner);
             return _current;
         }
     }
@@ -191,5 +192,6 @@ internal sealed record RuntimeServices(
     SqliteSessionStore Store,
     AiSettings AiSettings,
     ClientToolBroker ToolBroker,
+    McpToolManager Mcp,
     SessionService Sessions,
     DesignTurnRunner Runner);

@@ -11,7 +11,7 @@ import {
   defineTool,
   type ToolContext,
   type ToolExecutionResult,
-} from '@kiriyama-agent/tool-sdk'
+} from '@kiriyama-agent/plugin-tool'
 import { createNodeFileSystem } from './file-system'
 import {
   FS_NODE_CREATE_DIR_SCHEMA,

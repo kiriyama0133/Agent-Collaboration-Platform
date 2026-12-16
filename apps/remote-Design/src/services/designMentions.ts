@@ -1,5 +1,3 @@
-import { listStyleGuideKeys } from './designStyleGuides'
-
 export interface MentionedLayerRef {
   id: string
   name: string
@@ -51,8 +49,7 @@ const PRESET_METADATA: Record<string, Omit<StylePresetOption, 'key'>> = {
 const DISPLAY_ORDER = ['editorial-showcase', 'saas-clean', 'dense-workbench', 'wireframe-sketch']
 
 export function getInteractiveStylePresets(): StylePresetOption[] {
-  const available = new Set(listStyleGuideKeys())
-  return DISPLAY_ORDER.filter((key) => available.has(key)).map((key) => {
+  return DISPLAY_ORDER.map((key) => {
     const meta = PRESET_METADATA[key]
     return {
       key,

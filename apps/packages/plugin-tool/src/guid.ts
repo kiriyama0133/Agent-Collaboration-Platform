@@ -1,11 +1,3 @@
-/**
- * 纯 JS RFC 4122 UUIDv5 生成器（零平台依赖，Browser 与 Node 结果完全一致）。
- *
- * 用于为插件生成确定性 GUID：
- * - 同一 `id@version` 每次打包生成相同 GUID，保证下游插件 `dependencies[].guid` 引用可复现；
- * - 不同 `id` 或不同 `version` 必然产生不同 GUID，防止插件引用错误或版本错配。
- */
-
 const KIRIYAMA_PLUGIN_NAMESPACE = new Uint8Array([
   0x6b, 0x69, 0x72, 0x69, 0x79, 0x61, 0x6d, 0x61, 0x2d, 0x70, 0x6c, 0x75, 0x67, 0x69, 0x6e, 0x73,
 ])
@@ -93,9 +85,6 @@ function toHex(byte: number): string {
   return byte.toString(16).padStart(2, '0')
 }
 
-/**
- * 基于插件 `id` 与 `version` 生成确定性 RFC 4122 UUIDv5。
- */
 export function generatePluginGuid(id: string, version: string): string {
   const nameBytes = new TextEncoder().encode(`${id.trim()}@${version.trim()}`)
   const combined = new Uint8Array(KIRIYAMA_PLUGIN_NAMESPACE.length + nameBytes.length)
@@ -103,7 +92,6 @@ export function generatePluginGuid(id: string, version: string): string {
   combined.set(nameBytes, KIRIYAMA_PLUGIN_NAMESPACE.length)
 
   const digest = sha1(combined).slice(0, 16)
-  // RFC 4122 version 5 (0101) & variant (10xx)
   digest[6] = (digest[6] & 0x0f) | 0x50
   digest[8] = (digest[8] & 0x3f) | 0x80
 

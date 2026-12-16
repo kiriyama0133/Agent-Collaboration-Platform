@@ -1,6 +1,16 @@
-import { definePlugin, defineTool, z, type ToolImageOutput } from '@kiriyama-agent/tool-sdk'
+import { definePlugin, defineTool, z, type ToolImageOutput } from '@kiriyama-agent/plugin-tool'
+import { getPluginStyleGuide } from './styleGuides'
+import { openpencilAgentCanvasPickerExtension } from './ui/AgentCanvasPicker'
 
 export const OPENPENCIL_BRIDGE_KEY = Symbol.for('@agent/openpencil/bridge')
+
+export type OpenPencilResponseMode = 'summary' | 'full'
+export type OpenPencilTextAlign = 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED'
+export type OpenPencilTextVerticalAlign = 'TOP' | 'CENTER' | 'BOTTOM'
+export type OpenPencilTextAutoResize = 'NONE' | 'HEIGHT' | 'WIDTH_AND_HEIGHT'
+export type OpenPencilLayoutSizing = 'FIXED' | 'HUG' | 'FILL'
+export type OpenPencilLayoutAlignSelf = 'AUTO' | 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'BASELINE'
+export type OpenPencilConstraintType = 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'SCALE'
 
 export interface OpenPencilPageSummary {
   id: string
@@ -24,12 +34,28 @@ export interface OpenPencilNode {
   strokeAlign?: 'INSIDE' | 'CENTER' | 'OUTSIDE'
   radius?: number
   opacity?: number
+  clipsContent?: boolean
   text?: string
   fontSize?: number
+  fontWeight?: number
+  fontFamily?: string
+  italic?: boolean
+  textAlign?: OpenPencilTextAlign
+  verticalAlign?: OpenPencilTextVerticalAlign
+  textAutoResize?: OpenPencilTextAutoResize
+  lineHeight?: number
+  letterSpacing?: number
+  maxLines?: number
   pathData?: string
   viewBox?: string
   layoutMode?: 'NONE' | 'HORIZONTAL' | 'VERTICAL' | 'GRID'
   layoutPositioning?: 'AUTO' | 'ABSOLUTE'
+  layoutGrow?: number
+  layoutAlignSelf?: OpenPencilLayoutAlignSelf
+  widthSizing?: OpenPencilLayoutSizing
+  heightSizing?: OpenPencilLayoutSizing
+  horizontalConstraint?: OpenPencilConstraintType
+  verticalConstraint?: OpenPencilConstraintType
   itemSpacing?: number
   padding?: number
   paddingTop?: number
@@ -40,13 +66,9 @@ export interface OpenPencilNode {
   counterAxisAlign?: 'MIN' | 'CENTER' | 'MAX' | 'STRETCH'
 }
 
-export type OpenPencilNodeUpsertInput = Omit<OpenPencilNode, 'id' | 'name'> & {
-  id?: string
-  name?: string
-  coordinateSpace?: 'local' | 'absolute'
-}
-
 export interface OpenPencilNodeReceipt extends OpenPencilNode {
+  action?: 'created' | 'updated' | 'cloned' | 'reparented'
+  tempId?: string
   worldX: number
   worldY: number
   childIds?: string[]
@@ -54,34 +76,58 @@ export interface OpenPencilNodeReceipt extends OpenPencilNode {
   warnings?: string[]
 }
 
-export interface OpenPencilCanvasSummary {
+export interface OpenPencilNodeSummaryItem {
   id: string
+  tempId?: string
+  action: 'created' | 'updated' | 'cloned' | 'reparented'
   name: string
-  nodeCount: number
-  updatedAt: number
-  active: boolean
-  pages?: OpenPencilPageSummary[]
+  worldX: number
+  worldY: number
+  width: number
+  height: number
+  warnings?: string[]
 }
 
-export interface OpenPencilCanvasDetail {
-  id: string
-  name: string
-  infiniteCanvas: true
-  activePageId: string
-  activePageName: string
-  pages: OpenPencilPageSummary[]
-  contentBounds: { minX: number; minY: number; width: number; height: number }
-  selectedNodeId: string | null
-  nodes: OpenPencilNode[]
+export interface OpenPencilMutationBatchResult {
+  dryRun: boolean
+  createdCount: number
+  updatedCount: number
+  idMap?: Record<string, string>
+  warnings: string[]
+  nodes: OpenPencilNodeSummaryItem[] | OpenPencilNodeReceipt[]
 }
 
 export interface OpenPencilBridge {
-  listCanvases(): OpenPencilCanvasSummary[]
-  inspectCanvas(canvasId?: string): OpenPencilCanvasDetail | null
+  listCanvases(): Array<{
+    id: string
+    name: string
+    nodeCount: number
+    updatedAt: number
+    active: boolean
+    pages?: OpenPencilPageSummary[]
+  }>
+  inspectCanvas(canvasId?: string): Record<string, unknown> | null
+  queryNodes(options?: {
+    canvasId?: string
+    filter?: {
+      ancestorId?: string
+      types?: Array<'frame' | 'rect' | 'ellipse' | 'text' | 'path' | 'component' | 'instance'>
+      namePattern?: string
+      textPattern?: string
+    }
+    fields?: string[]
+    limit?: number
+  }): {
+    totalMatched: number
+    returnedCount: number
+    truncated: boolean
+    nodes: Array<Record<string, unknown>>
+  }
   getDesignBundle(options?: {
     canvasId?: string
     nodeId?: string
     includeSvg?: boolean
+    maxDepth?: number
   }): Record<string, unknown>
   createPage(
     name?: string,
@@ -98,53 +144,70 @@ export interface OpenPencilBridge {
     nodeIds: string[],
     canvasId?: string
   ): { nodes: OpenPencilNodeReceipt[]; notFoundIds: string[] }
-  getTokens(): {
-    theme: 'light' | 'dark'
-    note: string
-    tokens: Array<{
-      token: string
-      cssVar: string
-      hex: string
-      category: 'neutral' | 'brand' | 'status'
-      description: string
-    }>
-  }
-  getStyleGuide(
-    styleKey: string,
-    forceReload?: boolean
-  ): {
-    styleKey: string
-    cached: boolean
-    availableKeys: string[]
-    content: string
-  }
+  getTokens(): Record<string, unknown>
+  getStyleGuide?(styleKey: string, forceReload?: boolean): Record<string, unknown>
   measureText(
     text: string,
     fontSize: number,
-    maxWidth?: number
+    maxWidth?: number,
+    fontWeight?: number,
+    lineHeight?: number
   ): { width: number; height: number; lineCount: number; fontSize: number }
+  measureTexts(
+    items: Array<{
+      key?: string
+      text: string
+      fontSize: number
+      fontWeight?: number
+      lineHeight?: number
+      maxWidth?: number
+    }>
+  ): Array<{ key?: string; width: number; height: number; lineCount: number; fontSize: number }>
   checkLayout(
     canvasId?: string,
-    options?: { minSeverity?: 'warning' | 'info'; rules?: string[] }
-  ): {
-    ok: boolean
-    nodeCount: number
-    issueCount: number
-    issues: Array<{
-      code: string
-      severity: 'warning' | 'info'
-      nodeId: string
-      nodeName: string
-      message: string
-    }>
-  }
-  upsertNodes(nodes: OpenPencilNodeUpsertInput[], canvasId?: string): OpenPencilNodeReceipt[]
+    options?: { minSeverity?: 'warning' | 'info'; rules?: string[]; ignoreNodeIds?: string[] }
+  ): Record<string, unknown>
+  createNodes(
+    nodes: Array<Record<string, unknown>>,
+    options?: { canvasId?: string; responseMode?: OpenPencilResponseMode; dryRun?: boolean }
+  ): OpenPencilMutationBatchResult
+  updateNodes(
+    nodes: Array<Record<string, unknown>>,
+    options?: { canvasId?: string; responseMode?: OpenPencilResponseMode; dryRun?: boolean }
+  ): OpenPencilMutationBatchResult
+  upsertNodes(
+    nodes: Array<Record<string, unknown>>,
+    options?: { canvasId?: string; responseMode?: OpenPencilResponseMode; dryRun?: boolean }
+  ): OpenPencilMutationBatchResult
+  reparentNodes(
+    moves: Array<{
+      id: string
+      parentId?: string | null
+      index?: number
+      preserveWorldPosition?: boolean
+    }>,
+    options?: { canvasId?: string; responseMode?: OpenPencilResponseMode; dryRun?: boolean }
+  ): OpenPencilMutationBatchResult
   duplicateNode(
     nodeId: string,
     offsetX: number,
     offsetY: number,
-    options?: { parentId?: string; count?: number; canvasId?: string }
-  ): OpenPencilNodeReceipt[]
+    options?: {
+      parentId?: string
+      count?: number
+      canvasId?: string
+      newName?: string
+      keepNames?: string[]
+      excludeNames?: string[]
+      responseMode?: OpenPencilResponseMode
+      dryRun?: boolean
+    }
+  ): {
+    dryRun: boolean
+    createdCount: number
+    prunedCount: number
+    nodes: OpenPencilNodeSummaryItem[] | OpenPencilNodeReceipt[]
+  }
   arrangeGrid(
     nodeIds: string[],
     options: {
@@ -155,9 +218,10 @@ export interface OpenPencilBridge {
       originY?: number
       cellW?: number
       cellH?: number
+      responseMode?: OpenPencilResponseMode
     },
     canvasId?: string
-  ): OpenPencilNodeReceipt[]
+  ): OpenPencilNodeSummaryItem[] | OpenPencilNodeReceipt[]
   createComponent(nodeId: string, name?: string, canvasId?: string): OpenPencilNodeReceipt
   instantiateComponent(
     componentId: string,
@@ -192,24 +256,82 @@ function requireBridge(): OpenPencilBridge {
   return bridge
 }
 
-const nodeInputSchema = z.object({
-  id: z.string().trim().min(1).optional(),
-  parentId: z
+const responseModeSchema = z
+  .enum(['summary', 'full'])
+  .optional()
+  .describe(
+    'Receipt verbosity: "summary" (default, compact ids + bounds + warnings to save tokens) or "full" (complete snapshots).'
+  )
+
+const dryRunSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    'Layout rehearsal mode: when true, runs layout & validation and returns computed worldX/worldY/warnings, then atomically rolls back without modifying the canvas.'
+  )
+
+const typographyAndLayoutFields = {
+  clipsContent: z.boolean().optional(),
+  fontWeight: z
+    .number()
+    .int()
+    .min(100)
+    .max(900)
+    .optional()
+    .describe('Font weight (400 regular, 500 medium, 600 semibold, 700 bold).'),
+  fontFamily: z.string().trim().min(1).optional(),
+  italic: z.boolean().optional(),
+  textAlign: z
+    .enum(['LEFT', 'CENTER', 'RIGHT', 'JUSTIFIED'])
+    .optional()
+    .describe('Horizontal text alignment inside the text box (use "RIGHT" for numeric columns instead of manual x math).'),
+  verticalAlign: z.enum(['TOP', 'CENTER', 'BOTTOM']).optional(),
+  textAutoResize: z
+    .enum(['NONE', 'HEIGHT', 'WIDTH_AND_HEIGHT'])
+    .optional()
+    .describe('Auto-resize text box to fit content ("WIDTH_AND_HEIGHT" for single-line labels, "HEIGHT" for fixed-width paragraphs).'),
+  maxLines: z.number().int().min(1).nullable().optional(),
+  layoutMode: z.enum(['NONE', 'HORIZONTAL', 'VERTICAL']).nullable().optional(),
+  layoutPositioning: z.enum(['AUTO', 'ABSOLUTE']).optional(),
+  layoutGrow: z
+    .number()
+    .min(0)
+    .optional()
+    .describe('Flex grow factor inside an Auto Layout parent (1 = fill remaining primary-axis space, 0 = fixed).'),
+  layoutAlignSelf: z
+    .enum(['AUTO', 'MIN', 'CENTER', 'MAX', 'STRETCH', 'BASELINE'])
+    .optional()
+    .describe('Cross-axis self alignment inside an Auto Layout parent ("STRETCH" fills cross axis).'),
+  widthSizing: z
+    .enum(['FIXED', 'HUG', 'FILL'])
+    .optional()
+    .describe('Figma standard horizontal sizing: "HUG" wraps content, "FILL" stretches inside Auto Layout parent, "FIXED" keeps explicit width.'),
+  heightSizing: z
+    .enum(['FIXED', 'HUG', 'FILL'])
+    .optional()
+    .describe('Figma standard vertical sizing: "HUG" wraps content, "FILL" stretches inside Auto Layout parent, "FIXED" keeps explicit height.'),
+  horizontalConstraint: z.enum(['MIN', 'CENTER', 'MAX', 'STRETCH', 'SCALE']).optional(),
+  verticalConstraint: z.enum(['MIN', 'CENTER', 'MAX', 'STRETCH', 'SCALE']).optional(),
+  primaryAxisAlign: z.enum(['MIN', 'CENTER', 'MAX', 'SPACE_BETWEEN']).optional(),
+  counterAxisAlign: z.enum(['MIN', 'CENTER', 'MAX', 'STRETCH']).optional(),
+}
+
+const createNodeSchema = z.object({
+  tempId: z
     .string()
     .trim()
     .min(1)
     .optional()
-    .describe('Optional parent frame ID. Throws an error if the parent ID does not exist.'),
-  coordinateSpace: z
-    .enum(['local', 'absolute'])
-    .optional()
-    .describe('Coordinate system for x/y when parentId is set: "local" (default) or "absolute".'),
+    .describe('Temporary intra-batch alias so child nodes in the same call can reference parentId; mapped to real ID in idMap.'),
+  id: z.string().trim().min(1).optional(),
+  parentId: z.string().trim().min(1).optional(),
+  coordinateSpace: z.enum(['local', 'absolute']).optional(),
   type: z.enum(['frame', 'rect', 'ellipse', 'text', 'path']),
   name: z.string().trim().min(1).optional(),
-  x: z.number(),
-  y: z.number(),
-  width: z.number().positive(),
-  height: z.number().positive(),
+  x: z.number().optional().describe('Local X (defaults to 0, auto-reflowed inside Auto Layout parents).'),
+  y: z.number().optional().describe('Local Y (defaults to 0, auto-reflowed inside Auto Layout parents).'),
+  width: z.number().positive().optional(),
+  height: z.number().positive().optional(),
   fill: z.string().optional(),
   stroke: z.string().optional(),
   strokeWidth: z.number().min(0).optional(),
@@ -218,18 +340,57 @@ const nodeInputSchema = z.object({
   opacity: z.number().min(0).max(1).optional(),
   text: z.string().optional(),
   fontSize: z.number().positive().optional(),
+  lineHeight: z.number().positive().optional().describe('Line height in px.'),
+  letterSpacing: z.number().optional().describe('Letter spacing in px.'),
   pathData: z.string().optional(),
   viewBox: z.string().optional(),
-  layoutMode: z.enum(['NONE', 'HORIZONTAL', 'VERTICAL']).optional(),
-  layoutPositioning: z.enum(['AUTO', 'ABSOLUTE']).optional(),
   itemSpacing: z.number().min(0).optional(),
   padding: z.number().min(0).optional(),
   paddingTop: z.number().min(0).optional(),
   paddingRight: z.number().min(0).optional(),
   paddingBottom: z.number().min(0).optional(),
   paddingLeft: z.number().min(0).optional(),
-  primaryAxisAlign: z.enum(['MIN', 'CENTER', 'MAX', 'SPACE_BETWEEN']).optional(),
-  counterAxisAlign: z.enum(['MIN', 'CENTER', 'MAX', 'STRETCH']).optional(),
+  ...typographyAndLayoutFields,
+})
+
+const patchNodeSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('Real persisted node ID to patch. Throws node_not_found if missing (never silently creates duplicates).'),
+  parentId: z.string().trim().min(1).nullable().optional().describe('Move to a new parent ID, or pass null to move to top-level page.'),
+  coordinateSpace: z.enum(['local', 'absolute']).optional(),
+  name: z.string().trim().min(1).optional(),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  width: z.number().positive().optional(),
+  height: z.number().positive().optional(),
+  fill: z.string().nullable().optional().describe('Pass null or "none" to clear fill; omit to leave unchanged.'),
+  stroke: z.string().nullable().optional().describe('Pass null or "none" to clear stroke; omit to leave unchanged.'),
+  strokeWidth: z.number().min(0).nullable().optional(),
+  strokeAlign: z.enum(['INSIDE', 'CENTER', 'OUTSIDE']).optional(),
+  radius: z.number().min(0).nullable().optional(),
+  opacity: z.number().min(0).max(1).nullable().optional(),
+  text: z.string().nullable().optional(),
+  fontSize: z.number().positive().optional(),
+  lineHeight: z.number().positive().nullable().optional().describe('Line height in px, or null to reset to automatic.'),
+  letterSpacing: z.number().nullable().optional(),
+  pathData: z.string().optional(),
+  viewBox: z.string().optional(),
+  itemSpacing: z.number().min(0).nullable().optional(),
+  padding: z.number().min(0).nullable().optional(),
+  paddingTop: z.number().min(0).nullable().optional(),
+  paddingRight: z.number().min(0).nullable().optional(),
+  paddingBottom: z.number().min(0).nullable().optional(),
+  paddingLeft: z.number().min(0).nullable().optional(),
+  ...typographyAndLayoutFields,
+})
+
+const upsertNodeSchema = patchNodeSchema.extend({
+  id: z.string().trim().min(1).optional(),
+  tempId: z.string().trim().min(1).optional(),
+  type: z.enum(['frame', 'rect', 'ellipse', 'text', 'path']).optional(),
 })
 
 export const pencilListCanvasesTool = defineTool<Record<string, never>, OpenPencilPluginConfig>({
@@ -241,7 +402,40 @@ export const pencilListCanvasesTool = defineTool<Record<string, never>, OpenPenc
   execute(_args, context) {
     context.logger.info('Listing OpenPencil canvases and pages')
     const canvases = requireBridge().listCanvases()
-    return JSON.stringify({ count: canvases.length, canvases }, null, 2)
+    return JSON.stringify({ count: canvases.length, canvases })
+  },
+})
+
+export const pencilQueryNodesTool = defineTool({
+  name: 'pencil_query_nodes',
+  appIds: ['remote-design', 'remote-agent'],
+  description:
+    'Fast filtered & field-projected node query. Use this instead of pencil_inspect_canvas or pencil_get_design_bundle when searching by ancestorId, node type, name/text pattern, or reading specific fields without truncation.',
+  parameters: z
+    .object({
+      canvasId: z.string().optional(),
+      filter: z
+        .object({
+          ancestorId: z.string().trim().min(1).optional().describe('Only match descendants inside this frame/component ID.'),
+          types: z
+            .array(z.enum(['frame', 'rect', 'ellipse', 'text', 'path', 'component', 'instance']))
+            .optional(),
+          namePattern: z.string().optional().describe('Case-insensitive regex or substring match on layer name.'),
+          textPattern: z.string().optional().describe('Case-insensitive regex or substring match on text content.'),
+        })
+        .strict()
+        .optional(),
+      fields: z
+        .array(z.string().min(1))
+        .optional()
+        .describe(
+          'Fields to project (default: id,parentId,type,name,x,y,width,height,text). Also supports worldX,worldY,fill,stroke,fontSize,fontWeight,textAlign,widthSizing,heightSizing,layoutMode,childIds.'
+        ),
+      limit: z.number().int().min(1).max(500).optional().describe('Max nodes to return (default 100).'),
+    })
+    .strict(),
+  execute(args) {
+    return JSON.stringify(requireBridge().queryNodes(args))
   },
 })
 
@@ -256,7 +450,7 @@ export const pencilCreatePageTool = defineTool({
     })
     .strict(),
   async execute(args) {
-    return JSON.stringify(await requireBridge().createPage(args.name, args.switchTo ?? true), null, 2)
+    return JSON.stringify(await requireBridge().createPage(args.name, args.switchTo ?? true))
   },
 })
 
@@ -271,7 +465,7 @@ export const pencilSwitchPageTool = defineTool({
     })
     .strict(),
   async execute(args) {
-    return JSON.stringify(await requireBridge().switchTarget(args), null, 2)
+    return JSON.stringify(await requireBridge().switchTarget(args))
   },
 })
 
@@ -279,7 +473,7 @@ export const pencilInspectCanvasTool = defineTool({
   name: 'pencil_inspect_canvas',
   appIds: ['remote-design', 'remote-agent'],
   description:
-    'Inspect the full node tree, pages, content bounds, and current selection of the active OpenPencil canvas.',
+    'Inspect pages, content bounds, current selection, and top-level/full node list. For canvases with 50+ nodes, prefer pencil_query_nodes with filter & fields to avoid output truncation.',
   parameters: z
     .object({
       canvasId: z.string().optional().describe('Optional active canvas ID.'),
@@ -298,13 +492,23 @@ export const pencilGetDesignBundleTool = defineTool({
   name: 'pencil_get_design_bundle',
   appIds: ['remote-design', 'remote-agent'],
   description:
-    'One-shot design handoff tool: returns the hierarchical nested node tree, live semantic tokens, clean SVG markup, and optional PNG preview in a single call.',
+    'One-shot design handoff tool: returns the hierarchical nested node tree (auto-folds deep leaves on 120+ node multi-screen canvases so all top-level frames are returned intact without truncation), live semantic tokens, optional SVG markup, and optional PNG preview.',
   parameters: z
     .object({
       canvasId: z.string().optional(),
-      nodeId: z.string().optional(),
-      includeSvg: z.boolean().optional(),
+      nodeId: z.string().optional().describe('Optional target frame/card ID to inspect its full subtree.'),
+      includeSvg: z
+        .boolean()
+        .optional()
+        .describe('Include SVG markup (auto-enabled for <=80 nodes, auto-omitted for large multi-frame canvases unless explicitly true).'),
       includePreview: z.boolean().optional(),
+      maxDepth: z
+        .number()
+        .int()
+        .min(1)
+        .max(12)
+        .optional()
+        .describe('Optional tree depth limit (auto-adaptive on 120+ node canvases).'),
     })
     .strict(),
   async execute(args) {
@@ -312,7 +516,8 @@ export const pencilGetDesignBundleTool = defineTool({
     const bundle = bridge.getDesignBundle({
       canvasId: args.canvasId,
       nodeId: args.nodeId,
-      includeSvg: args.includeSvg ?? true,
+      includeSvg: args.includeSvg,
+      maxDepth: args.maxDepth,
     })
 
     const images: ToolImageOutput[] = []
@@ -328,7 +533,7 @@ export const pencilGetDesignBundleTool = defineTool({
           size,
         })
       } catch {
-        // 预览失败不影响结构与 SVG 一次性返回
+        // 预览失败不影响结构返回
       }
     }
 
@@ -343,7 +548,7 @@ export const pencilGetNodeTool = defineTool({
   name: 'pencil_get_node',
   appIds: ['remote-design', 'remote-agent'],
   description:
-    'Read exact post-layout persisted state for one or more node IDs (local x/y, worldX/worldY, width/height, resolved fill/stroke, childIds, vectorVertexCount).',
+    'Read exact post-layout persisted state for one or more known node IDs (local x/y, worldX/worldY, width/height, typography, sizing, childIds).',
   parameters: z
     .object({
       canvasId: z.string().optional().describe('Optional active canvas ID.'),
@@ -358,16 +563,54 @@ export const pencilGetNodeTool = defineTool({
 export const pencilMeasureTextTool = defineTool({
   name: 'pencil_measure_text',
   description:
-    'Measure exact rendered pixel width, height, and lineCount of text at a given fontSize (and optional maxWidth).',
+    'Measure rendered pixel width, height, and lineCount of a single text string. When measuring multiple strings, use pencil_measure_texts instead.',
   parameters: z
     .object({
       text: z.string().describe('Text string to measure.'),
       fontSize: z.number().positive().describe('Font size in px.'),
+      fontWeight: z.number().int().min(100).max(900).optional(),
+      lineHeight: z.number().positive().optional(),
       maxWidth: z.number().positive().optional().describe('Optional max width for wrapping.'),
     })
     .strict(),
   execute(args) {
-    return JSON.stringify(requireBridge().measureText(args.text, args.fontSize, args.maxWidth), null, 2)
+    return JSON.stringify(
+      requireBridge().measureText(
+        args.text,
+        args.fontSize,
+        args.maxWidth,
+        args.fontWeight,
+        args.lineHeight
+      )
+    )
+  },
+})
+
+export const pencilMeasureTextsTool = defineTool({
+  name: 'pencil_measure_texts',
+  description:
+    'Batch measure exact pixel width, height, and lineCount for multiple text strings in a single tool call. Note: for right/center-aligned columns or hug-content labels, prefer native textAlign="RIGHT" and widthSizing="HUG" instead of manual coordinate measurement.',
+  parameters: z
+    .object({
+      items: z
+        .array(
+          z
+            .object({
+              key: z.string().optional().describe('Optional caller label echoed back in result.'),
+              text: z.string(),
+              fontSize: z.number().positive(),
+              fontWeight: z.number().int().min(100).max(900).optional(),
+              lineHeight: z.number().positive().optional(),
+              maxWidth: z.number().positive().optional(),
+            })
+            .strict()
+        )
+        .min(1)
+        .max(200),
+    })
+    .strict(),
+  execute(args) {
+    return JSON.stringify({ results: requireBridge().measureTexts(args.items) })
   },
 })
 
@@ -375,10 +618,10 @@ export const pencilGetTokensTool = defineTool({
   name: 'pencil_get_tokens',
   appIds: ['remote-design', 'remote-agent'],
   description:
-    'Get the live semantic design tokens ($bg, $surface, $border, $primary, $foreground, etc.) along with theme mode and neutral vs brand guidance.',
+    'Get the live semantic design tokens ($bg, $surface, $border, $primary, $foreground, etc.) along with theme mode.',
   parameters: z.object({}).strict(),
   execute() {
-    return JSON.stringify(requireBridge().getTokens(), null, 2)
+    return JSON.stringify(requireBridge().getTokens())
   },
 })
 
@@ -399,30 +642,120 @@ export const pencilGetStyleGuideTool = defineTool({
     })
     .strict(),
   execute(args) {
-    return JSON.stringify(requireBridge().getStyleGuide(args.styleKey, args.forceReload), null, 2)
+    return JSON.stringify(getPluginStyleGuide(args.styleKey, args.forceReload))
+  },
+})
+
+export const pencilCreateNodesTool = defineTool({
+  name: 'pencil_create_nodes',
+  description:
+    'Atomically create new frames, shapes, text layers (with native textAlign/fontWeight/lineHeight/widthSizing), or SVG paths. Supports tempId -> parentId chaining within the same batch, dryRun layout rehearsal, and whole-batch rollback on error.',
+  parameters: z
+    .object({
+      canvasId: z.string().optional(),
+      responseMode: responseModeSchema,
+      dryRun: dryRunSchema,
+      nodes: z.array(createNodeSchema).min(1),
+    })
+    .strict(),
+  execute(args) {
+    return JSON.stringify(
+      requireBridge().createNodes(args.nodes, {
+        canvasId: args.canvasId,
+        responseMode: args.responseMode,
+        dryRun: args.dryRun,
+      })
+    )
+  },
+})
+
+export const pencilUpdateNodesTool = defineTool({
+  name: 'pencil_update_nodes',
+  description:
+    'Atomically PATCH existing nodes by real ID. Only id is required: omitted fields stay unchanged, null clears optional properties (fill, stroke, radius, lineHeight, layoutMode, padding), and unknown IDs throw node_not_found instead of creating duplicate nodes.',
+  parameters: z
+    .object({
+      canvasId: z.string().optional(),
+      responseMode: responseModeSchema,
+      dryRun: dryRunSchema,
+      nodes: z.array(patchNodeSchema).min(1),
+    })
+    .strict(),
+  execute(args) {
+    return JSON.stringify(
+      requireBridge().updateNodes(args.nodes, {
+        canvasId: args.canvasId,
+        responseMode: args.responseMode,
+        dryRun: args.dryRun,
+      })
+    )
   },
 })
 
 export const pencilUpsertNodesTool = defineTool({
   name: 'pencil_upsert_nodes',
   description:
-    'Create or update vector shapes, frames, text layers, or SVG paths on an OpenPencil canvas. Returns real post-layout read-back snapshots with warnings.',
+    'Atomically create or PATCH nodes on an OpenPencil canvas. Defaults to compact responseMode="summary" ({id, action, worldX, worldY, width, height, warnings}) and supports dryRun=true layout rehearsal. Prefer pencil_create_nodes / pencil_update_nodes for explicit create vs patch separation.',
   parameters: z
     .object({
       canvasId: z.string().optional().describe('Optional active canvas ID.'),
-      nodes: z.array(nodeInputSchema).min(1).describe('Nodes to create or update.'),
+      responseMode: responseModeSchema,
+      dryRun: dryRunSchema,
+      nodes: z.array(upsertNodeSchema).min(1).describe('Nodes to create or patch.'),
     })
     .strict(),
   execute(args) {
-    const receipts = requireBridge().upsertNodes(args.nodes, args.canvasId)
-    return JSON.stringify({ updatedCount: receipts.length, nodes: receipts })
+    return JSON.stringify(
+      requireBridge().upsertNodes(args.nodes, {
+        canvasId: args.canvasId,
+        responseMode: args.responseMode,
+        dryRun: args.dryRun,
+      })
+    )
+  },
+})
+
+export const pencilReparentNodesTool = defineTool({
+  name: 'pencil_reparent_nodes',
+  description:
+    'Atomically move existing nodes into a new parent container (or top-level page when parentId is null) and optionally set child z-order/Auto Layout index without recreating nodes.',
+  parameters: z
+    .object({
+      canvasId: z.string().optional(),
+      responseMode: responseModeSchema,
+      dryRun: dryRunSchema,
+      moves: z
+        .array(
+          z
+            .object({
+              id: z.string().trim().min(1),
+              parentId: z.string().trim().min(1).nullable().optional(),
+              index: z.number().int().min(0).optional().describe('Optional 0-based child index inside target parent.'),
+              preserveWorldPosition: z
+                .boolean()
+                .optional()
+                .describe('Preserve visual worldX/worldY coordinates when moving across non-Auto-Layout containers (default true).'),
+            })
+            .strict()
+        )
+        .min(1),
+    })
+    .strict(),
+  execute(args) {
+    return JSON.stringify(
+      requireBridge().reparentNodes(args.moves, {
+        canvasId: args.canvasId,
+        responseMode: args.responseMode,
+        dryRun: args.dryRun,
+      })
+    )
   },
 })
 
 export const pencilDuplicateNodeTool = defineTool({
   name: 'pencil_duplicate_node',
   description:
-    'Deep-clone an existing node (and its children) one or more times with cumulative offsetX/offsetY.',
+    'Deep-clone an existing node/frame with optional selective subtree pruning (keepNames / excludeNames) so you can reuse a page shell (e.g. keepNames: ["Sidebar", "Topbar"]) without cloning and deleting unwanted content trees.',
   parameters: z
     .object({
       canvasId: z.string().optional(),
@@ -431,15 +764,32 @@ export const pencilDuplicateNodeTool = defineTool({
       offsetY: z.number(),
       parentId: z.string().trim().min(1).optional(),
       count: z.number().int().min(1).max(20).optional(),
+      newName: z.string().trim().min(1).optional().describe('Optional new name for the cloned root.'),
+      keepNames: z
+        .array(z.string().min(1))
+        .optional()
+        .describe('If set, only direct children matching these names/wildcards are kept; all other direct child subtrees are pruned.'),
+      excludeNames: z
+        .array(z.string().min(1))
+        .optional()
+        .describe('Recursively prune any descendant subtrees matching these names/wildcards.'),
+      responseMode: responseModeSchema,
+      dryRun: dryRunSchema,
     })
     .strict(),
   execute(args) {
-    const copies = requireBridge().duplicateNode(args.nodeId, args.offsetX, args.offsetY, {
-      parentId: args.parentId,
-      count: args.count,
-      canvasId: args.canvasId,
-    })
-    return JSON.stringify({ createdCount: copies.length, nodes: copies }, null, 2)
+    return JSON.stringify(
+      requireBridge().duplicateNode(args.nodeId, args.offsetX, args.offsetY, {
+        parentId: args.parentId,
+        count: args.count,
+        canvasId: args.canvasId,
+        newName: args.newName,
+        keepNames: args.keepNames,
+        excludeNames: args.excludeNames,
+        responseMode: args.responseMode,
+        dryRun: args.dryRun,
+      })
+    )
   },
 })
 
@@ -457,6 +807,7 @@ export const pencilArrangeGridTool = defineTool({
       originY: z.number().optional(),
       cellW: z.number().positive().optional(),
       cellH: z.number().positive().optional(),
+      responseMode: responseModeSchema,
     })
     .strict(),
   execute(args) {
@@ -470,10 +821,11 @@ export const pencilArrangeGridTool = defineTool({
         originY: args.originY,
         cellW: args.cellW,
         cellH: args.cellH,
+        responseMode: args.responseMode,
       },
       args.canvasId
     )
-    return JSON.stringify({ arrangedCount: arranged.length, nodes: arranged }, null, 2)
+    return JSON.stringify({ arrangedCount: arranged.length, nodes: arranged })
   },
 })
 
@@ -488,7 +840,7 @@ export const pencilCreateComponentTool = defineTool({
     })
     .strict(),
   execute(args) {
-    return JSON.stringify(requireBridge().createComponent(args.nodeId, args.name, args.canvasId), null, 2)
+    return JSON.stringify(requireBridge().createComponent(args.nodeId, args.name, args.canvasId))
   },
 })
 
@@ -509,9 +861,7 @@ export const pencilInstantiateComponentTool = defineTool({
       requireBridge().instantiateComponent(args.componentId, args.x, args.y, {
         parentId: args.parentId,
         canvasId: args.canvasId,
-      }),
-      null,
-      2
+      })
     )
   },
 })
@@ -527,19 +877,23 @@ export const pencilDeleteNodesTool = defineTool({
     })
     .strict(),
   execute(args) {
-    return JSON.stringify(requireBridge().deleteNodes(args.nodeIds, args.canvasId), null, 2)
+    return JSON.stringify(requireBridge().deleteNodes(args.nodeIds, args.canvasId))
   },
 })
 
 export const pencilCheckLayoutTool = defineTool({
   name: 'pencil_check_layout',
   description:
-    'Audit the current OpenPencil canvas for layout issues. Supports filtering by minSeverity or rules.',
+    'Audit the current OpenPencil canvas for layout issues (automatically exempts chart VECTOR path overlays). Supports minSeverity, rules, ignoreNodeIds, and returns actionable fix suggestions.',
   parameters: z
     .object({
       canvasId: z.string().optional(),
       minSeverity: z.enum(['warning', 'info']).optional(),
       rules: z.array(z.string().min(1)).optional(),
+      ignoreNodeIds: z
+        .array(z.string().min(1))
+        .optional()
+        .describe('Optional node IDs to exclude from audit checks (e.g. intentional decorative overlaps).'),
     })
     .strict(),
   execute(args) {
@@ -547,9 +901,8 @@ export const pencilCheckLayoutTool = defineTool({
       requireBridge().checkLayout(args.canvasId, {
         minSeverity: args.minSeverity,
         rules: args.rules,
-      }),
-      null,
-      2
+        ignoreNodeIds: args.ignoreNodeIds,
+      })
     )
   },
 })
@@ -630,9 +983,9 @@ export const openPencilPlugin = definePlugin<OpenPencilPluginConfig>({
   manifest: {
     id: 'com.kiriyama.openpencil-studio',
     name: 'OpenPencil Design Tools',
-    version: '1.2.0',
+    version: '1.4.0',
     description:
-      'Multi-page vector design, Auto Layout, text measurement, component reuse, layout auditing, and PNG/SVG export for OpenPencil canvases.',
+      'Atomic vector design, PATCH updates, filtered node queries, native typography, Auto Layout HUG/FILL sizing, selective subtree cloning, layout auditing, PNG/SVG export, and Agent canvas picker UI extension.',
     icon: 'icon.svg',
     author: 'Kiriyama Agent',
     runtime: 'browser',
@@ -666,15 +1019,20 @@ export const openPencilPlugin = definePlugin<OpenPencilPluginConfig>({
   },
   tools: [
     pencilListCanvasesTool,
+    pencilQueryNodesTool,
     pencilCreatePageTool,
     pencilSwitchPageTool,
     pencilInspectCanvasTool,
     pencilGetDesignBundleTool,
     pencilGetNodeTool,
     pencilMeasureTextTool,
+    pencilMeasureTextsTool,
     pencilGetTokensTool,
     pencilGetStyleGuideTool,
+    pencilCreateNodesTool,
+    pencilUpdateNodesTool,
     pencilUpsertNodesTool,
+    pencilReparentNodesTool,
     pencilDuplicateNodeTool,
     pencilArrangeGridTool,
     pencilCreateComponentTool,
@@ -684,6 +1042,7 @@ export const openPencilPlugin = definePlugin<OpenPencilPluginConfig>({
     pencilRenderPreviewTool,
     pencilExportAssetTool,
   ],
+  uiExtensions: [openpencilAgentCanvasPickerExtension],
 })
 
 export default openPencilPlugin

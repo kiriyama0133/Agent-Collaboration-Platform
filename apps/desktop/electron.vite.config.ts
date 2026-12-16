@@ -10,7 +10,7 @@ const WORKSPACE_PACKAGES = [
   '@agent/fs',
   '@agent/fs-node',
   '@agent/platform',
-  '@kiriyama-agent/tool-sdk',
+  '@kiriyama-agent/plugin-tool',
   '@kiriyama-agent/remote-sdk',
 ]
 

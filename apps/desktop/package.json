@@ -25,7 +25,7 @@
     "@agent/fs-node": "workspace:*",
     "@agent/platform": "workspace:*",
     "@kiriyama-agent/remote-sdk": "workspace:*",
-    "@kiriyama-agent/tool-sdk": "workspace:*",
+    "@kiriyama-agent/plugin-tool": "workspace:*",
     "@electron-toolkit/utils": "^4.0.0",
     "drizzle-orm": "1.0.0-rc.6",
     "electron-updater": "^6.8.9",

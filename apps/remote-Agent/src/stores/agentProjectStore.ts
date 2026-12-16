@@ -1,8 +1,9 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { activateProject, getProjectStore, type AgentProject } from '@agent/fs'
+import { setActiveWorkspaceDir } from '@agent/tools'
 import { loadPinnedProjectIds, savePinnedProjectIds } from '../composables/usePinnedProjects'
-import { setProject } from '../services/agentSession'
+import { registerProjectIdFallback, setProject } from '../services/agentSession'
 
 /**
  * 项目是应用层实体，不是文件目录：清单由 `ProjectStore` 管（web 是 projects.json，desktop 是 sqlite），
@@ -15,6 +16,9 @@ export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
   const currentId = ref<string>()
   const loading = ref(false)
   const ready = ref(false)
+  let initPromise: Promise<void> | null = null
+
+  registerProjectIdFallback(() => currentId.value)
 
   const current = computed(() => projects.value.find((project) => project.id === currentId.value))
   const hasProject = computed(() => projects.value.length > 0)
@@ -41,9 +45,11 @@ export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
     return pinned
   }
 
-  /** 项目同时是会话的归属：打开它就把 agent 会话绑到它上面 */
+  /** 项目同时是会话的归属：打开它就把 agent 会话与 Node 插件工作目录绑到它上面 */
   function open(id: string) {
+    const target = projects.value.find((item) => item.id === id)
     activateProject(id)
+    setActiveWorkspaceDir(target?.path)
     setProject(id)
     currentId.value = id
   }
@@ -57,13 +63,44 @@ export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
     }
   }
 
-  /** 首次进入：拉清单并打开第一个项目；一个都没有就留空，由界面引导创建 */
+  /** 首次进入或模块热重载后：拉清单并确保当前项目与 @agent/fs、agentSession 严格绑定 */
   async function initialize() {
-    if (ready.value) return
-    await refresh()
+    if (ready.value) {
+      const active =
+        currentId.value && projects.value.some((item) => item.id === currentId.value)
+          ? currentId.value
+          : sortedProjects.value[0]?.id
+      if (active) open(active)
+      else {
+        currentId.value = undefined
+        setActiveWorkspaceDir(undefined)
+        setProject(undefined)
+      }
+      return
+    }
 
-    if (!currentId.value && projects.value.length > 0) open(projects.value[0].id)
-    ready.value = true
+    if (initPromise) return initPromise
+
+    initPromise = (async () => {
+      await refresh()
+      const target =
+        currentId.value && projects.value.some((item) => item.id === currentId.value)
+          ? currentId.value
+          : sortedProjects.value[0]?.id
+      if (target) open(target)
+      else {
+        currentId.value = undefined
+        setActiveWorkspaceDir(undefined)
+        setProject(undefined)
+      }
+      ready.value = true
+    })()
+
+    try {
+      await initPromise
+    } finally {
+      initPromise = null
+    }
   }
 
   /** 返回 null 表示用户在目录选择框里取消了，界面不该把它当成失败 */
@@ -97,6 +134,10 @@ export const useAgentProjectStore = defineStore('remote-agent-projects', () => {
     currentId.value = undefined
     const next = sortedProjects.value[0]
     if (next) open(next.id)
+    else {
+      setActiveWorkspaceDir(undefined)
+      setProject(undefined)
+    }
   }
 
   return {

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Cpu, Search, SlidersHorizontal } from 'lucide-vue-next'
+import { Cpu, Plug, Search, SlidersHorizontal } from 'lucide-vue-next'
 import { NumberInput, Switch, Tabs, toaster, type TabItem } from '@agent/design-system'
+import { McpSettingsPanel } from '@kiriyama-agent/remote-sdk/ui'
 import {
   AGENT_LIMITS_BOUNDS,
   DEFAULT_AGENT_LIMITS,
   type SettingsBridge,
 } from '@agent/platform'
-import { bindMafRuntime } from '../services/mafRuntime'
+import { bindMafRuntime, getMafClient } from '../services/mafRuntime'
 import ModelSection from './settings/ModelSection.vue'
 import SearchSection from './settings/SearchSection.vue'
 
@@ -21,9 +22,10 @@ const CONTEXT_PRESETS = [
   { label: '1M', value: 1_000_000 },
 ] as const
 
-const subTab = ref<'limits' | 'model' | 'search'>('model')
+const subTab = ref<'limits' | 'model' | 'search' | 'mcp'>('model')
 const subTabItems: TabItem[] = [
   { value: 'model', label: '模型配置', icon: Cpu },
+  { value: 'mcp', label: 'MCP 工具', icon: Plug },
   { value: 'search', label: '搜索配置', icon: Search },
   { value: 'limits', label: '运行约束', icon: SlidersHorizontal },
 ]
@@ -115,6 +117,10 @@ function onToggleContextCap(enabled: boolean) {
   <Tabs v-model="subTab" :items="subTabItems" list-class="px-6 pt-2">
     <template #model>
       <ModelSection v-if="subTab === 'model'" />
+    </template>
+
+    <template #mcp>
+      <McpSettingsPanel v-if="subTab === 'mcp'" :client="getMafClient()" />
     </template>
 
     <template #search>

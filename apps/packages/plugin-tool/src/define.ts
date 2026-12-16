@@ -2,6 +2,7 @@ import { z, type ZodObject, type ZodRawShape } from 'zod'
 import type { ToolContext } from './context'
 import { generatePluginGuid } from './guid'
 import type { PluginAppId, PluginManifest, PluginPlatform } from './manifest'
+import type { DefinedUiExtension, DefineUiExtensionOptions } from './uiContract'
 
 export interface ToolFileChange {
   path: string
@@ -30,12 +31,13 @@ export interface DefineToolOptions<
 > {
   name: string
   description: string
-  /** 可选：该工具允许运行的宿主平台（缺省继承所属插件的 platforms） */
   platforms?: readonly PluginPlatform[]
-  /** 可选：该工具允许注入的客户端/微前端 ID（缺省继承所属插件的 appIds） */
   appIds?: readonly PluginAppId[]
   parameters: ZodObject<TShape>
-  execute(args: z.infer<ZodObject<TShape>>, context: ToolContext<TConfig>): Promise<ToolReturnValue> | ToolReturnValue
+  execute(
+    args: z.infer<ZodObject<TShape>>,
+    context: ToolContext<TConfig>
+  ): Promise<ToolReturnValue> | ToolReturnValue
 }
 
 export interface DefinedTool<
@@ -47,9 +49,7 @@ export interface DefinedTool<
   readonly platforms?: readonly PluginPlatform[]
   readonly appIds?: readonly PluginAppId[]
   readonly parameters: ZodObject<TShape>
-  /** 由 Zod Schema 自动生成的标准 JSON Schema (type=object)，可直接喂给 LLM */
   readonly jsonSchema: Record<string, unknown>
-  /** 先做 Zod 运行时参数校验，通过后再执行底层函数 */
   invoke(rawArgs: Record<string, unknown>, context: ToolContext<TConfig>): Promise<ToolExecutionResult>
 }
 
@@ -62,14 +62,10 @@ export function zodToToolJsonSchema<TShape extends ZodRawShape>(
 ): Record<string, unknown> {
   const raw = z.toJSONSchema(schema) as Record<string, unknown>
   const cleaned = { ...raw }
-  // 去掉 $schema 元字段，保持传给 OpenAI / 各类 LLM 端点的 JSON Schema 干净兼容
   delete cleaned.$schema
   return cleaned
 }
 
-/**
- * 定义单个工具：一次 Zod Schema 同时提供 TypeScript 静态推导、运行时入参校验与 LLM JSON Schema 生成。
- */
 export function defineTool<
   TShape extends ZodRawShape,
   TConfig extends Record<string, unknown> = Record<string, unknown>,
@@ -98,41 +94,81 @@ export function defineTool<
   }
 }
 
+export function defineUiExtension<
+  _TSlotContext = Record<string, unknown>,
+  _TConfig extends Record<string, unknown> = Record<string, unknown>,
+>(options: DefineUiExtensionOptions): DefinedUiExtension {
+  return {
+    id: options.id.trim(),
+    slot: options.slot.trim(),
+    platforms: options.platforms ? [...options.platforms] : undefined,
+    appIds: options.appIds ? [...options.appIds] : undefined,
+    order: options.order ?? 0,
+    component: options.component,
+  }
+}
+
+export type AnyDefinedUiExtension<
+  _TConfig extends Record<string, unknown> = Record<string, unknown>,
+> = DefinedUiExtension
+
 export interface DefinedToolPlugin<TConfig extends Record<string, unknown> = Record<string, unknown>> {
   readonly manifest: PluginManifest
   readonly tools: readonly DefinedTool<ZodRawShape, TConfig>[]
+  readonly uiExtensions: readonly AnyDefinedUiExtension<TConfig>[]
 }
 
+export type DefinedPlugin<TConfig extends Record<string, unknown> = Record<string, unknown>> =
+  DefinedToolPlugin<TConfig>
+
 export interface DefinePluginOptions<TConfig extends Record<string, unknown> = Record<string, unknown>> {
-  manifest: Omit<PluginManifest, 'guid' | 'tools' | 'skills' | 'platforms' | 'appIds' | 'dependencies'> & {
+  manifest: Omit<
+    PluginManifest,
+    'guid' | 'tools' | 'skills' | 'uiExtensions' | 'platforms' | 'appIds' | 'dependencies'
+  > & {
     guid?: PluginManifest['guid']
     platforms?: PluginManifest['platforms']
     appIds?: PluginManifest['appIds']
     dependencies?: PluginManifest['dependencies']
     tools?: PluginManifest['tools']
     skills?: PluginManifest['skills']
+    uiExtensions?: PluginManifest['uiExtensions']
   }
   tools?: readonly DefinedTool<ZodRawShape, TConfig>[]
+  uiExtensions?: readonly AnyDefinedUiExtension<TConfig>[]
 }
 
-/**
- * 将元数据契约与一组工具实现组装为完整插件：
- * - 若未显式提供 `guid`，自动基于 `id@version` 生成确定性 RFC 4122 UUIDv5；
- * - 若 manifest 未手写 tools 数组，自动从 defineTool 推导 name / description / platforms / appIds / parameters JSON Schema。
- */
 export function definePlugin<TConfig extends Record<string, unknown> = Record<string, unknown>>(
   options: DefinePluginOptions<TConfig>
 ): DefinedToolPlugin<TConfig> {
   const registeredTools = options.tools ?? []
+  const registeredUiExtensions = options.uiExtensions ?? []
+
   const manifestTools: PluginManifest['tools'] =
     options.manifest.tools ??
-    registeredTools.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      ...(tool.platforms ? { platforms: [...tool.platforms] } : {}),
-      ...(tool.appIds ? { appIds: [...tool.appIds] } : {}),
-      parameters: tool.jsonSchema,
-    }))
+    registeredTools.map((tool) => {
+      const entry: PluginManifest['tools'][number] = {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.jsonSchema,
+      }
+      if (tool.platforms) entry.platforms = [...tool.platforms]
+      if (tool.appIds) entry.appIds = [...tool.appIds]
+      return entry
+    })
+
+  const manifestUiExtensions: PluginManifest['uiExtensions'] =
+    options.manifest.uiExtensions ??
+    registeredUiExtensions.map((ext) => {
+      const entry: PluginManifest['uiExtensions'][number] = {
+        id: ext.id,
+        slot: ext.slot,
+        order: ext.order,
+      }
+      if (ext.platforms) entry.platforms = [...ext.platforms]
+      if (ext.appIds) entry.appIds = [...ext.appIds]
+      return entry
+    })
 
   return {
     manifest: {
@@ -143,7 +179,9 @@ export function definePlugin<TConfig extends Record<string, unknown> = Record<st
       dependencies: options.manifest.dependencies ?? [],
       tools: manifestTools,
       skills: options.manifest.skills ?? [],
+      uiExtensions: manifestUiExtensions,
     },
     tools: registeredTools,
+    uiExtensions: registeredUiExtensions,
   }
 }

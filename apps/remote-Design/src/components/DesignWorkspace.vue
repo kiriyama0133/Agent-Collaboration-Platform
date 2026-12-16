@@ -14,8 +14,8 @@ import { useEditor } from '@open-pencil/vue'
 import { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 import { History, Loader2, Plus } from 'lucide-vue-next'
+import { syncInstalledPluginsToRegistry } from '@agent/tools'
 import { useDesignStore } from '../stores/designStore'
-import { ensureOpenPencilToolsRegistered } from '../services/designTools'
 import DesignAiChat from './DesignAiChat.vue'
 
 /** SplitPane 面板必须使用模块级常量数组，避免重渲染时重置拖拽宽度 */
@@ -29,15 +29,18 @@ const { t } = useI18n()
 const store = useDesignStore()
 const editor = useEditor()
 
-ensureOpenPencilToolsRegistered()
+void syncInstalledPluginsToRegistry()
 useEditorKeyboard()
 useStudioShortcuts()
 
 const canvasReady = ref(false)
 const canvasError = ref<string | null>(null)
+const inspectorTab = ref<'design' | 'code' | 'ai'>('design')
 const aiChatRef = ref<InstanceType<typeof DesignAiChat> | null>(null)
 
+// 仅在真正打开 </> SVG 标签页时才执行整幅画布 SVG 导出，避免 AI 高频绘制期间每步全量生成大型路径字符串
 const svgPreview = computed(() => {
+  if (inspectorTab.value !== 'code') return ''
   void editor.state.sceneVersion
   try {
     return store.exportSvgMarkup()
@@ -206,6 +209,7 @@ onBeforeUnmount(() => {
 
       <template #inspector>
         <StudioInspectorPanel
+          v-model:active-tab="inspectorTab"
           :svg-preview="svgPreview"
           :document-name="store.activeCanvas?.name ?? t('design.title')"
           @import-file="handleImportFile"

@@ -5,3 +5,5 @@
  * - 引入时通过 Module Federation `singleton: true` 与宿主共享同一份运行时（含统一 `toaster`）。
  */
 export * from '@agent/design-system'
+export { ensurePluginUiRuntime, PluginSlot } from './pluginUi'
+export { McpSettingsPanel } from './mcpSettings'

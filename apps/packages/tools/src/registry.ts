@@ -126,5 +126,10 @@ export class ToolRegistry {
   }
 }
 
+const TOOL_REGISTRY_KEY = Symbol.for('@agent/tools/tool-registry')
+const globalRegistryBag = globalThis as Record<PropertyKey, unknown>
+
 /** 全局唯一默认工具注册中心 */
-export const toolRegistry = new ToolRegistry()
+export const toolRegistry: ToolRegistry =
+  (globalRegistryBag[TOOL_REGISTRY_KEY] as ToolRegistry | undefined) ??
+  ((globalRegistryBag[TOOL_REGISTRY_KEY] = new ToolRegistry()) as ToolRegistry)

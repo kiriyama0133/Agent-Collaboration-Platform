@@ -1,4 +1,4 @@
-import { definePlugin, defineTool, z, type ToolImageOutput } from '@kiriyama-agent/tool-sdk'
+import { definePlugin, defineTool, z, type ToolImageOutput } from '@kiriyama-agent/plugin-tool'
 
 export const SCREENSHOT_TOOL_NAME = 'capture_screenshot'
 

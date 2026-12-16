@@ -24,7 +24,8 @@ public sealed class DesignTurnRunner(
     IAiSettings aiSettings,
     ISessionStore store,
     IClientToolBroker clientToolBroker,
-    ILogger<DesignTurnRunner> logger)
+    ILogger<DesignTurnRunner> logger,
+    IMcpToolProvider? mcpTools = null)
 {
     public const int DefaultMaxRounds = 50;
     public const int MaxRoundsCeiling = 100;
@@ -91,13 +92,16 @@ public sealed class DesignTurnRunner(
             var state = new DesignTurnState(adapter, effectiveBudget, maxRounds);
 
             var activeTools = clientToolBroker.Resolve(connectionId, turn.CanvasId).ToList();
+            var mcpFunctions = mcpTools is not null
+                ? await mcpTools.ResolveToolsAsync(cancellationToken)
+                : [];
             var trimmed = DesignContextWindow.Trim(DesignMessageFactory.BuildMessages(turn.Messages), effectiveBudget);
             await writer.WriteAsync(
                 ChatStreamEvents.TurnStarted(model, trimmed.EstimatedTokens, effectiveBudget, trimmed.DroppedMessages),
                 cancellationToken);
 
             ChatClientAgent BuildAgent(string name, string? instructions, IReadOnlyList<IClientTool> tools, int rounds)
-                => CreateChatClientAgent(name, instructions, rawClient, tools, rounds, state, writer);
+                => CreateChatClientAgent(name, instructions, rawClient, tools, mcpFunctions, rounds, state, writer);
 
             var stopwatch = Stopwatch.StartNew();
 
@@ -162,11 +166,12 @@ public sealed class DesignTurnRunner(
         string? instructions,
         IChatClient rawClient,
         IReadOnlyList<IClientTool> tools,
+        IReadOnlyList<AIFunction> mcpFunctions,
         int maxRounds,
         DesignTurnState state,
         ChannelWriter<ChatStreamEvent> writer)
     {
-        var wrappedTools = DesignToolAdapters.WrapAll(tools, state, writer, logger);
+        var wrappedTools = DesignToolAdapters.WrapAll(tools, mcpFunctions, state, writer, logger);
         var streamMiddleware = new DesignStreamingMiddleware(rawClient, state, writer);
         var pipelineClient = new ChatClientBuilder(streamMiddleware)
             .UseFunctionInvocation(loggerFactory: null, configure: fic =>

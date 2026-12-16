@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { VirtualList } from '@agent/design-system'
 import { useEditor } from '@open-pencil/vue'
 import { AppearanceControlsRoot } from '@open-pencil/vue/primitives/AppearanceControls'
 import { FillRoot, FillSwatch } from '@open-pencil/vue/primitives/Fill'
@@ -47,12 +48,16 @@ import StudioSection from './StudioSection.vue'
 
 type ExportFormat = 'svg' | 'png' | 'fig'
 
+export type StudioInspectorTab = 'design' | 'code' | 'ai'
+
 const props = defineProps<{
   svgPreview?: string
   documentName?: string
+  activeTab?: StudioInspectorTab
 }>()
 
 const emit = defineEmits<{
+  'update:activeTab': [tab: StudioInspectorTab]
   importFile: [file: File]
   importFig: [file: File]
   exportFig: []
@@ -62,7 +67,14 @@ const emit = defineEmits<{
 }>()
 
 const editor = useEditor()
-const activeTab = ref<'design' | 'code' | 'ai'>('design')
+const innerTab = ref<StudioInspectorTab>('design')
+const activeTab = computed<StudioInspectorTab>({
+  get: () => props.activeTab ?? innerTab.value,
+  set: (next) => {
+    innerTab.value = next
+    emit('update:activeTab', next)
+  },
+})
 const selectedExportFormat = ref<ExportFormat>('svg')
 const wordWrap = ref(false)
 const isDropHover = ref(false)
@@ -130,8 +142,13 @@ const canDistribute = computed(() => {
   return editor.canDistributeNodes(Array.from(editor.state.selectedIds))
 })
 
-const svgByteSize = computed(() => formatSvgByteSize(props.svgPreview ?? ''))
-const highlightedSvgLines = computed(() => tokenizeSvgLines(props.svgPreview ?? ''))
+const svgByteSize = computed(() =>
+  activeTab.value === 'code' ? formatSvgByteSize(props.svgPreview ?? '') : '0 B'
+)
+const highlightedSvgLines = computed(() =>
+  activeTab.value === 'code' ? tokenizeSvgLines(props.svgPreview ?? '') : []
+)
+const keyOfSvgLine = (line: { lineNumber: number }) => String(line.lineNumber)
 
 function tokenClass(kind: SvgTokenKind): string {
   switch (kind) {
@@ -830,28 +847,30 @@ function numericValue(value: number | symbol, fallback = 0): number {
         </div>
       </div>
 
-      <!-- 语法高亮代码区 -->
+      <!-- 语法高亮代码区（虚拟滚动：几千行矢量路径也只挂载视口内行，杜绝数万 span 撑爆内存） -->
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/35 p-3">
-        <div
+        <VirtualList
+          :items="highlightedSvgLines"
+          :item-key="keyOfSvgLine"
+          :estimate-size="24"
+          :overscan="12"
           class="min-h-0 flex-1 overflow-auto rounded-xl border border-border bg-card p-3 font-mono text-[11.5px] leading-6 select-text"
         >
-          <div
-            v-for="line in highlightedSvgLines"
-            :key="line.lineNumber"
-            class="grid grid-cols-[24px_minmax(0,1fr)] gap-x-2.5"
-          >
-            <span class="text-right text-muted-foreground/70 select-none">
-              {{ line.lineNumber }}
-            </span>
-            <span :class="wordWrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre'">
-              <span
-                v-for="(token, tokenIdx) in line.tokens"
-                :key="tokenIdx"
-                :class="tokenClass(token.kind)"
-              >{{ token.text }}</span>
-            </span>
-          </div>
-        </div>
+          <template #default="{ item: line }">
+            <div class="grid grid-cols-[28px_minmax(0,1fr)] gap-x-2.5">
+              <span class="text-right text-muted-foreground/70 select-none">
+                {{ line.lineNumber }}
+              </span>
+              <span :class="wordWrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre'">
+                <span
+                  v-for="(token, tokenIdx) in line.tokens"
+                  :key="tokenIdx"
+                  :class="tokenClass(token.kind)"
+                >{{ token.text }}</span>
+              </span>
+            </div>
+          </template>
+        </VirtualList>
       </div>
     </div>
 

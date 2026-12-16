@@ -22,8 +22,9 @@ export default defineConfig(({ mode }) => {
     envDir,
     resolve: {
       alias: {
-        // 允许根目录 tools/openpencil-plugin 等外部插件源码解析工作区内的 @kiriyama-agent/tool-sdk
-        '@kiriyama-agent/tool-sdk': resolve(__dirname, '../packages/tool-sdk/src/index.ts'),
+        // 允许根目录 tools/* 外部插件源码解析工作区内的 @kiriyama-agent/plugin-tool
+        '@kiriyama-agent/plugin-tool/ui': resolve(__dirname, '../packages/plugin-tool/src/ui.ts'),
+        '@kiriyama-agent/plugin-tool': resolve(__dirname, '../packages/plugin-tool/src/index.ts'),
       },
     },
     plugins: [

@@ -46,7 +46,7 @@ export function registerFileSystem(create: () => Promise<FileSystemBackend>): vo
   state.createBackend = create
   state.backendPending = null
   state.appPending = null
-  state.activeProjectId = null
+  // 保留已激活的 activeProjectId（微前端多入口/热重载重复执行 bootstrap 时不丢失当前打开项目）
   state.projectPending = null
 }
 

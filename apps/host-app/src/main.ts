@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { i18n } from '@agent/locales'
 import { pinia } from '@agent/app-state'
 import { claimHostBridge } from '@agent/platform'
+import { ensurePluginUiRuntime } from '@kiriyama-agent/remote-sdk/ui'
 import { bindHostPluginExecutor, syncInstalledPluginsToRegistry } from '@agent/tools'
 import './style.css'
 import App from './App.vue'
@@ -15,6 +16,7 @@ if (hostPrivileged) {
 }
 
 initPreferences()
+ensurePluginUiRuntime()
 void useAppSettings().load()
 void syncInstalledPluginsToRegistry()
 

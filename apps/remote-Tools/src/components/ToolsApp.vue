@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import {
   Accordion,
   ArkDialog,
@@ -15,16 +15,13 @@ import {
 } from '@agent/design-system'
 import { MarkdownRender } from '@agent/design-system/markdown'
 import { useI18n } from '@agent/locales'
-import type { McpPluginDescriptorDto } from '@agent/api-client'
 import type { InstalledRemoteAppDto } from '@agent/platform'
-import type { McpServerRecord } from '@agent/tools'
 import {
   AlertCircle,
   BookOpen,
   Blocks,
   Download,
   PackagePlus,
-  Plug,
   Plus,
   RotateCcw,
   Settings2,
@@ -32,22 +29,15 @@ import {
   Wrench,
   X,
 } from 'lucide-vue-next'
-import {
-  useToolsCatalog,
-  type BuiltinPluginEntry,
-  type UpsertMcpPayload,
-} from '../composables/useToolsCatalog'
+import { useToolsCatalog, type BuiltinPluginEntry } from '../composables/useToolsCatalog'
 import { useRemoteAppsCatalog } from '../composables/useRemoteAppsCatalog'
 import PluginConfigDialog from './PluginConfigDialog.vue'
 
 const { t } = useI18n()
 
-const activeTab = ref<'builtin' | 'apps' | 'mcp'>('builtin')
+const activeTab = ref<'builtin' | 'apps'>('builtin')
 const dialogOpen = ref(false)
-const dialogMode = ref<'builtin' | 'mcp'>('builtin')
 const activeBuiltin = ref<BuiltinPluginEntry | undefined>(undefined)
-const activeMcpPlugin = ref<McpPluginDescriptorDto | undefined>(undefined)
-const editingMcpRecord = ref<McpServerRecord | undefined>(undefined)
 
 // 拖拽安装遮罩、安装忙碌态与错误弹窗状态
 const dragDepth = ref(0)
@@ -61,7 +51,6 @@ const installErrorMessage = ref('')
 type PendingRemoveTarget =
   | { kind: 'builtin'; id: string; name: string }
   | { kind: 'remote-app'; id: string; name: string }
-  | { kind: 'mcp'; id: string; name: string }
 
 const confirmRemoveOpen = ref(false)
 const removingTool = ref(false)
@@ -79,25 +68,11 @@ const {
   searchQuery,
   installedBuiltin,
   availableBuiltin,
-  installedMcp,
-  availablePlugins,
-  refreshBackendPlugins,
   installDroppedFile,
   saveBuiltinPlugin,
   toggleBuiltinPlugin,
   uninstallBuiltinPlugin,
-  upsertMcpServer,
-  toggleMcpServer,
-  removeMcpServer,
 } = useToolsCatalog()
-
-let mcpLoadedOnce = false
-watch(activeTab, (tab) => {
-  if (tab === 'mcp' && !mcpLoadedOnce) {
-    mcpLoadedOnce = true
-    void refreshBackendPlugins()
-  }
-})
 
 const {
   hasRemoteAppsBridge,
@@ -111,9 +86,8 @@ const {
 } = useRemoteAppsCatalog(() => installedBuiltin.value, searchQuery)
 
 const tabItems = computed<TabItem[]>(() => [
-  { value: 'builtin', label: t('tools.tabs.builtin'), icon: Wrench },
+  { value: 'builtin', label: '扩展插件', icon: Wrench },
   { value: 'apps', label: '扩展微应用', icon: Blocks },
-  { value: 'mcp', label: t('tools.tabs.mcp'), icon: Plug },
 ])
 
 const builtinSections = computed<AccordionSection[]>(() => [
@@ -131,50 +105,8 @@ const builtinSections = computed<AccordionSection[]>(() => [
   },
 ])
 
-const mcpSections = computed<AccordionSection[]>(() => [
-  {
-    value: 'installed',
-    title: t('tools.groups.installed'),
-    description: t('tools.groups.installedDesc'),
-    badge: installedMcp.value.length,
-  },
-  {
-    value: 'available',
-    title: t('tools.groups.available'),
-    description: t('tools.groups.availableDesc'),
-    badge: availablePlugins.value.length,
-  },
-])
-
 function openEditBuiltin(entry: BuiltinPluginEntry) {
-  dialogMode.value = 'builtin'
   activeBuiltin.value = entry
-  activeMcpPlugin.value = undefined
-  editingMcpRecord.value = undefined
-  dialogOpen.value = true
-}
-
-function openInstallMcpPlugin(plugin: McpPluginDescriptorDto) {
-  dialogMode.value = 'mcp'
-  activeBuiltin.value = undefined
-  editingMcpRecord.value = undefined
-  activeMcpPlugin.value = plugin
-  dialogOpen.value = true
-}
-
-function openCustomMcp() {
-  dialogMode.value = 'mcp'
-  activeBuiltin.value = undefined
-  editingMcpRecord.value = undefined
-  activeMcpPlugin.value = undefined
-  dialogOpen.value = true
-}
-
-function openEditMcp(record: McpServerRecord) {
-  dialogMode.value = 'mcp'
-  activeBuiltin.value = undefined
-  editingMcpRecord.value = record
-  activeMcpPlugin.value = availablePlugins.value.find((p) => p.id === record.pluginId)
   dialogOpen.value = true
 }
 
@@ -192,15 +124,6 @@ function requestUninstallBuiltin(entry: BuiltinPluginEntry) {
     kind: 'builtin',
     id: entry.manifest.id,
     name: entry.manifest.name,
-  }
-  confirmRemoveOpen.value = true
-}
-
-function requestRemoveMcp(record: McpServerRecord) {
-  pendingRemove.value = {
-    kind: 'mcp',
-    id: record.id,
-    name: record.name,
   }
   confirmRemoveOpen.value = true
 }
@@ -226,25 +149,13 @@ async function confirmRemove() {
       return
     }
 
-    if (target.kind === 'remote-app') {
-      const removed = await uninstallRemoteApp(target.id)
-      confirmRemoveOpen.value = false
-      pendingRemove.value = null
-      if (removed) {
-        toaster.success({ title: `已卸载扩展微应用「${target.name}」` })
-      } else {
-        toaster.error({ title: `卸载「${target.name}」失败` })
-      }
-      return
-    }
-
-    const removed = removeMcpServer(target.id)
+    const removed = await uninstallRemoteApp(target.id)
     confirmRemoveOpen.value = false
     pendingRemove.value = null
     if (removed) {
-      toaster.success({ title: t('tools.confirmRemove.mcpSuccess', { name: target.name }) })
+      toaster.success({ title: `已卸载扩展微应用「${target.name}」` })
     } else {
-      toaster.error({ title: t('tools.confirmRemove.failed', { name: target.name }) })
+      toaster.error({ title: `卸载「${target.name}」失败` })
     }
   } finally {
     removingTool.value = false
@@ -386,17 +297,6 @@ async function handleOtaInstall() {
     installingPackageName.value = ''
   }
 }
-
-function handleSaveMcp(payload: UpsertMcpPayload) {
-  const result = upsertMcpServer(payload)
-  if (!result.ok) {
-    toaster.error({ title: t('tools.mcpForm.invalidConfig'), description: result.error })
-    return
-  }
-
-  dialogOpen.value = false
-  toaster.success({ title: t('tools.mcpForm.saved') })
-}
 </script>
 
 <template>
@@ -504,11 +404,6 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
           :debounce-ms="250"
           class="w-64"
         />
-
-        <Button v-if="activeTab === 'mcp'" size="sm" @click="openCustomMcp">
-          <Plus class="size-3.5" />
-          {{ t('tools.actions.addCustomMcp') }}
-        </Button>
       </div>
     </header>
 
@@ -518,7 +413,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
         :model-value="activeTab"
         :items="tabItems"
         variant="line"
-        @update:model-value="(val) => (activeTab = val as 'builtin' | 'apps' | 'mcp')"
+        @update:model-value="(val) => (activeTab = val as 'builtin' | 'apps')"
       />
 
       <div class="min-h-0 flex-1 overflow-y-auto py-4">
@@ -578,6 +473,13 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
                         class="font-mono text-[10px]"
                       >
                         {{ appId }}
+                      </Badge>
+                      <Badge
+                        v-if="entry.manifest.uiExtensions.length > 0"
+                        variant="secondary"
+                        class="text-[10px]"
+                      >
+                        UI ×{{ entry.manifest.uiExtensions.length }}
                       </Badge>
                     </div>
                     <div
@@ -685,6 +587,13 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
                       >
                         {{ appId }}
                       </Badge>
+                      <Badge
+                        v-if="entry.manifest.uiExtensions.length > 0"
+                        variant="secondary"
+                        class="text-[10px]"
+                      >
+                        UI ×{{ entry.manifest.uiExtensions.length }}
+                      </Badge>
                     </div>
                     <div
                       v-if="entry.manifest.guid"
@@ -722,7 +631,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
         </Accordion>
 
         <!-- 扩展微应用 Tab（动态安装 / OTA 升级 / 回滚 / README 详情） -->
-        <div v-else-if="activeTab === 'apps'" class="space-y-4">
+        <div v-else class="space-y-4">
           <div
             v-if="hasRemoteAppsBridge"
             class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3"
@@ -866,108 +775,13 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
             </div>
           </div>
         </div>
-
-        <!-- MCP 工具 Tab -->
-        <Accordion
-          v-else
-          :items="mcpSections"
-          :default-value="['installed', 'available']"
-        >
-          <template #installed>
-            <p v-if="installedMcp.length === 0" class="py-3 text-center text-xs text-muted-foreground">
-              {{ searchQuery ? t('tools.emptySearch') : t('tools.emptyInstalled') }}
-            </p>
-            <div v-else class="space-y-2.5">
-              <div
-                v-for="record in installedMcp"
-                :key="record.id"
-                class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3"
-              >
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="truncate text-sm font-medium text-foreground">{{ record.name }}</span>
-                    <Badge variant="secondary">{{ record.transportType }}</Badge>
-                    <Badge v-if="record.pluginId" variant="outline">{{ record.pluginId }}</Badge>
-                  </div>
-                  <p class="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                    {{ record.endpointOrCommand }}
-                  </p>
-                </div>
-
-                <div class="flex shrink-0 items-center gap-2">
-                  <Switch
-                    :model-value="record.enabled"
-                    :aria-label="record.enabled ? t('tools.actions.enable') : t('tools.actions.disable')"
-                    @update:model-value="toggleMcpServer(record.id)"
-                  />
-                  <Button variant="ghost" size="icon" class="h-8 w-8" @click="openEditMcp(record)">
-                    <Settings2 class="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    class="h-8 w-8 text-destructive hover:text-destructive"
-                    :title="t('tools.actions.remove')"
-                    @click="requestRemoveMcp(record)"
-                  >
-                    <Trash2 class="size-4" />
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </template>
-
-          <template #available>
-            <p
-              v-if="availablePlugins.length === 0"
-              class="py-3 text-center text-xs text-muted-foreground"
-            >
-              {{ searchQuery ? t('tools.emptySearch') : t('tools.emptyAvailable') }}
-            </p>
-
-            <div v-else class="grid gap-3 sm:grid-cols-2">
-              <div
-                v-for="plugin in availablePlugins"
-                :key="plugin.id"
-                class="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-4"
-              >
-                <div class="space-y-1.5">
-                  <div class="flex items-start justify-between gap-2">
-                    <h3 class="text-sm font-semibold text-foreground">{{ plugin.displayName }}</h3>
-                    <Badge variant="secondary">DLL Plugin</Badge>
-                  </div>
-                  <p class="text-xs leading-relaxed text-muted-foreground">{{ plugin.description }}</p>
-                  <p v-if="plugin.defaultEndpoint" class="truncate font-mono text-[11px] text-muted-foreground/80">
-                    {{ plugin.defaultEndpoint }}
-                  </p>
-                </div>
-
-                <div class="flex items-center justify-between gap-2 pt-1">
-                  <div class="flex flex-wrap gap-1">
-                    <Badge v-for="tr in plugin.supportedTransports" :key="tr" variant="outline">
-                      {{ tr }}
-                    </Badge>
-                  </div>
-                  <Button size="sm" @click="openInstallMcpPlugin(plugin)">
-                    <Plus class="size-3.5" />
-                    {{ t('tools.actions.install') }}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </template>
-        </Accordion>
       </div>
     </div>
 
     <PluginConfigDialog
       v-model:open="dialogOpen"
-      :mode="dialogMode"
       :builtin-plugin="activeBuiltin"
-      :mcp-plugin="activeMcpPlugin"
-      :editing-mcp="editingMcpRecord"
       @save-builtin="handleSaveBuiltin"
-      @save-mcp="handleSaveMcp"
     />
 
     <!-- 微应用 README 详情抽屉 -->
@@ -1036,11 +850,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
                 <Trash2 class="size-4" />
               </div>
               <ArkDialog.Title class="text-base font-semibold text-foreground">
-                {{
-                  pendingRemove?.kind === 'mcp'
-                    ? t('tools.confirmRemove.mcpTitle')
-                    : t('tools.confirmRemove.title')
-                }}
+                {{ t('tools.confirmRemove.title') }}
               </ArkDialog.Title>
             </div>
             <ArkDialog.CloseTrigger as-child>
@@ -1052,11 +862,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
 
           <div class="px-5 py-4">
             <ArkDialog.Description class="text-xs leading-relaxed text-muted-foreground">
-              {{
-                pendingRemove?.kind === 'mcp'
-                  ? t('tools.confirmRemove.mcpDesc', { name: pendingRemove.name })
-                  : t('tools.confirmRemove.builtinDesc', { name: pendingRemove?.name ?? '' })
-              }}
+              {{ t('tools.confirmRemove.builtinDesc', { name: pendingRemove?.name ?? '' }) }}
             </ArkDialog.Description>
           </div>
 
@@ -1075,11 +881,7 @@ function handleSaveMcp(payload: UpsertMcpPayload) {
               :disabled="removingTool"
               @click="confirmRemove"
             >
-              {{
-                pendingRemove?.kind === 'mcp'
-                  ? t('tools.confirmRemove.confirmMcp')
-                  : t('tools.confirmRemove.confirm')
-              }}
+              {{ t('tools.confirmRemove.confirm') }}
             </Button>
           </div>
         </ArkDialog.Content>

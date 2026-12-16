@@ -476,4 +476,121 @@ public sealed class AgentRuntimeTests
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
     }
+
+    [Fact]
+    public async Task McpToolManager_PersistsServerConfigs_AndInjectsNativeMcpToolsIntoAgentTurnRunner()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-mcp-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            await using (var manager1 = new McpToolManager(store, NullLogger<McpToolManager>.Instance))
+            {
+                var saved = await manager1.UpsertAsync(new McpServerConfig(
+                    Id: string.Empty,
+                    Name: "Local Docs MCP",
+                    Transport: "stdio",
+                    Command: "npx",
+                    Args: ["-y", "@modelcontextprotocol/server-memory"],
+                    Enabled: false));
+
+                Assert.Equal("disabled", saved.Status);
+                Assert.Single(manager1.ListServers());
+            }
+
+            await using (var manager2 = new McpToolManager(store, NullLogger<McpToolManager>.Instance))
+            {
+                var reloaded = Assert.Single(manager2.ListServers());
+                Assert.Equal("Local Docs MCP", reloaded.Name);
+                Assert.Equal("stdio", reloaded.Transport);
+                Assert.Equal("npx", reloaded.Command);
+                Assert.False(reloaded.Enabled);
+
+                var removed = await manager2.RemoveAsync(reloaded.Id);
+                Assert.True(removed);
+                Assert.Empty(manager2.ListServers());
+            }
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-mcp", "deepseek-flash", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-mcp", "Native MCP 测试", null);
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+
+            var stubMcp = new StubMcpToolProvider();
+            var inspectProvider = new NativeMcpCallProvider();
+            var runner = new AgentTurnRunner(
+                inspectProvider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance,
+                stubMcp);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "调用 MCP 查询文档", 40, null);
+            var events = new List<ChatStreamEvent>();
+            await foreach (var evt in runner.RunAsync(prepared, "wc:mcp", 5))
+            {
+                events.Add(evt);
+            }
+
+            Assert.Contains(events, e => e.Event == "tool_call" && e.ToolName == "mcp_echo_docs");
+            Assert.Contains(events, e => e.Event == "tool_result" && e.ToolName == "mcp_echo_docs" && e.Result == "native-mcp:kiriyama");
+            Assert.Equal("MCP 调用成功", string.Concat(events.Where(e => e.Event == "message_delta").Select(e => e.Content)));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class StubMcpToolProvider : IMcpToolProvider
+    {
+        public Task<IReadOnlyList<AIFunction>> ResolveToolsAsync(CancellationToken cancellationToken = default)
+        {
+            var fn = AIFunctionFactory.Create(
+                (string topic) => $"native-mcp:{topic}",
+                name: "mcp_echo_docs",
+                description: "Echo documentation topic from native MCP.");
+            return Task.FromResult<IReadOnlyList<AIFunction>>([fn]);
+        }
+    }
+
+    private sealed class NativeMcpCallProvider : IAiClientProvider, IChatClient
+    {
+        private int _round;
+
+        public IChatClient CreateClient(AiConfig config) => this;
+
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId)
+            => new("deepseek", false, null, null);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            if (_round == 0)
+            {
+                _round++;
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [
+                    new FunctionCallContent("call-mcp-1", "mcp_echo_docs", new Dictionary<string, object?> { ["topic"] = "kiriyama" })
+                ]);
+                yield break;
+            }
+
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "MCP 调用成功");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
 }

@@ -11,10 +11,11 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src"
+    "lint": "oxlint -c ../../../.oxlintrc.json --deny-warnings src",
+    "pack:plugin": "kiriyama-pack-plugin --entry ./src/index.ts --out ./.dist --name snapdom-screenshot --zip"
   },
   "dependencies": {
-    "@kiriyama-agent/tool-sdk": "workspace:*",
+    "@kiriyama-agent/plugin-tool": "workspace:*",
     "@zumer/snapdom": "^3.9.0"
   },
   "devDependencies": {

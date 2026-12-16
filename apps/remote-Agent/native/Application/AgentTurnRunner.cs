@@ -25,7 +25,8 @@ public sealed class AgentTurnRunner(
     ISessionStore store,
     IEnumerable<IAgentTool> serverTools,
     IClientToolBroker clientToolBroker,
-    ILogger<AgentTurnRunner> logger)
+    ILogger<AgentTurnRunner> logger,
+    IMcpToolProvider? mcpTools = null)
 {
     public const int DefaultMaxRounds = 50;
     public const int MaxRoundsCeiling = 100;
@@ -93,8 +94,12 @@ public sealed class AgentTurnRunner(
                     : null;
             var state = new AgentTurnState(adapter, effectiveBudget, maxRounds);
 
+            var mcpFunctions = mcpTools is not null
+                ? await mcpTools.ResolveToolsAsync(cancellationToken)
+                : [];
             var activeTools = _serverTools
                 .Where(t => t.IsAvailable)
+                .Concat(mcpFunctions.Select(fn => (IAgentTool)new McpFunctionAgentTool(fn)))
                 .Concat(clientToolBroker.Resolve(connectionId, turn.ProjectId))
                 .ToList();
 
@@ -211,5 +216,10 @@ public sealed class AgentTurnRunner(
             logger.LogError(ex, "Failed to persist agent turn for {ConversationId}", record.ConversationId);
             return "回复已生成，但写入本地数据库失败";
         }
+    }
+
+    private sealed class McpFunctionAgentTool(AIFunction function) : IAgentTool
+    {
+        public AITool Definition => function;
     }
 }

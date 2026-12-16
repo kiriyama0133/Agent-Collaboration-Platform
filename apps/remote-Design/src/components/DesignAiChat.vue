@@ -42,6 +42,7 @@ import {
   listDesignConversations,
   loadDesignConversationMessages,
   runDesignAgentTurn,
+  setDesignStyleSession,
   submitDesignPlanDecision,
 } from '../services/designAgentSession'
 import {
@@ -55,7 +56,6 @@ import {
   type PaletteSwatchItem,
   type StylePresetOption,
 } from '../services/designMentions'
-import { resetStyleGuideSession, setStyleGuideSession } from '../services/designStyleGuides'
 import { getSemanticTokenPalette, rgbaToHex } from '../services/designTokens'
 import { bindMafRuntime, onMafRuntimeBound, onMafSettingsChanged } from '../services/mafRuntime'
 import DesignLayerMentionPopover from './DesignLayerMentionPopover.vue'
@@ -132,6 +132,43 @@ const mentionActiveIndex = ref(0)
 
 let activeAbort: AbortController | null = null
 let loadToken = 0
+const activePreviewBlobUrls = new Set<string>()
+const insightsCache = new Map<string, { content: string; layerCount: number; value: AssistantStructuredInsights }>()
+
+/**
+ * 将工具返回的大型 data:image/...;base64 字符串转为可回收的 blob: URL，
+ * 避免多轮画布预览在 Vue 响应式树与 V8 堆里长期驻留数十 MB UTF-16 base64 字符串。
+ */
+function toLightweightPreviewImages<T extends { name: string; mediaType: string; dataUrl: string; size: number }>(
+  images?: T[]
+): T[] | undefined {
+  if (!images || images.length === 0) return undefined
+  return images.map((img) => {
+    if (!img.dataUrl.startsWith('data:')) return img
+    const comma = img.dataUrl.indexOf(',')
+    if (comma < 0) return img
+    try {
+      const binary = atob(img.dataUrl.slice(comma + 1))
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i)
+      }
+      const url = URL.createObjectURL(new Blob([bytes], { type: img.mediaType || 'image/png' }))
+      activePreviewBlobUrls.add(url)
+      return { ...img, dataUrl: url }
+    } catch {
+      return img
+    }
+  })
+}
+
+function clearPreviewResources() {
+  for (const url of activePreviewBlobUrls) {
+    URL.revokeObjectURL(url)
+  }
+  activePreviewBlobUrls.clear()
+  insightsCache.clear()
+}
 
 function stopTurn() {
   activeAbort?.abort()
@@ -348,10 +385,17 @@ function handleDocumentPointerDown(event: MouseEvent) {
 }
 
 function insightsForMessage(message: DesignMessage): AssistantStructuredInsights {
-  if (message.role !== 'assistant' || message.status === 'streaming') {
+  if (message.role !== 'assistant' || message.status !== 'done' || !message.content) {
     return { hexColors: [], presets: [], referencedLayers: [] }
   }
-  return extractAssistantStructuredInsights(message.content, canvasLayers.value)
+  const layers = canvasLayers.value
+  const cached = insightsCache.get(message.id)
+  if (cached && cached.content === message.content && cached.layerCount === layers.length) {
+    return cached.value
+  }
+  const value = extractAssistantStructuredInsights(message.content, layers)
+  insightsCache.set(message.id, { content: message.content, layerCount: layers.length, value })
+  return value
 }
 
 function applyStylePreset(preset: StylePresetOption) {
@@ -391,8 +435,9 @@ async function openHistoryConversation(id: string) {
   try {
     const history = await loadDesignConversationMessages(id)
     if (token !== loadToken) return
+    clearPreviewResources()
     conversationId.value = id
-    setStyleGuideSession(id)
+    setDesignStyleSession(id)
     messages.value = history.map(toDesignMessage)
   } finally {
     if (token === loadToken) loadingHistory.value = false
@@ -402,6 +447,7 @@ async function openHistoryConversation(id: string) {
 async function restoreCanvasHistory(canvasId: string) {
   const token = ++loadToken
   loadingHistory.value = true
+  clearPreviewResources()
   messages.value = []
   mentionedLayers.value = []
   closeMentionPopover()
@@ -419,7 +465,7 @@ async function restoreCanvasHistory(canvasId: string) {
     const history = await loadDesignConversationMessages(latest.id)
     if (token !== loadToken) return
     conversationId.value = latest.id
-    setStyleGuideSession(latest.id)
+    setDesignStyleSession(latest.id)
     messages.value = history.map(toDesignMessage)
   } catch {
     // 后端未就绪时不阻塞画布编辑
@@ -430,7 +476,8 @@ async function restoreCanvasHistory(canvasId: string) {
 
 function startNewChat() {
   if (isRunning.value) return
-  if (conversationId.value) resetStyleGuideSession(conversationId.value)
+  setDesignStyleSession(`new-${Date.now()}`)
+  clearPreviewResources()
   messages.value = []
   mentionedLayers.value = []
   closeMentionPopover()
@@ -473,6 +520,7 @@ onUnmounted(() => {
   document.removeEventListener('mousedown', handleDocumentPointerDown)
   offRuntimeBound()
   offSettingsChanged()
+  clearPreviewResources()
 })
 
 const canSubmit = computed(
@@ -563,7 +611,8 @@ async function submit(promptText?: string, explicitMentions?: MentionedLayerRef[
           if (step) {
             step.result = result
             step.status = failed ? 'failed' : 'completed'
-            if (images?.length) step.images = images
+            const previewImages = toLightweightPreviewImages(images)
+            if (previewImages?.length) step.images = previewImages
           }
           const hasRunningTools = reactiveAssistant.steps.some(
             (item) => item.kind === 'tool' && item.status === 'running'
@@ -692,7 +741,8 @@ defineExpose({
       v-else
       :items="messages"
       :item-key="keyOfMessage"
-      :estimate-size="140"
+      :estimate-size="160"
+      :overscan="2"
       follow-latest
       class="min-h-0 flex-1"
     >
@@ -750,6 +800,13 @@ defineExpose({
               :typewriter="message.status === 'streaming'"
               :code-block-props="codeBlockProps"
               smooth-streaming="auto"
+              :max-live-nodes="0"
+              :viewport-priority="true"
+              :defer-nodes-until-visible="true"
+              :batch-rendering="true"
+              :render-batch-size="16"
+              :render-batch-delay="8"
+              :render-batch-budget-ms="4"
               :fade="false"
             />
 

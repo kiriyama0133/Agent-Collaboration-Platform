@@ -34,18 +34,23 @@ import {
   savePersistedCanvases,
   type PersistedCanvasRecord,
 } from '../composables/useDesignPersistence'
-import { getSemanticTokenPalette, resolveColorInput, rgbaToHex } from '../services/designTokens'
-import { getDesignStyleGuide } from '../services/designStyleGuides'
-import { auditCurrentPageLayout, measureTextMetrics } from '../services/layoutAudit'
-import { createVectorNodeFromPathData, updateVectorNodePathData } from '../services/vectorPathBuilder'
-
-function mapNodeType(rawType: string): DesignNode['type'] {
-  if (rawType === 'FRAME') return 'frame'
-  if (rawType === 'ELLIPSE') return 'ellipse'
-  if (rawType === 'TEXT') return 'text'
-  if (rawType === 'VECTOR' || rawType === 'STAR' || rawType === 'POLYGON') return 'path'
-  return 'rect'
-}
+import { getSemanticTokenPalette, rgbaToHex } from '../services/designTokens'
+import {
+  auditCurrentPageLayout,
+  measureBatchTextMetrics,
+  measureTextMetrics,
+} from '../services/layoutAudit'
+import {
+  createNodesBatch,
+  duplicateNodeSelective,
+  formatReceiptsByMode,
+  mapNodeType,
+  queryCanvasNodes,
+  readNodeReceipt as readSceneNodeReceipt,
+  reparentNodesBatch,
+  updateNodesBatch,
+  upsertNodesBatch,
+} from '../services/openpencilMutations'
 
 function countTreeNodes(nodes: DesignBundleTreeNode[]): number {
   let total = 0
@@ -536,21 +541,6 @@ export const useDesignStore = defineStore('openpencil-design', () => {
     )
   }
 
-  function getWorldOrigin(nodeId?: string): { x: number; y: number } {
-    let x = 0
-    let y = 0
-    let cursorId = nodeId
-    const pageId = editor.state.currentPageId
-    while (cursorId && cursorId !== pageId) {
-      const node = editor.getNode(cursorId)
-      if (!node) break
-      x += node.x
-      y += node.y
-      cursorId = node.parentId ?? undefined
-    }
-    return { x, y }
-  }
-
   function isDescendantOf(nodeId: string, ancestorId: string): boolean {
     let cursorId = editor.getNode(nodeId)?.parentId ?? undefined
     const pageId = editor.state.currentPageId
@@ -562,51 +552,7 @@ export const useDesignStore = defineStore('openpencil-design', () => {
   }
 
   function readNodeReceipt(nodeId: string, warnings?: string[]): DesignNodeReceipt | null {
-    const node = editor.getNode(nodeId)
-    if (!node) return null
-    const pageId = editor.state.currentPageId
-    const parentId = node.parentId && node.parentId !== pageId ? node.parentId : undefined
-    const parentOrigin = getWorldOrigin(parentId)
-    const children = editor.getChildren(node.id)
-
-    const receipt: DesignNodeReceipt = {
-      id: node.id,
-      parentId,
-      type: mapNodeType(node.type),
-      name: node.name,
-      x: Math.round(node.x * 100) / 100,
-      y: Math.round(node.y * 100) / 100,
-      worldX: Math.round((parentOrigin.x + node.x) * 100) / 100,
-      worldY: Math.round((parentOrigin.y + node.y) * 100) / 100,
-      width: Math.round(node.width * 100) / 100,
-      height: Math.round(node.height * 100) / 100,
-      fill: rgbaToHex(node.fills[0]?.color),
-      stroke: rgbaToHex(node.strokes[0]?.color),
-      strokeWidth: node.strokes[0]?.weight,
-      strokeAlign: node.strokes[0]?.align,
-      radius: node.cornerRadius,
-      opacity: node.opacity,
-      text: node.text || undefined,
-      fontSize: node.fontSize || undefined,
-    }
-    if (node.layoutMode && node.layoutMode !== 'NONE') {
-      receipt.layoutMode = node.layoutMode
-      receipt.itemSpacing = node.itemSpacing
-      receipt.paddingTop = node.paddingTop
-      receipt.paddingRight = node.paddingRight
-      receipt.paddingBottom = node.paddingBottom
-      receipt.paddingLeft = node.paddingLeft
-    }
-    if (children.length > 0) {
-      receipt.childIds = children.map((child) => child.id)
-    }
-    if (node.vectorNetwork) {
-      receipt.vectorVertexCount = node.vectorNetwork.vertices.length
-    }
-    if (warnings && warnings.length > 0) {
-      receipt.warnings = warnings
-    }
-    return receipt
+    return readSceneNodeReceipt(editor, nodeId, { warnings })
   }
 
   function listActivePages(): OpenPencilPageSummary[] {
@@ -642,57 +588,92 @@ export const useDesignStore = defineStore('openpencil-design', () => {
     }
   }
 
+  function collectDescendantTexts(rootId: string, limit = 6): string[] {
+    const samples: string[] = []
+    const walk = (parentId: string) => {
+      if (samples.length >= limit) return
+      for (const child of editor.getChildren(parentId)) {
+        if (child.type === 'TEXT' && child.text?.trim()) {
+          samples.push(child.text.trim().slice(0, 32))
+          if (samples.length >= limit) return
+        }
+        walk(child.id)
+        if (samples.length >= limit) return
+      }
+    }
+    walk(rootId)
+    return samples
+  }
+
+  function buildBundleNode(
+    node: ReturnType<Editor['getChildren']>[number],
+    depth: number,
+    maxDepth: number
+  ): DesignBundleTreeNode {
+    const mappedType = mapNodeType(node.type)
+    const entry: DesignBundleTreeNode = {
+      id: node.id,
+      type: mappedType,
+      name: node.name,
+      x: Math.round(node.x * 100) / 100,
+      y: Math.round(node.y * 100) / 100,
+      width: Math.round(node.width * 100) / 100,
+      height: Math.round(node.height * 100) / 100,
+    }
+
+    const fill = rgbaToHex(node.fills[0]?.color)
+    if (fill) entry.fill = fill
+
+    const stroke = rgbaToHex(node.strokes[0]?.color)
+    if (stroke) {
+      entry.stroke = stroke
+      entry.strokeWidth = Math.round((node.strokes[0]?.weight ?? 1) * 100) / 100
+      if (node.strokes[0]?.align && node.strokes[0].align !== 'INSIDE') {
+        entry.strokeAlign = node.strokes[0].align
+      }
+    }
+
+    if (node.cornerRadius > 0) entry.radius = Math.round(node.cornerRadius * 100) / 100
+    if (node.opacity < 0.999) entry.opacity = Math.round(node.opacity * 100) / 100
+
+    if (mappedType === 'text') {
+      if (node.text) entry.text = node.text
+      if (node.fontSize) entry.fontSize = Math.round(node.fontSize * 100) / 100
+      if (node.fontWeight && node.fontWeight !== 400) entry.fontWeight = node.fontWeight
+      if (node.textAlignHorizontal && node.textAlignHorizontal !== 'LEFT') {
+        entry.textAlign = node.textAlignHorizontal
+      }
+    }
+
+    if (node.layoutMode && node.layoutMode !== 'NONE') {
+      entry.layoutMode = node.layoutMode
+      if (node.itemSpacing) entry.itemSpacing = node.itemSpacing
+      if (node.paddingTop || node.paddingRight || node.paddingBottom || node.paddingLeft) {
+        entry.padding = [node.paddingTop, node.paddingRight, node.paddingBottom, node.paddingLeft]
+      }
+    }
+
+    const rawChildren = editor.getChildren(node.id)
+    if (rawChildren.length > 0) {
+      if (depth >= maxDepth) {
+        entry.folded = true
+        entry.childCount = rawChildren.length
+        entry.descendantCount = editor.graph.countDescendants(node.id)
+        const texts = collectDescendantTexts(node.id, 6)
+        if (texts.length > 0) entry.textPreview = texts
+      } else {
+        entry.children = rawChildren.map((child) => buildBundleNode(child, depth + 1, maxDepth))
+      }
+    }
+    return entry
+  }
+
   /**
-   * 紧凑层级树：省略冗余默认值（parentId、radius=0、opacity=1、非文本 fontSize、全 0 padding），
-   * 让 25+ 节点的完整页面也能在单次工具返回（< 8000 字符）内完整交付，避免被截断后反复补查。
+   * 紧凑层级树：小画布完整展开；多屏大画布（如 500+ 节点）自动按深度折叠深层叶子并附带 textPreview，
+   * 确保所有顶层 Frame 与模块卡片完整交付、绝不因超长被硬截断。
    */
-  function buildBundleTree(parentId: string): DesignBundleTreeNode[] {
-    return editor.getChildren(parentId).map((node) => {
-      const mappedType = mapNodeType(node.type)
-      const entry: DesignBundleTreeNode = {
-        id: node.id,
-        type: mappedType,
-        name: node.name,
-        x: Math.round(node.x * 100) / 100,
-        y: Math.round(node.y * 100) / 100,
-        width: Math.round(node.width * 100) / 100,
-        height: Math.round(node.height * 100) / 100,
-      }
-
-      const fill = rgbaToHex(node.fills[0]?.color)
-      if (fill) entry.fill = fill
-
-      const stroke = rgbaToHex(node.strokes[0]?.color)
-      if (stroke) {
-        entry.stroke = stroke
-        entry.strokeWidth = Math.round((node.strokes[0]?.weight ?? 1) * 100) / 100
-        if (node.strokes[0]?.align && node.strokes[0].align !== 'INSIDE') {
-          entry.strokeAlign = node.strokes[0].align
-        }
-      }
-
-      if (node.cornerRadius > 0) entry.radius = Math.round(node.cornerRadius * 100) / 100
-      if (node.opacity < 0.999) entry.opacity = Math.round(node.opacity * 100) / 100
-
-      if (mappedType === 'text') {
-        if (node.text) entry.text = node.text
-        if (node.fontSize) entry.fontSize = Math.round(node.fontSize * 100) / 100
-      }
-
-      if (node.layoutMode && node.layoutMode !== 'NONE') {
-        entry.layoutMode = node.layoutMode
-        if (node.itemSpacing) entry.itemSpacing = node.itemSpacing
-        if (node.paddingTop || node.paddingRight || node.paddingBottom || node.paddingLeft) {
-          entry.padding = [node.paddingTop, node.paddingRight, node.paddingBottom, node.paddingLeft]
-        }
-      }
-
-      const children = buildBundleTree(node.id)
-      if (children.length > 0) {
-        entry.children = children
-      }
-      return entry
-    })
+  function buildBundleTree(parentId: string, maxDepth = Number.POSITIVE_INFINITY): DesignBundleTreeNode[] {
+    return editor.getChildren(parentId).map((node) => buildBundleNode(node, 1, maxDepth))
   }
 
   // 全局桥接：将 @open-pencil/core 活 Editor 直接暴露给 @kiriyama-agent/tool-sdk 插件
@@ -731,6 +712,10 @@ export const useDesignStore = defineStore('openpencil-design', () => {
           text: node.text || undefined,
           fontSize: node.fontSize || undefined,
         }
+        if (node.type === 'TEXT') {
+          if (node.fontWeight !== 400) entry.fontWeight = node.fontWeight
+          if (node.textAlignHorizontal !== 'LEFT') entry.textAlign = node.textAlignHorizontal
+        }
         if (node.layoutMode && node.layoutMode !== 'NONE') {
           entry.layoutMode = node.layoutMode
           entry.itemSpacing = node.itemSpacing
@@ -756,26 +741,48 @@ export const useDesignStore = defineStore('openpencil-design', () => {
         nodes,
       }
     },
+    queryNodes: (options = {}) => {
+      assertTargetCanvas(options.canvasId)
+      return queryCanvasNodes(editor, options)
+    },
     getDesignBundle: (options = {}): DesignBundleResult => {
       const current = assertTargetCanvas(options.canvasId)
       editor.layOutStaleCurrentPage()
       const pages = listActivePages()
       const activePage = pages.find((page) => page.active)
 
-      let tree: DesignBundleTreeNode[]
+      let scopeNodeCount: number
       if (options.nodeId) {
         const root = editor.getNode(options.nodeId)
         if (!root) {
           throw new Error(`节点 "${options.nodeId}" 不存在`)
         }
-        const rootParent = root.parentId ?? editor.state.currentPageId
-        tree = buildBundleTree(rootParent).filter((item) => item.id === options.nodeId)
+        scopeNodeCount = 1 + editor.graph.countDescendants(options.nodeId)
       } else {
-        tree = buildBundleTree(editor.state.currentPageId)
+        scopeNodeCount = editor.getLayerTree().length
       }
 
+      const autoDepth =
+        scopeNodeCount > 300 ? 2 : scopeNodeCount > 120 ? 3 : Number.POSITIVE_INFINITY
+      const effectiveDepth =
+        options.maxDepth && options.maxDepth > 0
+          ? Math.max(1, Math.floor(options.maxDepth))
+          : autoDepth
+
+      let tree: DesignBundleTreeNode[]
+      if (options.nodeId) {
+        const root = editor.getNode(options.nodeId)!
+        tree = [buildBundleNode(root, 1, effectiveDepth)]
+      } else {
+        tree = buildBundleTree(editor.state.currentPageId, effectiveDepth)
+      }
+
+      // 大画布（> 80 节点）默认省略近 200KB 的转曲 SVG，仅在显式传 includeSvg=true 或单小组件时附带
+      const shouldIncludeSvg =
+        options.includeSvg === true || (options.includeSvg !== false && scopeNodeCount <= 80)
+
       let svg: string | undefined
-      if (options.includeSvg !== false) {
+      if (shouldIncludeSvg) {
         try {
           svg = exportSvgMarkup(options.nodeId, false)
         } catch {
@@ -789,6 +796,19 @@ export const useDesignStore = defineStore('openpencil-design', () => {
         compactTokens[item.token] = item.hex
       }
 
+      const isFolded = Number.isFinite(effectiveDepth) && scopeNodeCount > countTreeNodes(tree)
+      const notes: string[] = []
+      if (isFolded) {
+        notes.push(
+          `Deep subtrees beyond depth ${effectiveDepth} are folded (with childCount/descendantCount/textPreview). Pass nodeId="<frameOrSectionId>" (or maxDepth) to inspect a specific frame in full, or call pencil_query_nodes({ filter: { ancestorId } }).`
+        )
+      }
+      if (!shouldIncludeSvg && options.includeSvg === undefined) {
+        notes.push(
+          `Full-canvas SVG omitted automatically (${scopeNodeCount} nodes) to prevent truncation; pass nodeId + includeSvg=true or call pencil_export_asset(nodeId) when SVG code is needed.`
+        )
+      }
+
       return {
         canvas: {
           id: current.id,
@@ -799,7 +819,9 @@ export const useDesignStore = defineStore('openpencil-design', () => {
         },
         theme: palette.theme,
         tokens: compactTokens,
-        nodeCount: countTreeNodes(tree),
+        nodeCount: scopeNodeCount,
+        ...(isFolded ? { foldedDepth: effectiveDepth } : {}),
+        ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
         tree,
         svg,
       }
@@ -863,264 +885,38 @@ export const useDesignStore = defineStore('openpencil-design', () => {
       return { nodes, notFoundIds }
     },
     getTokens: () => getSemanticTokenPalette(),
-    getStyleGuide: (styleKey, forceReload) => getDesignStyleGuide(styleKey, forceReload),
-    measureText: (text, fontSize, maxWidth) => measureTextMetrics(text, fontSize, maxWidth),
+    measureText: (text, fontSize, maxWidth, fontWeight, lineHeight) =>
+      measureTextMetrics(text, fontSize, maxWidth, fontWeight, lineHeight),
+    measureTexts: (items) => measureBatchTextMetrics(items),
     checkLayout: (canvasId, options) => {
       assertTargetCanvas(canvasId)
       return auditCurrentPageLayout(editor, options)
     },
-    upsertNodes: (incoming, canvasId) => {
-      assertTargetCanvas(canvasId)
-      const touchedRecords: Array<{ id: string; warnings: string[] }> = []
-      // 支持同一批次内先建父节点再建子节点：临时 id（如 "shell-1"）自动映射到刚创建的真实节点 ID
-      const batchIdAliases = new Map<string, string>()
-
-      for (const item of incoming) {
-        const warnings: string[] = []
-        const existing = item.id ? editor.getNode(item.id) : undefined
-        const mappedParentId = item.parentId
-          ? (batchIdAliases.get(item.parentId) ?? item.parentId)
-          : undefined
-
-        if (mappedParentId && !editor.getNode(mappedParentId)) {
-          throw new Error(
-            `节点 "${item.name ?? item.id ?? item.type}" 指定的 parentId "${item.parentId}" 不存在，请先创建父容器或检查 ID。`
-          )
-        }
-        const resolvedParentId = mappedParentId
-          ? mappedParentId
-          : existing?.parentId && existing.parentId !== editor.state.currentPageId
-            ? existing.parentId
-            : undefined
-
-        // 显式坐标空间：默认 local（相对父节点）；absolute 时减去父节点世界坐标一次，绝不双减
-        const coordSpace = item.coordinateSpace ?? 'local'
-        const parentOrigin =
-          coordSpace === 'absolute' && resolvedParentId
-            ? getWorldOrigin(resolvedParentId)
-            : { x: 0, y: 0 }
-        const localX = item.x - parentOrigin.x
-        const localY = item.y - parentOrigin.y
-
-        // Auto Layout 冲突显式提醒
-        if (resolvedParentId) {
-          const parentNode = editor.getNode(resolvedParentId)
-          if (
-            parentNode &&
-            parentNode.layoutMode !== 'NONE' &&
-            item.layoutPositioning !== 'ABSOLUTE' &&
-            (item.x !== 0 || item.y !== 0)
-          ) {
-            warnings.push(
-              `Parent "${parentNode.name}" uses Auto Layout (${parentNode.layoutMode}); manual x/y (${item.x},${item.y}) was reflowed by Auto Layout. Pass layoutPositioning="ABSOLUTE" to pin manually.`
-            )
-          }
-        }
-
-        const fillTrimmed = item.fill?.trim().toLowerCase()
-        const fillColor =
-          fillTrimmed === 'none' || fillTrimmed === 'transparent' ? null : resolveColorInput(item.fill)
-        if (item.fill && fillTrimmed !== 'none' && fillTrimmed !== 'transparent' && !fillColor) {
-          warnings.push(`Unrecognized fill color "${item.fill}"; fill was not updated.`)
-        }
-
-        const strokeTrimmed = item.stroke?.trim().toLowerCase()
-        const strokeColor =
-          strokeTrimmed === 'none' || strokeTrimmed === 'transparent' ? null : resolveColorInput(item.stroke)
-        if (item.stroke && strokeTrimmed !== 'none' && strokeTrimmed !== 'transparent' && !strokeColor) {
-          warnings.push(`Unrecognized stroke color "${item.stroke}"; stroke was not updated.`)
-        }
-
-        const fillPatch =
-          fillTrimmed === 'none' || fillTrimmed === 'transparent'
-            ? { fills: [] }
-            : fillColor
-              ? { fills: [{ type: 'SOLID' as const, color: fillColor, opacity: 1, visible: true }] }
-              : {}
-
-        const strokePatch =
-          strokeTrimmed === 'none' || strokeTrimmed === 'transparent'
-            ? { strokes: [] }
-            : strokeColor
-              ? {
-                  strokes: [
-                    {
-                      type: 'SOLID' as const,
-                      color: strokeColor,
-                      weight: item.strokeWidth ?? 1,
-                      opacity: 1,
-                      visible: true,
-                      align: item.strokeAlign ?? 'INSIDE',
-                    },
-                  ],
-                }
-              : {}
-
-        const layoutPatch = {
-          ...(item.layoutMode !== undefined ? { layoutMode: item.layoutMode } : {}),
-          ...(item.layoutPositioning !== undefined
-            ? { layoutPositioning: item.layoutPositioning }
-            : {}),
-          ...(item.itemSpacing !== undefined ? { itemSpacing: item.itemSpacing } : {}),
-          ...(item.padding !== undefined
-            ? {
-                paddingTop: item.paddingTop ?? item.padding,
-                paddingRight: item.paddingRight ?? item.padding,
-                paddingBottom: item.paddingBottom ?? item.padding,
-                paddingLeft: item.paddingLeft ?? item.padding,
-              }
-            : {
-                ...(item.paddingTop !== undefined ? { paddingTop: item.paddingTop } : {}),
-                ...(item.paddingRight !== undefined ? { paddingRight: item.paddingRight } : {}),
-                ...(item.paddingBottom !== undefined ? { paddingBottom: item.paddingBottom } : {}),
-                ...(item.paddingLeft !== undefined ? { paddingLeft: item.paddingLeft } : {}),
-              }),
-          ...(item.primaryAxisAlign !== undefined ? { primaryAxisAlign: item.primaryAxisAlign } : {}),
-          ...(item.counterAxisAlign !== undefined ? { counterAxisAlign: item.counterAxisAlign } : {}),
-        }
-
-        if (existing) {
-          if (
-            item.layoutMode &&
-            item.layoutMode !== 'NONE' &&
-            existing.layoutMode === 'NONE' &&
-            editor.getChildren(existing.id).length > 0
-          ) {
-            warnings.push(
-              `Enabled Auto Layout (${item.layoutMode}) on "${existing.name}" which already has ${editor.getChildren(existing.id).length} children; children were reflowed.`
-            )
-          }
-          if (
-            mappedParentId &&
-            existing.parentId !== mappedParentId &&
-            mappedParentId !== existing.id
-          ) {
-            editor.reparentNodes([existing.id], mappedParentId)
-          }
-          editor.updateNode(existing.id, {
-            name: item.name ?? existing.name,
-            x: localX,
-            y: localY,
-            width: item.width,
-            height: item.height,
-            cornerRadius: item.radius ?? existing.cornerRadius,
-            opacity: item.opacity ?? existing.opacity,
-            text: item.text ?? existing.text,
-            fontSize: item.fontSize ?? existing.fontSize,
-            ...fillPatch,
-            ...strokePatch,
-            ...layoutPatch,
-          })
-          if (item.type === 'path' && item.pathData) {
-            updateVectorNodePathData(editor, existing.id, item.width, item.height, item.pathData, {
-              fill: item.fill,
-              stroke: item.stroke,
-              strokeWidth: item.strokeWidth,
-              strokeAlign: item.strokeAlign,
-              viewBox: item.viewBox,
-            })
-          }
-          touchedRecords.push({ id: existing.id, warnings })
-        } else if (item.type === 'path' && item.pathData) {
-          const id = createVectorNodeFromPathData(editor, {
-            x: localX,
-            y: localY,
-            width: item.width,
-            height: item.height,
-            parentId: resolvedParentId,
-            name: item.name,
-            opacity: item.opacity,
-            pathData: item.pathData,
-            options: {
-              fill: item.fill,
-              stroke: item.stroke,
-              strokeWidth: item.strokeWidth,
-              strokeAlign: item.strokeAlign,
-              viewBox: item.viewBox,
-            },
-          })
-          if (item.layoutPositioning !== undefined) {
-            editor.updateNode(id, { layoutPositioning: item.layoutPositioning })
-          }
-          if (item.id) batchIdAliases.set(item.id, id)
-          touchedRecords.push({ id, warnings })
-        } else {
-          const shapeType =
-            item.type === 'frame'
-              ? 'FRAME'
-              : item.type === 'ellipse'
-                ? 'ELLIPSE'
-                : item.type === 'text'
-                  ? 'TEXT'
-                  : item.type === 'path'
-                    ? 'VECTOR'
-                    : 'RECTANGLE'
-          const id = editor.createShape(
-            shapeType,
-            localX,
-            localY,
-            item.width,
-            item.height,
-            resolvedParentId,
-            item.name
-          )
-          editor.updateNode(id, {
-            cornerRadius: item.radius ?? 0,
-            opacity: item.opacity ?? 1,
-            ...(item.text !== undefined ? { text: item.text } : {}),
-            ...(item.fontSize !== undefined ? { fontSize: item.fontSize } : {}),
-            ...fillPatch,
-            ...strokePatch,
-            ...layoutPatch,
-          })
-          if (item.id) batchIdAliases.set(item.id, id)
-          touchedRecords.push({ id, warnings })
-        }
-      }
-
-      // 先跑完 Auto Layout，再从 SceneGraph 回读每个节点的真实最终落盘快照
-      editor.layOutStaleCurrentPage()
-      editor.requestRender()
-      scheduleSave(true)
-
-      const receipts: DesignNodeReceipt[] = []
-      for (const { id, warnings } of touchedRecords) {
-        const snapshot = readNodeReceipt(id, warnings)
-        if (snapshot) receipts.push(snapshot)
-      }
-      return receipts
+    createNodes: (incoming, options = {}) => {
+      assertTargetCanvas(options.canvasId)
+      return createNodesBatch(editor, incoming, options, () => scheduleSave(true))
+    },
+    updateNodes: (incoming, options = {}) => {
+      assertTargetCanvas(options.canvasId)
+      return updateNodesBatch(editor, incoming, options, () => scheduleSave(true))
+    },
+    upsertNodes: (incoming, optionsOrCanvasId) => {
+      const normalized =
+        typeof optionsOrCanvasId === 'string'
+          ? { canvasId: optionsOrCanvasId }
+          : (optionsOrCanvasId ?? {})
+      assertTargetCanvas(normalized.canvasId)
+      return upsertNodesBatch(editor, incoming, normalized, () => scheduleSave(true))
+    },
+    reparentNodes: (moves, options = {}) => {
+      assertTargetCanvas(options.canvasId)
+      return reparentNodesBatch(editor, moves, options, () => scheduleSave(true))
     },
     duplicateNode: (nodeId, offsetX, offsetY, options = {}) => {
       assertTargetCanvas(options.canvasId)
-      const source = editor.getNode(nodeId)
-      if (!source) {
-        throw new Error(`节点 "${nodeId}" 不存在，无法复制`)
-      }
-      if (options.parentId && !editor.getNode(options.parentId)) {
-        throw new Error(`目标父容器 "${options.parentId}" 不存在`)
-      }
-      const targetParentId = options.parentId ?? source.parentId ?? editor.state.currentPageId
-      const count = Math.max(1, Math.min(20, Math.floor(options.count ?? 1)))
-      const createdIds: string[] = []
-
-      for (let i = 1; i <= count; i += 1) {
-        const clone = editor.duplicateNode(source, targetParentId, {
-          x: source.x + offsetX * i,
-          y: source.y + offsetY * i,
-        })
-        if (clone) createdIds.push(clone.id)
-      }
-
-      editor.layOutStaleCurrentPage()
-      editor.requestRender()
-      scheduleSave(true)
-
-      const receipts: DesignNodeReceipt[] = []
-      for (const id of createdIds) {
-        const snapshot = readNodeReceipt(id)
-        if (snapshot) receipts.push(snapshot)
-      }
-      return receipts
+      return duplicateNodeSelective(editor, nodeId, offsetX, offsetY, options, () =>
+        scheduleSave(true)
+      )
     },
     arrangeGrid: (nodeIds, options, canvasId) => {
       assertTargetCanvas(canvasId)
@@ -1153,10 +949,10 @@ export const useDesignStore = defineStore('openpencil-design', () => {
 
       const receipts: DesignNodeReceipt[] = []
       for (const node of nodes) {
-        const snapshot = readNodeReceipt(node.id)
+        const snapshot = readSceneNodeReceipt(editor, node.id, { action: 'updated' })
         if (snapshot) receipts.push(snapshot)
       }
-      return receipts
+      return formatReceiptsByMode(receipts, options.responseMode ?? 'summary')
     },
     createComponent: (nodeId, name, canvasId) => {
       assertTargetCanvas(canvasId)

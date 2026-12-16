@@ -4,7 +4,7 @@ import {
   normalizeToolResult,
   type ToolContext,
   type ToolReturnValue,
-} from '@kiriyama-agent/tool-sdk'
+} from '@kiriyama-agent/plugin-tool'
 import type { PluginToolInvokeResult } from '@agent/platform'
 
 export interface PluginWorkerRequest {

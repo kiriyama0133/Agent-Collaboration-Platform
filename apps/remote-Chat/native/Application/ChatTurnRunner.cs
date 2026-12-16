@@ -31,10 +31,11 @@ public sealed class ChatTurnRunner(
     IAiSettings aiSettings,
     IConversationStore store,
     IEnumerable<IServerTool> serverTools,
-    ILogger<ChatTurnRunner> logger)
+    ILogger<ChatTurnRunner> logger,
+    IMcpToolProvider? mcpTools = null)
 {
-    private const int MaxChatRounds = 4;
-    private const int MaxToolResultChars = 8_000;
+    private const int MaxChatRounds = 12;
+    private const int MaxToolResultChars = 16_000;
     private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IReadOnlyList<IServerTool> _tools = serverTools.ToList();
@@ -84,10 +85,14 @@ public sealed class ChatTurnRunner(
                 ChatStreamEvents.TurnStarted(model, trimmed.EstimatedTokens, effectiveBudget, trimmed.DroppedMessages),
                 cancellationToken);
 
+            var mcpFunctions = mcpTools is not null
+                ? await mcpTools.ResolveToolsAsync(cancellationToken)
+                : [];
             var wrappedTools = _tools
                 .Where(t => t.IsAvailable)
                 .Select(t => t.Definition)
                 .OfType<AIFunction>()
+                .Concat(mcpFunctions)
                 .Select(fn => (AITool)new TracingServerAIFunction(fn, writer, state, logger))
                 .ToList();
 
@@ -254,6 +259,7 @@ public sealed class ChatTurnRunner(
                 {
                     null => string.Empty,
                     string str => str,
+                    JsonElement { ValueKind: JsonValueKind.String } jsonStr => jsonStr.GetString() ?? string.Empty,
                     _ => JsonSerializer.Serialize(raw, WireOptions)
                 };
                 var clipped = Clip(text);

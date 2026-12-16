@@ -1,3 +1,4 @@
+import { activeProject } from '@agent/fs'
 import {
   clampAgentLimits,
   DEFAULT_AGENT_LIMITS,
@@ -8,24 +9,53 @@ import {
 } from '@agent/platform'
 import type { ConversationDto, ConversationMessageDto } from '@kiriyama-agent/remote-sdk'
 import {
-  adaptSdkPluginToToolProvider,
-  createStaticToolProvider,
   MICRO_APP_IDS,
+  registerSdkPlugin,
+  syncInstalledPluginsToRegistry,
   toolRegistry,
   type AgentTool,
 } from '@agent/tools'
-import { snapdomPlugin } from '@agent/tool-snapdom'
 import { useAgentTerminalStore } from '../stores/agentTerminalStore'
 import { getMafClient, onMafRuntimeBound } from './mafRuntime'
-import { createShellTools, type TerminalRecorder } from './shellTools'
+import { createShellPlugin, type TerminalRecorder } from './shellTools'
 
 const TITLE_MAX = 30
+const SHELL_PROVIDER_ID = 'com.kiriyama.desktop-shell'
+const SESSION_STATE_KEY = Symbol.for('@agent/remote-agent/session-state')
 
-let projectId: string | undefined
-let conversationId: string | undefined
+interface SharedAgentSessionState {
+  projectId: string | undefined
+  conversationId: string | undefined
+  projectIdFallback?: () => string | undefined
+}
+
+function getSharedState(): SharedAgentSessionState {
+  const host = globalThis as Record<PropertyKey, unknown>
+  let state = host[SESSION_STATE_KEY] as SharedAgentSessionState | undefined
+  if (!state) {
+    state = { projectId: undefined, conversationId: undefined }
+    host[SESSION_STATE_KEY] = state
+  }
+  return state
+}
+
 let suppressRegistrySync = false
 let shellLimits: ShellLimits = DEFAULT_SHELL_LIMITS
 let agentLimits: AgentLimits = DEFAULT_AGENT_LIMITS
+
+export function registerProjectIdFallback(getter: () => string | undefined): void {
+  getSharedState().projectIdFallback = getter
+}
+
+function resolveProjectId(): string | undefined {
+  const state = getSharedState()
+  if (state.projectId) return state.projectId
+  const fallback = state.projectIdFallback?.() ?? activeProject() ?? undefined
+  if (fallback) {
+    state.projectId = fallback
+  }
+  return state.projectId
+}
 
 const terminal: TerminalRecorder = {
   begin: (input) => useAgentTerminalStore().begin(input),
@@ -33,43 +63,32 @@ const terminal: TerminalRecorder = {
   fail: (id, message) => useAgentTerminalStore().fail(id, message),
 }
 
-function registerBuiltinProviders(limits: ShellLimits = shellLimits): void {
+function registerShellPluginProvider(limits: ShellLimits = shellLimits): void {
   suppressRegistrySync = true
   try {
-    toolRegistry.register(
-      adaptSdkPluginToToolProvider(snapdomPlugin, {
-        providerId: 'screenshot',
-        appIds: [MICRO_APP_IDS.agent],
-        getRootElement: () => document.querySelector('[data-agent-root]'),
-      })
-    )
-
     const shell = hasDesktopBridge() ? window.agentBridge?.shell : undefined
     if (shell) {
-      toolRegistry.register(
-        createStaticToolProvider(
-          'shell',
-          createShellTools(shell, () => projectId, limits, terminal),
-          { appIds: [MICRO_APP_IDS.agent], platforms: ['desktop'] }
-        )
+      registerSdkPlugin(
+        createShellPlugin(shell, () => resolveProjectId(), limits, terminal),
+        { providerId: SHELL_PROVIDER_ID }
       )
     } else {
-      toolRegistry.unregister('shell')
+      toolRegistry.unregister(SHELL_PROVIDER_ID)
     }
   } finally {
     suppressRegistrySync = false
   }
 }
 
-registerBuiltinProviders()
+registerShellPluginProvider()
 
 toolRegistry.onChange(() => {
-  if (suppressRegistrySync || !projectId) return
+  if (suppressRegistrySync || !resolveProjectId()) return
   void syncTools().catch(() => undefined)
 })
 
 onMafRuntimeBound(() => {
-  if (projectId) void syncTools().catch(() => undefined)
+  if (resolveProjectId()) void syncTools().catch(() => undefined)
 })
 
 function settingsBridge() {
@@ -85,7 +104,7 @@ async function refreshSettings(): Promise<void> {
 
   shellLimits = current.shell
   agentLimits = clampAgentLimits(current.agent)
-  registerBuiltinProviders(shellLimits)
+  registerShellPluginProvider(shellLimits)
 }
 
 export async function resolveAgentLimits(): Promise<AgentLimits> {
@@ -98,47 +117,55 @@ export function getTool(name: string): AgentTool | undefined {
 }
 
 export function setProject(id: string | undefined): void {
-  if (id === projectId) return
+  const state = getSharedState()
+  if (id === state.projectId) return
 
-  projectId = id
-  conversationId = undefined
-  if (projectId) void syncTools().catch(() => undefined)
+  state.projectId = id
+  state.conversationId = undefined
+  if (state.projectId) void syncTools().catch(() => undefined)
 }
 
 export async function syncTools(): Promise<void> {
-  if (!projectId) return
+  const activeId = resolveProjectId()
+  if (!activeId) return
   const client = getMafClient()
   if (!client.bridge.isAvailable) return
 
   await refreshSettings()
-  await client.registerClientTools(projectId, toolRegistry.getDefinitions(MICRO_APP_IDS.agent))
+  if (toolRegistry.getDefinitions(MICRO_APP_IDS.agent).length <= 2) {
+    await syncInstalledPluginsToRegistry()
+  }
+  await client.registerClientTools(activeId, toolRegistry.getDefinitions(MICRO_APP_IDS.agent))
 }
 
 export async function listConversations(): Promise<ConversationDto[]> {
-  if (!projectId) return []
+  const activeId = resolveProjectId()
+  if (!activeId) return []
   await syncTools()
-  return getMafClient().listConversations({ agentId: projectId })
+  return getMafClient().listConversations({ agentId: activeId })
 }
 
 export async function openConversation(id: string): Promise<ConversationMessageDto[]> {
   await syncTools()
   const messages = await getMafClient().getMessages(id)
-  conversationId = id
+  getSharedState().conversationId = id
   return messages
 }
 
 export async function ensureConversation(prompt: string): Promise<string> {
-  if (conversationId) return conversationId
-  if (!projectId) throw new Error('没有打开的 agent 项目')
+  const state = getSharedState()
+  if (state.conversationId) return state.conversationId
+  const activeId = resolveProjectId()
+  if (!activeId) throw new Error('没有打开的 agent 项目')
 
   await syncTools()
-  const created = await getMafClient().createConversation(titleOf(prompt), projectId)
-  conversationId = created.id
-  return conversationId
+  const created = await getMafClient().createConversation(titleOf(prompt), activeId)
+  state.conversationId = created.id
+  return state.conversationId
 }
 
 export function resetConversation(): void {
-  conversationId = undefined
+  getSharedState().conversationId = undefined
 }
 
 function titleOf(prompt: string): string {

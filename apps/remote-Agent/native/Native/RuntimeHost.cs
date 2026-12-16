@@ -153,12 +153,13 @@ internal static class RuntimeHost
             var searchClient = new HttpSearchClient(searchSettings);
             var clientProvider = new AiClientProvider();
             var broker = new ClientToolBroker(RingLog.CreateLogger<ClientToolBroker>());
+            var mcp = new McpToolManager(store, RingLog.CreateLogger<McpToolManager>());
             IAgentTool[] serverTools = [new GetCurrentTimeTool(), new WebSearchTool(searchClient, searchSettings)];
 
             var sessions = new SessionService(store, aiSettings);
-            var runner = new AgentTurnRunner(clientProvider, aiSettings, store, serverTools, broker, RingLog.CreateLogger<AgentTurnRunner>());
+            var runner = new AgentTurnRunner(clientProvider, aiSettings, store, serverTools, broker, RingLog.CreateLogger<AgentTurnRunner>(), mcp);
 
-            _current = new RuntimeServices(store, aiSettings, searchSettings, broker, sessions, runner);
+            _current = new RuntimeServices(store, aiSettings, searchSettings, broker, mcp, sessions, runner);
             return _current;
         }
     }
@@ -197,5 +198,6 @@ internal sealed record RuntimeServices(
     AiSettings AiSettings,
     SearchSettings SearchSettings,
     ClientToolBroker ToolBroker,
+    McpToolManager Mcp,
     SessionService Sessions,
     AgentTurnRunner Runner);

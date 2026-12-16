@@ -62,6 +62,20 @@ internal sealed record ConfigureAiRequest(
 
 internal sealed record TakeLogsRequest(long? Since);
 
+internal sealed record UpsertMcpRequest(
+    string? Id,
+    string Name,
+    string Transport,
+    string? Command,
+    string[]? Args,
+    Dictionary<string, string>? Env,
+    string? Endpoint,
+    Dictionary<string, string>? Headers,
+    bool? Enabled);
+
+internal sealed record ToggleMcpRequest(string Id, bool Enabled);
+internal sealed record RemoveMcpRequest(string Id);
+
 internal sealed record MessageWireDto(
     Guid Id,
     int Sequence,
@@ -95,6 +109,10 @@ public static class MafDesignModule
         "Chat.registerTools" => Task.FromResult(ChatImpl.RegisterTools(payloadJson)),
         "Chat.submitToolResult" => Task.FromResult(ChatImpl.SubmitToolResult(payloadJson)),
         "Chat.submitPlanDecision" => Task.FromResult(ChatImpl.SubmitPlanDecision(payloadJson)),
+        "Mcp.list" => Task.FromResult(McpImpl.List()),
+        "Mcp.upsert" => McpImpl.Upsert(payloadJson),
+        "Mcp.setEnabled" => McpImpl.SetEnabled(payloadJson),
+        "Mcp.remove" => McpImpl.Remove(payloadJson),
         "Diagnostics.takeLogs" => Task.FromResult(DiagnosticsImpl.TakeLogs(payloadJson)),
         _ => Task.FromResult(Json.Fail("unsupported_method", $"Maf.Design 不支持方法: {method}"))
     };
@@ -619,6 +637,80 @@ internal static class ChatImpl
                 _cts?.Dispose();
                 _cts = null;
             }
+        }
+    }
+}
+
+internal static class McpImpl
+{
+    public static string List()
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            return Json.Ok(RuntimeHost.Current.Mcp.ListServers());
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static async Task<string> Upsert(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var req = Json.Deserialize<UpsertMcpRequest>(requestJson)
+                ?? throw new InputValidationException("Mcp.upsert 缺少请求体");
+            var saved = await RuntimeHost.Current.Mcp.UpsertAsync(new McpServerConfig(
+                req.Id ?? string.Empty,
+                req.Name,
+                req.Transport,
+                req.Command,
+                req.Args,
+                req.Env,
+                req.Endpoint,
+                req.Headers,
+                req.Enabled ?? true));
+            return Json.Ok(saved);
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static async Task<string> SetEnabled(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var req = Json.Deserialize<ToggleMcpRequest>(requestJson)
+                ?? throw new InputValidationException("Mcp.setEnabled 缺少请求体");
+            var updated = await RuntimeHost.Current.Mcp.SetEnabledAsync(req.Id, req.Enabled)
+                ?? throw new NotFoundException($"MCP 服务 {req.Id} 不存在");
+            return Json.Ok(updated);
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static async Task<string> Remove(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var req = Json.Deserialize<RemoveMcpRequest>(requestJson)
+                ?? throw new InputValidationException("Mcp.remove 缺少请求体");
+            var removed = await RuntimeHost.Current.Mcp.RemoveAsync(req.Id);
+            return Json.Ok(new { removed });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
         }
     }
 }

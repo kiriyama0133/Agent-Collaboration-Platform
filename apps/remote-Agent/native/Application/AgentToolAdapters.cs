@@ -12,7 +12,7 @@ namespace Maf.Agent.Application;
 internal static class AgentToolAdapters
 {
     public const int MaxIdleRounds = 3;
-    public const int MaxToolResultChars = 8_000;
+    public const int MaxToolResultChars = 32_000;
     private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
 
     public static List<AITool> WrapAll(
@@ -137,6 +137,7 @@ internal static class AgentToolAdapters
                 {
                     null => string.Empty,
                     string str => str,
+                    JsonElement { ValueKind: JsonValueKind.String } jsonStr => jsonStr.GetString() ?? string.Empty,
                     _ => JsonSerializer.Serialize(raw, WireOptions)
                 };
                 var clipped = Clip(text);

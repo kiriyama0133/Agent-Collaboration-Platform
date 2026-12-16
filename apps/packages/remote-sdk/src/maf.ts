@@ -8,6 +8,8 @@ import {
   type MafAiConfigInput,
   type MafBridge,
   type MafConversationListOptions,
+  type MafMcpServerDto,
+  type MafMcpServerInput,
   type MafPlanDecisionInput,
   type MafRuntimeSnapshot,
   type MafSearchConfigDto,
@@ -53,6 +55,10 @@ export interface MafClient {
   configureAi(input: MafAiConfigInput): Promise<MafAiConfigDto>
   snapshot(): Promise<MafRuntimeSnapshot>
   configureSearch(input: MafSearchConfigInput): Promise<MafSearchConfigDto>
+  listMcpServers(): Promise<MafMcpServerDto[]>
+  upsertMcpServer(input: MafMcpServerInput): Promise<MafMcpServerDto>
+  setMcpServerEnabled(id: string, enabled: boolean): Promise<MafMcpServerDto>
+  removeMcpServer(id: string): Promise<boolean>
 }
 
 export function createMafClient(bridge: MafBridge): MafClient {
@@ -130,5 +136,10 @@ export function createMafClient(bridge: MafBridge): MafClient {
     configureAi: async (input) => unwrapMaf(await bridge.configureAi(input)),
     snapshot: async () => unwrapMaf(await bridge.currentSnapshot()),
     configureSearch: async (input) => unwrapMaf(await bridge.configureSearch(input)),
+    listMcpServers: async () => unwrapMaf(await bridge.listMcpServers()),
+    upsertMcpServer: async (input) => unwrapMaf(await bridge.upsertMcpServer(input)),
+    setMcpServerEnabled: async (id, enabled) =>
+      unwrapMaf(await bridge.setMcpServerEnabled(id, enabled)),
+    removeMcpServer: async (id) => unwrapMaf(await bridge.removeMcpServer(id)).removed,
   }
 }

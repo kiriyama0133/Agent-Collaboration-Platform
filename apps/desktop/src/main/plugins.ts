@@ -6,7 +6,7 @@ import { extname, isAbsolute, join, relative, resolve as resolvePath } from 'nod
 import { promisify } from 'node:util'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { asc, eq } from 'drizzle-orm'
-import { parsePluginManifest, type PluginManifest } from '@kiriyama-agent/tool-sdk'
+import { parsePluginManifest, type PluginManifest } from '@kiriyama-agent/plugin-tool'
 import type {
   InstalledToolPluginDto,
   PluginInstallResult,
@@ -56,6 +56,7 @@ function toDto(row: ToolPluginRow): InstalledToolPluginDto {
     ...rawManifest,
     tools: rawManifest.tools ?? [],
     skills: rawManifest.skills ?? [],
+    uiExtensions: rawManifest.uiExtensions ?? [],
   }
   const config = JSON.parse(row.configJson) as Record<string, string | number | boolean>
 
@@ -255,7 +256,8 @@ export function createPluginManager(db: AppDatabase): PluginManager {
         const manifest = parsed.data
         const fileCheckError =
           (await validateToolFiles(pluginSourceDir, manifest)) ??
-          (await validateSkillFiles(pluginSourceDir, manifest))
+          (await validateSkillFiles(pluginSourceDir, manifest)) ??
+          (await validateUiExtensionFiles(pluginSourceDir, manifest))
         if (fileCheckError) {
           return { ok: false, error: fileCheckError }
         }
@@ -583,6 +585,36 @@ async function validateSkillFiles(pluginDir: string, manifest: PluginManifest): 
   for (let index = 0; index < checks.length; index += 1) {
     if (!stats[index]?.isFile()) {
       return `找不到 Skill「${checks[index].name}」声明的文档文件：${checks[index].file}`
+    }
+  }
+
+  return null
+}
+
+async function validateUiExtensionFiles(
+  pluginDir: string,
+  manifest: PluginManifest
+): Promise<string | null> {
+  const defaultFile = manifest.runtime === 'browser' ? 'index.js' : 'ui/index.js'
+  const checks: Array<{ id: string; file: string; resolvedFile: string }> = []
+  for (const ext of manifest.uiExtensions ?? []) {
+    const file = ext.file ?? defaultFile
+    const resolvedFile = resolvePath(pluginDir, file)
+    if (!isPathInside(pluginDir, resolvedFile)) {
+      return `UI 扩展「${ext.id}」的脚本路径越界：${file}`
+    }
+    checks.push({ id: ext.id, file, resolvedFile })
+  }
+
+  if (checks.length === 0) return null
+
+  const stats = await Promise.all(
+    checks.map((item) => stat(item.resolvedFile).catch(() => null))
+  )
+
+  for (let index = 0; index < checks.length; index += 1) {
+    if (!stats[index]?.isFile()) {
+      return `找不到 UI 扩展「${checks[index].id}」声明的脚本文件：${checks[index].file}`
     }
   }
 
