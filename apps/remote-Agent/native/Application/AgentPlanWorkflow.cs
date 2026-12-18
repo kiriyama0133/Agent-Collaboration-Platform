@@ -51,6 +51,7 @@ internal static class AgentPlanWorkflow
         var readOnlyTools = allTools.Where(t => IsReadOnlyToolName(t.Definition.Name)).ToList();
         PlanProposalDto? currentProposal = null;
 
+        // executor的委托签名的回调定义
         Func<string, IWorkflowContext, CancellationToken, ValueTask<PlanProposalDto>> planPhase = async (_, _, ct) =>
         {
             var plannerRounds = Math.Min(MaxPlannerRounds, state.MaxRounds);
@@ -164,6 +165,7 @@ internal static class AgentPlanWorkflow
             || lower.Contains("add_page") || lower.Contains("batch"));
     }
 
+    // 模型原始文本->结构化PlanProposalDTO解析器
     internal static PlanProposalDto ParsePlanProposal(string rawText)
     {
         var requestId = Guid.NewGuid().ToString("N");
