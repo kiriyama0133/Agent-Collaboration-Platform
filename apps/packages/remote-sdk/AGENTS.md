@@ -18,8 +18,9 @@
     - `label`: plain string or locale map (`{ 'zh-CN': '...', en: '...' }`), plus optional `labelKey` for first-party apps.
     - `icon`: relative asset path (`'icon.svg'`), built-in Lucide icon (`'lucide:pen-tool'`), or `data:` URL. Monochrome SVGs should use `currentColor` for dark/active theme adaptation.
     - `section`: `'primary' | 'bottom'`, `order`: ascending number.
-  - `exposes`: `{ app: './App', sidebar?: './Sidebar', navActions?: './NavActions' }`.
-  - `dependencies`: optional `@kiriyama-agent/tool-sdk` prerequisite plugins (`{ id, guid, name?, version? }`).
+  - `exposes`: `{ app: './App', sidebar?: './Sidebar', navActions?: './NavActions', settings?: './Settings' }`.
+  - `nativeModule`: optional C# / .NET 10 N-API assembly descriptor (`{ entry: 'native/dist/Maf.<App>.dll', ... }`) packaged automatically into the `.zip` archive by `kiriyama-pack-remote`.
+  - `dependencies`: optional `@kiriyama-agent/plugin-tool` prerequisite plugins (`{ id, guid, name?, version? }`).
 
 ---
 
@@ -34,19 +35,21 @@
 - Use `useRemoteHost()` inside `<App>` / `<Sidebar>` (gracefully returns `null` in standalone dev mode):
   - `registerSlotComponent('sidebar' | 'nav-actions' | 'titlebar-actions', Component)` → returns `dispose()` (slot UI and click actions are owned directly by the remote's own Vue component).
   - `registerDockWidget({ id, region, scope?, order?, component })` → mounts into the host's fixed-height top bar (`36px`: `top-left` / `top-center` / `top-right`) or bottom VS Code-style status bar (`28px`: `bottom-left` / `bottom-right`), supporting `'global'` (persistent across app switches) or `'active-app'` visibility; static `manifest.dockWidgets` enables cold-start persistent widgets without opening the remote first.
-  - `registerSettingsSection({ id, label, icon?, order?, component })` → returns `dispose()` (or declare static `settingsTab` + `exposes.settings` in `app.manifest.ts` for lazy-loaded Settings tabs).
-  - `setNavBadge(badge)` / `setNavMeta({ label?, icon? })`
+  - `registerSettingsSection({ id, label, icon?, order?, component })` → returns `dispose()` (or declare static `settingsTab` + `exposes.settings` in `app.manifest.ts` for lazy-loaded Settings tabs; use `<McpSettingsPanel :client="mafClient" :presets="..." />` from `@kiriyama-agent/remote-sdk/ui` for per-app Native MCP management).
+  - `isActive`: reactive ref indicating whether this `<KeepAlive>`-cached micro-app is currently visible (pause global window shortcuts when deactivated).
+  - `setNavBadge(badge)` / `setNavMeta({ label?, icon? })` — or wrap turn lifecycle in `createRemoteTaskReporter(host, { appLabel })` to automatically update `busy` / `warning` / `success` / `error` nav badges and emit cross-page completion Toasts.
+  - `registerRemoteCapability(capabilityId, impl, { ownerAppId })` / `useCapability<T>(capabilityId)` → standardized same-process capability registry automatically cleaned up via `disposeRemoteCapabilities(appId)` on disable/uninstall.
   - `registerLifecycle({ onActivate, onBeforeDeactivate, onSidebarCollapsedChange })` → returns `dispose()`
   - `navigate(targetAppId, params)` / `notify(...)` / `openSettings(section?)`
 - **Controlled Node.js / IPC Bridge (`host.ipc`)**:
   - Raw `ipcRenderer` is NEVER exposed to micro-apps.
-  - Micro-apps declare required capabilities in `manifest.permissions` (`'plugin:invoke' | 'storage:private' | 'dialog:open' | 'clipboard' | 'shell:open-external'`).
-  - Heavy Node.js logic is delegated via `host.ipc.invokePluginTool(pluginId, toolName, args)` to a `runtime: 'node'` plugin declared in `manifest.dependencies`, executed in the Electron main process with path-traversal guards and timeouts.
+  - Micro-apps declare required capabilities in `manifest.permissions` (`'native:invoke' | 'store:sqlite' | 'plugin:invoke' | 'storage:private' | 'dialog:open' | 'clipboard' | 'shell:open-external'`).
+  - Heavy Node.js logic is delegated via `host.ipc.invokePluginTool(pluginId, toolName, args)` to a `runtime: 'node'` plugin declared in `manifest.dependencies`, executed inside an isolated `node:worker_threads` worker in the Electron main process.
 - Every contribution is scoped to `appId` and automatically disposed by the host on disable, uninstall, or OTA reload.
 
 ---
 
-## 4. Optional Unified UI (`@kiriyama-agent/remote-sdk/ui`) & Vite Styling Rules
+## 5. Optional Unified UI (`@kiriyama-agent/remote-sdk/ui`) & Vite Styling Rules
 - **Optional Design System**: Import unified platform components (`Button`, `Badge`, `Drawer`, `VirtualList`, `toaster`, etc.) from `@kiriyama-agent/remote-sdk/ui`. Because it is an isolated subpath export, remotes that prefer a custom UI kit or canvas engine simply omit this import with zero bundle overhead; remotes that use it automatically share the host's `@agent/design-system` singleton.
 - Always use `defineRemoteViteConfig({ manifest, ... })` from `@kiriyama-agent/remote-sdk/vite`.
 - Portable builds (`--mode remote-pack` / `--mode desktop`) automatically use `base: './'` so assets resolve under any `/remotes/<id>/` mount point.
@@ -54,7 +57,7 @@
 
 ---
 
-## 5. Packaging (`kiriyama-pack-remote`)
+## 6. Packaging (`kiriyama-pack-remote`)
 ```bash
 kiriyama-pack-remote --manifest ./app.manifest.ts --out ./.dist --zip
 ```
