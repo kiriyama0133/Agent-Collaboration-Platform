@@ -19,8 +19,8 @@ const PREVIEW_CHAR_LIMIT = 480
 const expanded = ref(false)
 const argsExpanded = ref(false)
 const resultExpanded = ref(false)
-// 工具改了文件时 diff 默认摊开：这是用户点开 trace 最想看的那一块
-const diffOpen = ref(true)
+// 默认折叠重型语法高亮 DiffView（头部仍直接展示文件名与 +added/-removed 统计），避免多文件修改轮次同时挂载十几个高亮表格导致内存暴涨与拖拽卡顿
+const diffOpen = ref(false)
 
 const title = computed(() =>
   props.step.kind === 'tool' ? (props.step.toolName ?? t('chat.trace.tool')) : t('chat.trace.thought')
@@ -35,25 +35,41 @@ const change = computed(() => props.step.change)
 const fileName = computed(() => change.value?.path.slice(change.value.path.lastIndexOf('/') + 1) ?? '')
 const stat = computed(() => (change.value ? countLineChanges(change.value.before, change.value.after) : undefined))
 
-const fullArgsText = computed(() => {
-  if (props.step.args == null) return ''
+const sanitizedArgs = computed<Record<string, unknown> | null>(() => {
+  if (props.step.args == null || typeof props.step.args !== 'object') return null
   const args = props.step.args as Record<string, unknown>
-  if (!change.value) return JSON.stringify(args, null, 2)
+  if (!change.value) return args
 
-  // 写工具的参数里塞着整份文件内容，和下面的 diff 完全重复，删掉只看路径这类元信息
+  // 写工具的参数里塞着整份文件内容，和下面的 diff 重复，删掉只看路径这类元信息
   const rest = { ...args }
   delete rest.content
   delete rest.old_string
   delete rest.new_string
-  return Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : ''
+  return Object.keys(rest).length > 0 ? rest : null
 })
 
-const argsOverflow = computed(() => fullArgsText.value.length > PREVIEW_CHAR_LIMIT)
-const argsText = computed(() =>
-  argsOverflow.value && !argsExpanded.value
-    ? `${fullArgsText.value.slice(0, PREVIEW_CHAR_LIMIT)}…`
-    : fullArgsText.value
-)
+// 折叠态仅做紧凑 JSON 截断，点击展开时才格式化完整缩进文本，避免每步常驻大体积 pretty JSON 字符串
+const compactArgsSample = computed(() => {
+  if (!sanitizedArgs.value) return ''
+  try {
+    return JSON.stringify(sanitizedArgs.value)
+  } catch {
+    return ''
+  }
+})
+
+const argsOverflow = computed(() => compactArgsSample.value.length > PREVIEW_CHAR_LIMIT)
+const argsText = computed(() => {
+  if (!sanitizedArgs.value) return ''
+  if (argsExpanded.value || !argsOverflow.value) {
+    try {
+      return JSON.stringify(sanitizedArgs.value, null, 2)
+    } catch {
+      return compactArgsSample.value
+    }
+  }
+  return `${compactArgsSample.value.slice(0, PREVIEW_CHAR_LIMIT)}…`
+})
 
 const resultOverflow = computed(() => (props.step.result?.length ?? 0) > PREVIEW_CHAR_LIMIT)
 const resultText = computed(() => {
@@ -113,7 +129,7 @@ const dotClass = computed(() => {
           class="cursor-pointer normal-case text-primary hover:underline"
           @click="argsExpanded = !argsExpanded"
         >
-          {{ argsExpanded ? '收起' : `展开 (${fullArgsText.length})` }}
+          {{ argsExpanded ? '收起' : `展开 (${compactArgsSample.length})` }}
         </button>
       </div>
       <pre

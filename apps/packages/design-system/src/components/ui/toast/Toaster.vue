@@ -18,7 +18,7 @@ function iconOf(type: string | undefined) {
 
 <template>
   <ArkToaster :toaster="toaster">
-    <template #default="{ title, description, closable, type }">
+    <template #default="{ title, description, action, closable, type }">
       <ArkToast.Root>
         <ArkToast.Title v-if="title">
           <component :is="iconOf(type)" class="toast-indicator" :data-type="type ?? 'info'" />
@@ -28,6 +28,10 @@ function iconOf(type: string | undefined) {
         <ArkToast.Description v-if="description">
           {{ description }}
         </ArkToast.Description>
+
+        <ArkToast.ActionTrigger v-if="action">
+          {{ action.label }}
+        </ArkToast.ActionTrigger>
 
         <ArkToast.CloseTrigger v-if="closable !== false">
           <X class="size-4 shrink-0" />

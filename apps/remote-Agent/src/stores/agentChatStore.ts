@@ -1,14 +1,15 @@
-import { ref } from 'vue'
-import { defineStore } from 'pinia'
-import type {
-  ChatAttachmentDto,
-  ConversationDto,
-  ConversationMessageDto,
-  ChatTraceStepDto,
-  MafAgentMode,
-  MafPlanDecisionDto,
-  MafPlanProposalDto,
-  PluginPromptContribution,
+import { markRaw, onScopeDispose, ref } from 'vue'
+import {
+  defineRemoteStore,
+  type ChatAttachmentDto,
+  type ConversationDto,
+  type ConversationMessageDto,
+  type ChatTraceStepDto,
+  type MafAgentMode,
+  type MafPlanDecisionDto,
+  type MafPlanProposalDto,
+  type PluginPromptContribution,
+  type RemoteTaskReporter,
 } from '@kiriyama-agent/remote-sdk'
 import type { AgentFileChange, AgentImage } from '@agent/tools'
 import {
@@ -67,6 +68,37 @@ export interface AgentMessage {
   submittingPlan?: boolean
 }
 
+const MAX_UI_STEP_RESULT_CHARS = 12_000
+const MAX_UI_DIFF_FILE_CHARS = 48_000
+const MAX_LIVE_PREVIEW_BLOBS = 16
+
+function truncateUiText(raw: string | undefined | null, limit: number): string | undefined {
+  if (raw == null) return undefined
+  if (raw.length <= limit) return raw
+  return `${raw.slice(0, limit)}\n… [UI 预览已折叠其余 ${raw.length - limit} 字符]`
+}
+
+function freezeRawObject<T>(val: T): T {
+  return val && typeof val === 'object' ? markRaw(val) : val
+}
+
+function compactChangeSnapshot(change?: AgentFileChange): AgentFileChange | undefined {
+  if (!change) return undefined
+  const before =
+    change.before.length > MAX_UI_DIFF_FILE_CHARS
+      ? `${change.before.slice(0, MAX_UI_DIFF_FILE_CHARS)}\n/* … truncated … */`
+      : change.before
+  const after =
+    change.after.length > MAX_UI_DIFF_FILE_CHARS
+      ? `${change.after.slice(0, MAX_UI_DIFF_FILE_CHARS)}\n/* … truncated … */`
+      : change.after
+  return markRaw({
+    ...change,
+    before,
+    after,
+  })
+}
+
 /** 历史里的步骤已经结束，不存在「进行中」；失败态照实保留，便于回看当时哪步炸了 */
 function toSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
   return (steps ?? []).map((step) => ({
@@ -75,8 +107,8 @@ function toSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
     status: step.failed ? 'failed' : 'completed',
     content: step.content ?? '',
     toolName: step.toolName ?? undefined,
-    args: step.args,
-    result: step.result ?? undefined,
+    args: freezeRawObject(step.args),
+    result: truncateUiText(step.result, MAX_UI_STEP_RESULT_CHARS),
     durationMs: step.durationMs,
   }))
 }
@@ -91,15 +123,61 @@ function toMessage(message: ConversationMessageDto): AgentMessage {
     steps: toSteps(message.steps),
     startedAt: Date.parse(message.createdAt) || Date.now(),
     // 历史消息只落元信息（字节不进库），所以这里的 dataUrl 是空串，UI 显示占位
-    attachments: message.attachments?.map((item) => ({ ...item, dataUrl: item.dataUrl ?? '' })),
+    attachments: message.attachments
+      ? markRaw(message.attachments.map((item) => ({ ...item, dataUrl: item.dataUrl ?? '' })))
+      : undefined,
   }
 }
 
-export const useAgentChatStore = defineStore('remote-agent-chat', () => {
+export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () => {
   const messages = ref<AgentMessage[]>([])
   const isRunning = ref(false)
   const mode = ref<MafAgentMode>('agent')
   let currentAbort: AbortController | null = null
+  let taskReporter: RemoteTaskReporter | null = null
+  const activeBlobUrls: string[] = []
+
+  function toLightweightBlobUrl(dataUrl: string, mediaType: string): string {
+    if (!dataUrl.startsWith('data:')) return dataUrl
+    const comma = dataUrl.indexOf(',')
+    if (comma < 0) return dataUrl
+    try {
+      const binary = atob(dataUrl.slice(comma + 1))
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i)
+      }
+      const url = URL.createObjectURL(new Blob([bytes], { type: mediaType || 'image/png' }))
+      activeBlobUrls.push(url)
+      while (activeBlobUrls.length > MAX_LIVE_PREVIEW_BLOBS) {
+        const evicted = activeBlobUrls.shift()
+        if (evicted) URL.revokeObjectURL(evicted)
+      }
+      return url
+    } catch {
+      return dataUrl
+    }
+  }
+
+  function clearBlobUrls() {
+    while (activeBlobUrls.length > 0) {
+      const url = activeBlobUrls.pop()
+      if (url) URL.revokeObjectURL(url)
+    }
+  }
+
+  function bindTaskReporter(reporter: RemoteTaskReporter | null) {
+    if (taskReporter && taskReporter !== reporter) {
+      taskReporter.dispose()
+    }
+    taskReporter = reporter
+  }
+
+  onScopeDispose(() => {
+    currentAbort?.abort()
+    clearBlobUrls()
+    taskReporter?.dispose()
+  })
 
   function stop() {
     currentAbort?.abort()
@@ -138,6 +216,8 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
   function reset() {
     currentAbort?.abort()
     currentAbort = null
+    clearBlobUrls()
+    taskReporter?.clear()
     messages.value = []
     isRunning.value = false
     conversations.value = []
@@ -148,6 +228,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
 
   /** 新对话：列表留着，只是不再指向任何一条已落库的会话 */
   function startNew() {
+    clearBlobUrls()
     messages.value = []
     activeId.value = undefined
     historyError.value = undefined
@@ -163,6 +244,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
 
     try {
       const history = await session.openConversation(id)
+      clearBlobUrls()
       activeId.value = id
       messages.value = history.map(toMessage)
     } catch (error) {
@@ -192,6 +274,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       }
 
       const history = await session.openConversation(targetId)
+      clearBlobUrls()
       activeId.value = targetId
       messages.value = history.map(toMessage)
     } catch (error) {
@@ -227,6 +310,15 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       }
     }
     const mergedAttachments = [...prompt.attachments, ...extraAttachments]
+    const uiAttachments =
+      mergedAttachments.length > 0
+        ? markRaw(
+            mergedAttachments.map((att) => ({
+              ...att,
+              dataUrl: toLightweightBlobUrl(att.dataUrl, att.mediaType),
+            }))
+          )
+        : undefined
 
     messages.value.push({
       id: crypto.randomUUID(),
@@ -236,13 +328,17 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       phase: 'finished',
       steps: [],
       startedAt: Date.now(),
-      references: prompt.references,
-      pluginContributions: prompt.pluginContributions?.map((item) => ({
-        id: item.id,
-        label: item.label,
-        tooltip: item.tooltip,
-      })),
-      attachments: mergedAttachments,
+      references: prompt.references ? markRaw([...prompt.references]) : undefined,
+      pluginContributions: prompt.pluginContributions
+        ? markRaw(
+            prompt.pluginContributions.map((item) => ({
+              id: item.id,
+              label: item.label,
+              tooltip: item.tooltip,
+            }))
+          )
+        : undefined,
+      attachments: uiAttachments,
     })
     messages.value.push({
       id: crypto.randomUUID(),
@@ -256,12 +352,14 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
 
     // 必须拿数组里的代理对象：直接改 push 进去的原始对象不会触发更新
     const reply = messages.value[messages.value.length - 1]
+    taskReporter?.reportThinking()
 
     const handlers: AgentTurnHandlers = {
       thoughtStart(thought) {
         closeRunningSteps(reply, 'thought')
         reply.steps.push({ id: crypto.randomUUID(), kind: 'thought', status: 'running', content: thought })
         reply.phase = 'thinking'
+        taskReporter?.reportThinking()
       },
       thoughtDelta(thought) {
         const step = lastRunningStep(reply, 'thought')
@@ -277,9 +375,10 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
           content: '',
           toolName: name,
           callId,
-          args,
+          args: freezeRawObject(args),
         })
         reply.phase = 'tool_running'
+        taskReporter?.reportToolCall(name)
       },
       toolResult(callId, result, failed, change, images) {
         const step =
@@ -288,36 +387,54 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
 
         if (step) {
           step.status = failed ? 'failed' : 'completed'
-          step.result = result
-          if (change) step.change = change
-          if (images?.length) step.images = images
+          step.result = truncateUiText(result, MAX_UI_STEP_RESULT_CHARS)
+          if (change) step.change = compactChangeSnapshot(change)
+          if (images?.length) {
+            step.images = markRaw(
+              images.map((img) => ({
+                ...img,
+                dataUrl: toLightweightBlobUrl(img.dataUrl, img.mediaType),
+              }))
+            )
+          }
         }
 
         // 命令不改单一路径，可能建目录、装依赖、跑构建；文件树必须整体重读
         if (!failed && step?.toolName === COMMAND_TOOL_NAME) onWorkspaceChange?.()
 
-        const hasRunningTools = reply.steps.some(
+        const runningTool = reply.steps.find(
           (candidate) => candidate.kind === 'tool' && candidate.status === 'running'
         )
-        reply.phase = hasRunningTools ? 'tool_running' : 'thinking'
+        if (runningTool?.toolName) {
+          reply.phase = 'tool_running'
+          taskReporter?.reportToolCall(runningTool.toolName)
+        } else {
+          reply.phase = 'thinking'
+          taskReporter?.reportThinking()
+        }
       },
       fileChanged(change) {
         onFileChange?.(change)
       },
       planRequested(plan) {
         closeRunningSteps(reply)
-        reply.plan = plan
+        reply.plan = markRaw(plan)
         reply.planDecision = undefined
         reply.submittingPlan = false
+        taskReporter?.reportPlanWaiting(plan.title)
       },
       planResolved(decision) {
-        reply.planDecision = decision
+        reply.planDecision = markRaw(decision)
         reply.submittingPlan = false
+        if (decision.approved) {
+          taskReporter?.reportThinking()
+        }
       },
       delta(delta) {
         closeRunningSteps(reply, 'thought')
         reply.content += delta
         reply.phase = 'generating'
+        taskReporter?.reportGenerating()
       },
     }
 
@@ -346,15 +463,18 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       reply.status = 'done'
       reply.phase = 'finished'
       reply.durationMs = Date.now() - reply.startedAt
+      taskReporter?.reportFinished(reply.content)
     } catch (error) {
       closeRunningSteps(reply)
       if (controller.signal.aborted) {
         reply.status = 'done'
         reply.phase = 'finished'
+        taskReporter?.clear()
       } else {
         reply.status = 'failed'
         reply.phase = 'error'
         reply.error = error instanceof Error ? error.message : String(error)
+        taskReporter?.reportFailed(reply.error)
       }
       reply.durationMs = Date.now() - reply.startedAt
     } finally {
@@ -380,6 +500,11 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
       })
       if (accepted) {
         target.planDecision = decision
+        if (decision.approved) {
+          taskReporter?.reportThinking()
+        } else {
+          taskReporter?.clear()
+        }
       }
     } finally {
       target.submittingPlan = false
@@ -394,6 +519,7 @@ export const useAgentChatStore = defineStore('remote-agent-chat', () => {
     activeId,
     loadingHistory,
     historyError,
+    bindTaskReporter,
     send,
     decidePlan,
     stop,

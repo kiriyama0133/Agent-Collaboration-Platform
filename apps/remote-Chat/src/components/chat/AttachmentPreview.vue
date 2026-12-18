@@ -24,6 +24,8 @@ const hasImage = computed(() => Boolean(props.attachment.dataUrl && props.attach
         v-if="hasImage"
         :src="attachment.dataUrl"
         :alt="attachment.name"
+        loading="lazy"
+        decoding="async"
         class="h-full w-full object-cover"
       />
       <div
@@ -52,7 +54,13 @@ const hasImage = computed(() => Boolean(props.attachment.dataUrl && props.attach
       v-if="hasImage"
       class="pointer-events-none absolute bottom-full left-0 z-50 mb-2 hidden w-max max-w-[300px] rounded-xl border border-border bg-card p-1.5 shadow-lg group-hover/img:block"
     >
-      <img :src="attachment.dataUrl" :alt="attachment.name" class="max-h-[240px] w-auto rounded-lg" />
+      <img
+        :src="attachment.dataUrl"
+        :alt="attachment.name"
+        loading="lazy"
+        decoding="async"
+        class="max-h-[240px] w-auto rounded-lg"
+      />
       <p class="mt-1 truncate px-0.5 text-[10.5px] text-muted-foreground">{{ attachment.name }}</p>
     </div>
   </div>

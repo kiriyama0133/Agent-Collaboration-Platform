@@ -15,6 +15,7 @@ import {
   type FileTreeNode,
   type SplitterPanel,
 } from '@agent/design-system'
+import { createRemoteTaskReporter, useRemoteHost } from '@kiriyama-agent/remote-sdk'
 import { activateProject } from '@agent/fs'
 import { detectRuntime } from '@agent/platform'
 import { setActiveWorkspaceDir } from '@agent/tools'
@@ -86,6 +87,7 @@ const { theme } = storeToRefs(globalStore)
 
 const projectStore = useAgentProjectStore()
 const chatStore = useAgentChatStore()
+chatStore.bindTaskReporter(createRemoteTaskReporter(useRemoteHost(), { appLabel: 'Agent' }))
 const { hasProject, current: currentProject } = storeToRefs(projectStore)
 registerProjectIdFallback(() => projectStore.currentId)
 

@@ -1,4 +1,8 @@
-import type { AnyDefinedUiExtension, DefinedToolPlugin } from '@kiriyama-agent/plugin-tool'
+import {
+  getCapability,
+  type AnyDefinedUiExtension,
+  type DefinedToolPlugin,
+} from '@kiriyama-agent/plugin-tool'
 import {
   createStaticToolProvider,
   type AgentTool,
@@ -170,6 +174,7 @@ function buildBrowserTools(
           config: plugin.config,
           workspaceDir: getActiveWorkspaceDir(),
           getRootElement: () => (typeof document !== 'undefined' ? document.documentElement : null),
+          getCapability: <T = unknown>(capabilityId: string) => getCapability<T>(capabilityId),
           signal: AbortSignal.timeout(60_000),
           logger: {
             debug: () => undefined,

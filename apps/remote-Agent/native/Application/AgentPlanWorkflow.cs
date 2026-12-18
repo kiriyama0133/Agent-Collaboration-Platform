@@ -97,7 +97,11 @@ internal static class AgentPlanWorkflow
             };
 
             state.ResetRoundCountersForNextPhase();
-            var executorAgent = agentFactory("MafExecutorAgent", ExecutorSystemInstructions, allTools, state.MaxRounds);
+            var webGuidance = AgentTurnRunner.BuildWorkspaceInstructions(allTools);
+            var executorInstructions = string.IsNullOrEmpty(webGuidance)
+                ? ExecutorSystemInstructions
+                : $"{ExecutorSystemInstructions}\n\n{webGuidance}";
+            var executorAgent = agentFactory("MafExecutorAgent", executorInstructions, allTools, state.MaxRounds);
 
             await foreach (var update in executorAgent.RunStreamingAsync(execMessages, cancellationToken: ct))
             {

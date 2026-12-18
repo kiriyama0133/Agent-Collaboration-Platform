@@ -478,7 +478,7 @@ public sealed class AgentRuntimeTests
     }
 
     [Fact]
-    public async Task McpToolManager_PersistsServerConfigs_AndInjectsNativeMcpToolsIntoAgentTurnRunner()
+    public async Task McpToolManager_SeedsDefaultWebMcpOutOfTheBox_PersistsChanges_AndDeliversWebMcpScreenshotsAndGuidance()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-mcp-" + Guid.NewGuid().ToString("N"));
         try
@@ -486,8 +486,18 @@ public sealed class AgentRuntimeTests
             var store = new SqliteSessionStore();
             store.Initialize(tempDir);
 
+            // 1. 首次初始化默认预置并启用官方 WebMCP DevTools (chrome-devtools-mcp + WebMCP flags)
             await using (var manager1 = new McpToolManager(store, NullLogger<McpToolManager>.Instance))
             {
+                var initial = Assert.Single(manager1.ListServers());
+                Assert.Equal(McpToolManager.BuiltinWebMcpServerId, initial.Id);
+                Assert.Equal("WebMCP DevTools", initial.Name);
+                Assert.Equal("stdio", initial.Transport);
+                Assert.Equal("npx", initial.Command);
+                Assert.Contains("chrome-devtools-mcp@latest", initial.Args);
+                Assert.Contains("--categoryExperimentalWebmcp", initial.Args);
+                Assert.True(initial.Enabled);
+
                 var saved = await manager1.UpsertAsync(new McpServerConfig(
                     Id: string.Empty,
                     Name: "Local Docs MCP",
@@ -497,26 +507,40 @@ public sealed class AgentRuntimeTests
                     Enabled: false));
 
                 Assert.Equal("disabled", saved.Status);
-                Assert.Single(manager1.ListServers());
+                Assert.Equal(2, manager1.ListServers().Count);
             }
 
+            // 2. 重启后保留用户修改，若用户主动删除全部服务则不再强制回填
             await using (var manager2 = new McpToolManager(store, NullLogger<McpToolManager>.Instance))
             {
-                var reloaded = Assert.Single(manager2.ListServers());
-                Assert.Equal("Local Docs MCP", reloaded.Name);
-                Assert.Equal("stdio", reloaded.Transport);
-                Assert.Equal("npx", reloaded.Command);
-                Assert.False(reloaded.Enabled);
-
-                var removed = await manager2.RemoveAsync(reloaded.Id);
-                Assert.True(removed);
+                var servers = manager2.ListServers();
+                Assert.Equal(2, servers.Count);
+                foreach (var server in servers)
+                {
+                    Assert.True(await manager2.RemoveAsync(server.Id));
+                }
                 Assert.Empty(manager2.ListServers());
             }
 
+            await using (var manager3 = new McpToolManager(store, NullLogger<McpToolManager>.Instance))
+            {
+                Assert.Empty(manager3.ListServers());
+            }
+
+            // 3. Windows 下 npx.cmd 自动包装为 cmd.exe /d /c，非 Windows 保持原命令
+            var winCmd = McpToolManager.ResolveStdioCommand("npx", ["-y", "@mcp-b/chrome-devtools-mcp@latest"], isWindows: true);
+            Assert.Equal("cmd.exe", winCmd.Command);
+            Assert.Equal(["/d", "/c", "npx", "-y", "@mcp-b/chrome-devtools-mcp@latest"], winCmd.Arguments);
+
+            var posixCmd = McpToolManager.ResolveStdioCommand("npx", ["-y", "@mcp-b/chrome-devtools-mcp@latest"], isWindows: false);
+            Assert.Equal("npx", posixCmd.Command);
+            Assert.Equal(["-y", "@mcp-b/chrome-devtools-mcp@latest"], posixCmd.Arguments);
+
+            // 4. WebMCP 工具注入系统提示词 + take_screenshot MCP 图像块多模态直传
             var aiSettings = new AiSettings(store);
             aiSettings.Update("https://api.deepseek.com/v1", "sk-mcp", "deepseek-flash", null);
             var sessions = new SessionService(store, aiSettings);
-            var created = await sessions.CreateAsync("proj-mcp", "Native MCP 测试", null);
+            var created = await sessions.CreateAsync("proj-mcp", "Native WebMCP 测试", null);
             var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
 
             var stubMcp = new StubMcpToolProvider();
@@ -530,16 +554,18 @@ public sealed class AgentRuntimeTests
                 NullLogger<AgentTurnRunner>.Instance,
                 stubMcp);
 
-            var prepared = await sessions.PrepareTurnAsync(created.Id, "调用 MCP 查询文档", 40, null);
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "检查页面 WebMCP 工具并截图验证", 40, null);
             var events = new List<ChatStreamEvent>();
             await foreach (var evt in runner.RunAsync(prepared, "wc:mcp", 5))
             {
                 events.Add(evt);
             }
 
-            Assert.Contains(events, e => e.Event == "tool_call" && e.ToolName == "mcp_echo_docs");
-            Assert.Contains(events, e => e.Event == "tool_result" && e.ToolName == "mcp_echo_docs" && e.Result == "native-mcp:kiriyama");
-            Assert.Equal("MCP 调用成功", string.Concat(events.Where(e => e.Event == "message_delta").Select(e => e.Content)));
+            Assert.Contains("list_webmcp_tools", inspectProvider.ReceivedInstructions);
+            Assert.Contains(events, e => e.Event == "tool_call" && e.ToolName == "list_webmcp_tools");
+            Assert.Contains(events, e => e.Event == "tool_result" && e.ToolName == "take_screenshot" && e.Result!.Contains("[image: image/png"));
+            Assert.True(inspectProvider.SawMcpScreenshotBytes);
+            Assert.Equal("WebMCP 调用与截图验证成功", string.Concat(events.Where(e => e.Event == "message_delta").Select(e => e.Content)));
         }
         finally
         {
@@ -549,19 +575,36 @@ public sealed class AgentRuntimeTests
 
     private sealed class StubMcpToolProvider : IMcpToolProvider
     {
+        private const string OnePxPngBase64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
         public Task<IReadOnlyList<AIFunction>> ResolveToolsAsync(CancellationToken cancellationToken = default)
         {
-            var fn = AIFunctionFactory.Create(
-                (string topic) => $"native-mcp:{topic}",
-                name: "mcp_echo_docs",
-                description: "Echo documentation topic from native MCP.");
-            return Task.FromResult<IReadOnlyList<AIFunction>>([fn]);
+            var listWebMcp = AIFunctionFactory.Create(
+                () => "in-page tools: [app_get_state]",
+                name: "list_webmcp_tools",
+                description: "List navigator.modelContext WebMCP tools registered on the active page.");
+            var takeScreenshot = AIFunctionFactory.Create(
+                () => JsonDocument.Parse($$"""
+                    {
+                      "content": [
+                        { "type": "text", "text": "Captured active page viewport" },
+                        { "type": "image", "data": "{{OnePxPngBase64}}", "mimeType": "image/png" }
+                      ],
+                      "isError": false
+                    }
+                    """).RootElement.Clone(),
+                name: "take_screenshot",
+                description: "Capture screenshot of the current browser page via WebMCP DevTools.");
+            return Task.FromResult<IReadOnlyList<AIFunction>>([listWebMcp, takeScreenshot]);
         }
     }
 
     private sealed class NativeMcpCallProvider : IAiClientProvider, IChatClient
     {
         private int _round;
+        public string ReceivedInstructions { get; private set; } = string.Empty;
+        public bool SawMcpScreenshotBytes { get; private set; }
 
         public IChatClient CreateClient(AiConfig config) => this;
 
@@ -576,18 +619,24 @@ public sealed class AgentRuntimeTests
             ChatOptions? options = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            var list = messages.ToList();
             if (_round == 0)
             {
+                ReceivedInstructions = options?.Instructions ?? string.Empty;
                 _round++;
                 await Task.Yield();
                 yield return new ChatResponseUpdate(ChatRole.Assistant, [
-                    new FunctionCallContent("call-mcp-1", "mcp_echo_docs", new Dictionary<string, object?> { ["topic"] = "kiriyama" })
+                    new FunctionCallContent("call-webmcp-1", "list_webmcp_tools"),
+                    new FunctionCallContent("call-webmcp-2", "take_screenshot")
                 ]);
                 yield break;
             }
 
+            SawMcpScreenshotBytes = list.Any(m =>
+                m.AdditionalProperties?.ContainsKey(AgentContextWindow.SyntheticImageFlag) == true
+                && m.Contents.Any(c => c is DataContent { MediaType: "image/png" }));
             await Task.Yield();
-            yield return new ChatResponseUpdate(ChatRole.Assistant, "MCP 调用成功");
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "WebMCP 调用与截图验证成功");
         }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;

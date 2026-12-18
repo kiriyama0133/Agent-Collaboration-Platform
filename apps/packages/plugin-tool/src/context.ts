@@ -18,6 +18,8 @@ export interface ToolContext<TConfig extends Record<string, unknown> = Record<st
   readonly workspaceDir?: string
   /** Browser 插件可选：获取当前页面根 DOM 元素 */
   readonly getRootElement?: () => Element | null | undefined
+  /** 获取同渲染进程微应用暴露的能力实例（Node 隔离进程中返回 undefined） */
+  getCapability<T = unknown>(capabilityId: string): T | undefined
 }
 
 /**

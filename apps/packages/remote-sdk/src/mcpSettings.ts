@@ -1,7 +1,20 @@
-import { defineComponent, h, onMounted, reactive, ref, type PropType } from 'vue'
+import { computed, defineComponent, h, onMounted, reactive, ref, type PropType } from 'vue'
 import { Badge, Button, Switch, toaster } from '@agent/design-system'
 import type { MafMcpServerDto, MafMcpTransport } from '@agent/platform'
 import type { MafClient } from './maf'
+
+export interface McpServerPreset {
+  id: string
+  name: string
+  description: string
+  transport: MafMcpTransport
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  endpoint?: string
+  headers?: Record<string, string>
+  builtin?: boolean
+}
 
 function parseLinesToList(raw: string): string[] {
   return raw
@@ -66,12 +79,41 @@ export const McpSettingsPanel = defineComponent({
       type: Object as PropType<MafClient>,
       required: true,
     },
+    presets: {
+      type: Array as PropType<McpServerPreset[]>,
+      default: () => [],
+    },
   },
   setup(props) {
     const servers = ref<MafMcpServerDto[]>([])
     const loading = ref(false)
     const saving = ref(false)
+    const applyingPresetId = ref<string | null>(null)
     const formOpen = ref(false)
+
+    function isPresetInstalled(preset: McpServerPreset): boolean {
+      return servers.value.some((server) => {
+        if (server.id === preset.id) return true
+        if (preset.transport === 'stdio' && server.transport === 'stdio') {
+          return (
+            server.command === preset.command &&
+            server.args.join(' ') === (preset.args ?? []).join(' ')
+          )
+        }
+        if (preset.endpoint && server.endpoint) {
+          return server.endpoint.replace(/\/+$/, '') === preset.endpoint.replace(/\/+$/, '')
+        }
+        return false
+      })
+    }
+
+    const availablePresets = computed(() =>
+      props.presets.filter((preset) => !isPresetInstalled(preset))
+    )
+
+    const builtinIds = computed(
+      () => new Set(props.presets.filter((p) => p.builtin).map((p) => p.id))
+    )
 
     const form = reactive<{
       id: string
@@ -206,6 +248,47 @@ export const McpSettingsPanel = defineComponent({
       }
     }
 
+    async function applyPreset(preset: McpServerPreset) {
+      applyingPresetId.value = preset.id
+      try {
+        const isStdio = preset.transport === 'stdio'
+        const saved = await props.client.upsertMcpServer({
+          id: preset.id,
+          name: preset.name,
+          transport: preset.transport,
+          command: isStdio ? (preset.command ?? null) : null,
+          args: isStdio ? (preset.args ?? []) : null,
+          env: isStdio ? (preset.env ?? {}) : null,
+          endpoint: isStdio ? null : (preset.endpoint ?? null),
+          headers: isStdio ? null : (preset.headers ?? {}),
+          enabled: true,
+        })
+        const idx = servers.value.findIndex((item) => item.id === saved.id)
+        if (idx >= 0) servers.value.splice(idx, 1, saved)
+        else servers.value.unshift(saved)
+
+        if (saved.status === 'error' && saved.lastError) {
+          toaster.warning({
+            title: `已添加预设「${saved.name}」，但当前连接失败`,
+            description: saved.lastError,
+          })
+        } else {
+          toaster.success({
+            title: `已启用预设 MCP 服务「${saved.name}」`,
+            description:
+              saved.status === 'connected' ? `已发现 ${saved.toolCount} 个 MCP 工具` : undefined,
+          })
+        }
+      } catch (error) {
+        toaster.error({
+          title: '添加预设 MCP 服务失败',
+          description: error instanceof Error ? error.message : String(error),
+        })
+      } finally {
+        applyingPresetId.value = null
+      }
+    }
+
     onMounted(() => {
       void load()
     })
@@ -232,14 +315,79 @@ export const McpSettingsPanel = defineComponent({
               '由当前微应用自身的 C# Native 模块独立管理连接并直接注入模型工具链，与其他微应用严格隔离。'
             ),
           ]),
-          !formOpen.value
-            ? h(
-                Button,
-                { size: 'sm', onClick: openCreate },
-                { default: () => '添加 MCP 服务' }
-              )
-            : null,
-        ]),
+            !formOpen.value
+              ? h(
+                  Button,
+                  { size: 'sm', onClick: openCreate },
+                  { default: () => '添加 MCP 服务' }
+                )
+              : null,
+          ]),
+
+        availablePresets.value.length > 0
+          ? h(
+              'div',
+              { class: 'space-y-2 rounded-xl border border-border/80 bg-muted/20 p-3.5' },
+              [
+                h(
+                  'p',
+                  { class: 'text-xs font-medium text-foreground' },
+                  '推荐 WebMCP 预设（一键接入）'
+                ),
+                h(
+                  'div',
+                  { class: 'space-y-2' },
+                  availablePresets.value.map((preset) =>
+                    h(
+                      'div',
+                      {
+                        key: preset.id,
+                        class:
+                          'flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-card px-3 py-2',
+                      },
+                      [
+                        h('div', { class: 'min-w-0 flex-1 space-y-0.5' }, [
+                          h('div', { class: 'flex items-center gap-1.5' }, [
+                            h(
+                              'span',
+                              { class: 'text-xs font-medium text-foreground' },
+                              preset.name
+                            ),
+                            h(
+                              Badge,
+                              { variant: 'outline', class: 'font-mono text-[10px]' },
+                              () => preset.transport
+                            ),
+                          ]),
+                          h(
+                            'p',
+                            { class: 'text-[11px] text-muted-foreground' },
+                            preset.description
+                          ),
+                        ]),
+                        h(
+                          Button,
+                          {
+                            variant: 'outline',
+                            size: 'sm',
+                            class: 'h-7 shrink-0 px-2.5 text-xs',
+                            disabled: applyingPresetId.value !== null,
+                            onClick: () => {
+                              void applyPreset(preset)
+                            },
+                          },
+                          {
+                            default: () =>
+                              applyingPresetId.value === preset.id ? '接入中…' : '一键接入',
+                          }
+                        ),
+                      ]
+                    )
+                  )
+                ),
+              ]
+            )
+          : null,
 
         formOpen.value
           ? h(
@@ -404,6 +552,13 @@ export const McpSettingsPanel = defineComponent({
                         h('div', { class: 'min-w-0 flex-1 space-y-1' }, [
                           h('div', { class: 'flex flex-wrap items-center gap-1.5' }, [
                             h('span', { class: 'text-sm font-medium text-foreground' }, server.name),
+                            builtinIds.value.has(server.id)
+                              ? h(
+                                  Badge,
+                                  { variant: 'secondary', class: 'text-[10px]' },
+                                  () => '默认预置'
+                                )
+                              : null,
                             h(Badge, { variant: 'outline', class: 'font-mono text-[10px]' }, () => server.transport),
                             h(
                               Badge,

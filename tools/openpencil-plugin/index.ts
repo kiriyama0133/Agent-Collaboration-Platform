@@ -1,8 +1,14 @@
-import { definePlugin, defineTool, z, type ToolImageOutput } from '@kiriyama-agent/plugin-tool'
+import {
+  definePlugin,
+  defineTool,
+  z,
+  type ToolContext,
+  type ToolImageOutput,
+} from '@kiriyama-agent/plugin-tool'
 import { getPluginStyleGuide } from './styleGuides'
-import { openpencilAgentCanvasPickerExtension } from './ui/AgentCanvasPicker'
+import { OPENPENCIL_BRIDGE_CAPABILITY_ID, openpencilAgentCanvasPickerExtension } from './ui/index'
 
-export const OPENPENCIL_BRIDGE_KEY = Symbol.for('@agent/openpencil/bridge')
+export { OPENPENCIL_BRIDGE_CAPABILITY_ID }
 
 export type OpenPencilResponseMode = 'summary' | 'full'
 export type OpenPencilTextAlign = 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED'
@@ -237,6 +243,47 @@ export interface OpenPencilBridge {
     removedIds: string[]
     skipped: Array<{ id: string; reason: 'not_found' | 'deleted_with_parent' }>
   }
+  searchIcons(options?: {
+    queries?: string[]
+    prefix?: string
+    category?: string
+    limit?: number
+    offlineOnly?: boolean
+  }): Promise<{
+    bundledSets: Array<{
+      prefix: string
+      name: string
+      total: number
+      offline: true
+      categories: string[]
+    }>
+    note?: string
+    results: Record<string, { icons: string[]; total: number }>
+  }>
+  insertIcons(
+    items: Array<{
+      icon: string
+      tempId?: string
+      name?: string
+      parentId?: string
+      index?: number
+      replaceNodeId?: string
+      x?: number
+      y?: number
+      size?: number
+      color?: string
+      layoutAlignSelf?: OpenPencilLayoutAlignSelf
+    }>,
+    options?: { canvasId?: string; responseMode?: OpenPencilResponseMode; dryRun?: boolean }
+  ): Promise<{
+    dryRun: boolean
+    insertedCount: number
+    updatedCount: number
+    notFound: string[]
+    idMap?: Record<string, string>
+    warnings: string[]
+    nodes: OpenPencilNodeSummaryItem[] | OpenPencilNodeReceipt[]
+  }>
   exportSvg(canvasId?: string, nodeId?: string): string
   exportPng(canvasId?: string, nodeId?: string, scale?: number): Promise<string>
 }
@@ -246,12 +293,10 @@ export interface OpenPencilPluginConfig extends Record<string, unknown> {
   exportScale?: number
 }
 
-function requireBridge(): OpenPencilBridge {
-  const bridge = (globalThis as Record<PropertyKey, unknown>)[OPENPENCIL_BRIDGE_KEY] as
-    | OpenPencilBridge
-    | undefined
+function requireBridge(context: ToolContext): OpenPencilBridge {
+  const bridge = context.getCapability<OpenPencilBridge>(OPENPENCIL_BRIDGE_CAPABILITY_ID)
   if (!bridge) {
-    throw new Error('OpenPencil 画布桥尚未初始化，请先打开一次「OpenPencil 画布」微应用。')
+    throw new Error('OpenPencil 画布能力尚未就绪（微应用未打开或已被禁用），请先打开一次「OpenPencil 画布」微应用。')
   }
   return bridge
 }
@@ -401,7 +446,7 @@ export const pencilListCanvasesTool = defineTool<Record<string, never>, OpenPenc
   parameters: z.object({}).strict(),
   execute(_args, context) {
     context.logger.info('Listing OpenPencil canvases and pages')
-    const canvases = requireBridge().listCanvases()
+    const canvases = requireBridge(context).listCanvases()
     return JSON.stringify({ count: canvases.length, canvases })
   },
 })
@@ -434,8 +479,8 @@ export const pencilQueryNodesTool = defineTool({
       limit: z.number().int().min(1).max(500).optional().describe('Max nodes to return (default 100).'),
     })
     .strict(),
-  execute(args) {
-    return JSON.stringify(requireBridge().queryNodes(args))
+  execute(args, context) {
+    return JSON.stringify(requireBridge(context).queryNodes(args))
   },
 })
 
@@ -449,8 +494,8 @@ export const pencilCreatePageTool = defineTool({
       switchTo: z.boolean().optional().describe('Immediately switch to the new page (default true).'),
     })
     .strict(),
-  async execute(args) {
-    return JSON.stringify(await requireBridge().createPage(args.name, args.switchTo ?? true))
+  async execute(args, context) {
+    return JSON.stringify(await requireBridge(context).createPage(args.name, args.switchTo ?? true))
   },
 })
 
@@ -464,8 +509,8 @@ export const pencilSwitchPageTool = defineTool({
       pageId: z.string().trim().min(1).optional().describe('Optional target page ID.'),
     })
     .strict(),
-  async execute(args) {
-    return JSON.stringify(await requireBridge().switchTarget(args))
+  async execute(args, context) {
+    return JSON.stringify(await requireBridge(context).switchTarget(args))
   },
 })
 
@@ -479,8 +524,8 @@ export const pencilInspectCanvasTool = defineTool({
       canvasId: z.string().optional().describe('Optional active canvas ID.'),
     })
     .strict(),
-  execute(args) {
-    const detail = requireBridge().inspectCanvas(args.canvasId)
+  execute(args, context) {
+    const detail = requireBridge(context).inspectCanvas(args.canvasId)
     if (!detail) {
       throw new Error(args.canvasId ? `未找到画布：${args.canvasId}` : '当前没有激活的 OpenPencil 画布')
     }
@@ -511,8 +556,8 @@ export const pencilGetDesignBundleTool = defineTool({
         .describe('Optional tree depth limit (auto-adaptive on 120+ node canvases).'),
     })
     .strict(),
-  async execute(args) {
-    const bridge = requireBridge()
+  async execute(args, context) {
+    const bridge = requireBridge(context)
     const bundle = bridge.getDesignBundle({
       canvasId: args.canvasId,
       nodeId: args.nodeId,
@@ -555,8 +600,8 @@ export const pencilGetNodeTool = defineTool({
       nodeIds: z.array(z.string().min(1)).min(1).describe('Node IDs to inspect.'),
     })
     .strict(),
-  execute(args) {
-    return JSON.stringify(requireBridge().getNodes(args.nodeIds, args.canvasId))
+  execute(args, context) {
+    return JSON.stringify(requireBridge(context).getNodes(args.nodeIds, args.canvasId))
   },
 })
 
@@ -573,9 +618,9 @@ export const pencilMeasureTextTool = defineTool({
       maxWidth: z.number().positive().optional().describe('Optional max width for wrapping.'),
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().measureText(
+      requireBridge(context).measureText(
         args.text,
         args.fontSize,
         args.maxWidth,
@@ -609,8 +654,8 @@ export const pencilMeasureTextsTool = defineTool({
         .max(200),
     })
     .strict(),
-  execute(args) {
-    return JSON.stringify({ results: requireBridge().measureTexts(args.items) })
+  execute(args, context) {
+    return JSON.stringify({ results: requireBridge(context).measureTexts(args.items) })
   },
 })
 
@@ -620,8 +665,8 @@ export const pencilGetTokensTool = defineTool({
   description:
     'Get the live semantic design tokens ($bg, $surface, $border, $primary, $foreground, etc.) along with theme mode.',
   parameters: z.object({}).strict(),
-  execute() {
-    return JSON.stringify(requireBridge().getTokens())
+  execute(_args, context) {
+    return JSON.stringify(requireBridge(context).getTokens())
   },
 })
 
@@ -658,9 +703,9 @@ export const pencilCreateNodesTool = defineTool({
       nodes: z.array(createNodeSchema).min(1),
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().createNodes(args.nodes, {
+      requireBridge(context).createNodes(args.nodes, {
         canvasId: args.canvasId,
         responseMode: args.responseMode,
         dryRun: args.dryRun,
@@ -681,9 +726,9 @@ export const pencilUpdateNodesTool = defineTool({
       nodes: z.array(patchNodeSchema).min(1),
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().updateNodes(args.nodes, {
+      requireBridge(context).updateNodes(args.nodes, {
         canvasId: args.canvasId,
         responseMode: args.responseMode,
         dryRun: args.dryRun,
@@ -704,9 +749,9 @@ export const pencilUpsertNodesTool = defineTool({
       nodes: z.array(upsertNodeSchema).min(1).describe('Nodes to create or patch.'),
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().upsertNodes(args.nodes, {
+      requireBridge(context).upsertNodes(args.nodes, {
         canvasId: args.canvasId,
         responseMode: args.responseMode,
         dryRun: args.dryRun,
@@ -741,9 +786,9 @@ export const pencilReparentNodesTool = defineTool({
         .min(1),
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().reparentNodes(args.moves, {
+      requireBridge(context).reparentNodes(args.moves, {
         canvasId: args.canvasId,
         responseMode: args.responseMode,
         dryRun: args.dryRun,
@@ -777,9 +822,9 @@ export const pencilDuplicateNodeTool = defineTool({
       dryRun: dryRunSchema,
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().duplicateNode(args.nodeId, args.offsetX, args.offsetY, {
+      requireBridge(context).duplicateNode(args.nodeId, args.offsetX, args.offsetY, {
         parentId: args.parentId,
         count: args.count,
         canvasId: args.canvasId,
@@ -810,8 +855,8 @@ export const pencilArrangeGridTool = defineTool({
       responseMode: responseModeSchema,
     })
     .strict(),
-  execute(args) {
-    const arranged = requireBridge().arrangeGrid(
+  execute(args, context) {
+    const arranged = requireBridge(context).arrangeGrid(
       args.nodeIds,
       {
         columns: args.columns,
@@ -839,8 +884,8 @@ export const pencilCreateComponentTool = defineTool({
       name: z.string().trim().min(1).optional(),
     })
     .strict(),
-  execute(args) {
-    return JSON.stringify(requireBridge().createComponent(args.nodeId, args.name, args.canvasId))
+  execute(args, context) {
+    return JSON.stringify(requireBridge(context).createComponent(args.nodeId, args.name, args.canvasId))
   },
 })
 
@@ -856,9 +901,9 @@ export const pencilInstantiateComponentTool = defineTool({
       parentId: z.string().trim().min(1).optional(),
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().instantiateComponent(args.componentId, args.x, args.y, {
+      requireBridge(context).instantiateComponent(args.componentId, args.x, args.y, {
         parentId: args.parentId,
         canvasId: args.canvasId,
       })
@@ -876,8 +921,8 @@ export const pencilDeleteNodesTool = defineTool({
       nodeIds: z.array(z.string().min(1)).min(1),
     })
     .strict(),
-  execute(args) {
-    return JSON.stringify(requireBridge().deleteNodes(args.nodeIds, args.canvasId))
+  execute(args, context) {
+    return JSON.stringify(requireBridge(context).deleteNodes(args.nodeIds, args.canvasId))
   },
 })
 
@@ -896,9 +941,9 @@ export const pencilCheckLayoutTool = defineTool({
         .describe('Optional node IDs to exclude from audit checks (e.g. intentional decorative overlaps).'),
     })
     .strict(),
-  execute(args) {
+  execute(args, context) {
     return JSON.stringify(
-      requireBridge().checkLayout(args.canvasId, {
+      requireBridge(context).checkLayout(args.canvasId, {
         minSeverity: args.minSeverity,
         rules: args.rules,
         ignoreNodeIds: args.ignoreNodeIds,
@@ -919,9 +964,9 @@ export const pencilRenderPreviewTool = defineTool({
       scale: z.number().min(1).max(3).optional(),
     })
     .strict(),
-  async execute(args) {
+  async execute(args, context) {
     const scale = args.scale ?? 1.5
-    const dataUrl = await requireBridge().exportPng(args.canvasId, args.nodeId, scale)
+    const dataUrl = await requireBridge(context).exportPng(args.canvasId, args.nodeId, scale)
     const comma = dataUrl.indexOf(',')
     const size = comma >= 0 ? Math.round(((dataUrl.length - comma - 1) * 3) / 4) : 0
     const image: ToolImageOutput = {
@@ -934,6 +979,141 @@ export const pencilRenderPreviewTool = defineTool({
       content: `Rendered visual PNG preview of ${args.nodeId ? `node ${args.nodeId}` : 'full canvas'} (${scale}x, ${size} bytes).`,
       images: [image],
     }
+  },
+})
+
+export const pencilSearchIconsTool = defineTool({
+  name: 'pencil_search_icons',
+  appIds: ['remote-design', 'remote-agent'],
+  description:
+    'Search or browse crisp 24px vector icons from OpenPencil\'s built-in offline @iconify-json/guidance pack (360 icons across 21 categories: UI, Arrows, Security, Work, Money, Services, Objects, Places, Transportation, Accessibility, Health, etc.) and the Iconify ecosystem (lucide, tabler, mdi, solar). Pass multiple queries in one call to search in parallel.',
+  parameters: z
+    .object({
+      queries: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(20)
+        .optional()
+        .describe(
+          'English search keywords searched in parallel (e.g. ["bell", "arrow right", "user", "settings"]). Omit to browse the built-in offline guidance set.'
+        ),
+      prefix: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe(
+          'Optional Iconify set prefix: "guidance" (built-in offline, 0ms, always available), "lucide", "tabler", "mdi", "solar", etc.'
+        ),
+      category: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe(
+          'Optional category filter for built-in guidance set (e.g. "UI", "Arrows", "Security", "Work", "Money", "Services", "Objects", "Places").'
+        ),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe('Max icons per query (default 16).'),
+      offlineOnly: z
+        .boolean()
+        .optional()
+        .describe('When true, only search the built-in offline guidance icon set.'),
+    })
+    .strict(),
+  async execute(args, context) {
+    return JSON.stringify(await requireBridge(context).searchIcons(args))
+  },
+})
+
+export const pencilInsertIconsTool = defineTool({
+  name: 'pencil_insert_icons',
+  description:
+    'Batch insert or swap/recolor real Iconify vector icons (built-in offline "guidance:<name>" or online "lucide:<name>", "tabler:<name>", etc.) into any Frame / Auto Layout container on the canvas. Always prefer this over hand-drawing crude geometric circles/paths for UI icons.',
+  parameters: z
+    .object({
+      canvasId: z.string().optional(),
+      responseMode: responseModeSchema,
+      dryRun: dryRunSchema,
+      icons: z
+        .array(
+          z
+            .object({
+              icon: z
+                .string()
+                .trim()
+                .min(1)
+                .describe(
+                  'Icon identifier in "prefix:name" format (e.g. "guidance:alarm-bell", "guidance:up-arrow", "lucide:search"). If prefix is omitted, matches built-in "guidance:<name>".'
+                ),
+              tempId: z
+                .string()
+                .trim()
+                .min(1)
+                .optional()
+                .describe('Optional caller alias echoed back in idMap.'),
+              name: z
+                .string()
+                .trim()
+                .min(1)
+                .optional()
+                .describe('Optional layer name override.'),
+              parentId: z
+                .string()
+                .trim()
+                .min(1)
+                .optional()
+                .describe('Parent Frame / Auto Layout container ID (omit for top-level page).'),
+              index: z
+                .number()
+                .int()
+                .min(0)
+                .optional()
+                .describe('Optional 0-based child order inside parent Auto Layout container.'),
+              replaceNodeId: z
+                .string()
+                .trim()
+                .min(1)
+                .optional()
+                .describe('Optional existing icon frame ID to swap glyph and/or recolor in place.'),
+              x: z.number().optional(),
+              y: z.number().optional(),
+              size: z
+                .number()
+                .positive()
+                .optional()
+                .describe('Square icon size in px (default 24, e.g. 16, 20, 24, 32).'),
+              color: z
+                .string()
+                .trim()
+                .min(1)
+                .optional()
+                .describe(
+                  'Icon tint color: semantic token ("$primary", "$foreground", "$muted-foreground", "$primary-foreground", "$destructive") or "#RRGGBB" (default "$foreground").'
+                ),
+              layoutAlignSelf: z
+                .enum(['AUTO', 'MIN', 'CENTER', 'MAX', 'STRETCH', 'BASELINE'])
+                .optional(),
+            })
+            .strict()
+        )
+        .min(1)
+        .max(100),
+    })
+    .strict(),
+  async execute(args, context) {
+    return JSON.stringify(
+      await requireBridge(context).insertIcons(args.icons, {
+        canvasId: args.canvasId,
+        responseMode: args.responseMode,
+        dryRun: args.dryRun,
+      })
+    )
   },
 })
 
@@ -952,7 +1132,7 @@ export const pencilExportAssetTool = defineTool({
   async execute(args, context) {
     const config = context.config as OpenPencilPluginConfig
     const format = args.format ?? config.defaultExportFormat ?? 'svg'
-    const bridge = requireBridge()
+    const bridge = requireBridge(context)
 
     if (format === 'svg') {
       return { content: bridge.exportSvg(args.canvasId, args.nodeId) }
@@ -983,9 +1163,9 @@ export const openPencilPlugin = definePlugin<OpenPencilPluginConfig>({
   manifest: {
     id: 'com.kiriyama.openpencil-studio',
     name: 'OpenPencil Design Tools',
-    version: '1.4.0',
+    version: '1.5.0',
     description:
-      'Atomic vector design, PATCH updates, filtered node queries, native typography, Auto Layout HUG/FILL sizing, selective subtree cloning, layout auditing, PNG/SVG export, and Agent canvas picker UI extension.',
+      'Atomic vector design, bundled offline Iconify (Guidance) + online icon search & batch placement, PATCH updates, filtered node queries, native typography, Auto Layout HUG/FILL sizing, selective subtree cloning, layout auditing, PNG/SVG export, and Agent canvas picker Vue SFC extension.',
     icon: 'icon.svg',
     author: 'Kiriyama Agent',
     runtime: 'browser',
@@ -1038,6 +1218,8 @@ export const openPencilPlugin = definePlugin<OpenPencilPluginConfig>({
     pencilCreateComponentTool,
     pencilInstantiateComponentTool,
     pencilDeleteNodesTool,
+    pencilSearchIconsTool,
+    pencilInsertIconsTool,
     pencilCheckLayoutTool,
     pencilRenderPreviewTool,
     pencilExportAssetTool,

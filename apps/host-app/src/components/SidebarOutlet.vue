@@ -2,10 +2,12 @@
 import { ref, shallowRef, watch, type Component } from 'vue'
 import { Skeleton } from '@agent/design-system'
 
-/** 骨架屏最短展示时长，避免远端模块命中缓存时一闪而过 */
+/** 骨架屏最短展示时长（仅首次加载时生效；已加载过的侧栏切回时零闪烁直接复用） */
 const MIN_PLACEHOLDER_MS = 200
+const loadedSidebarCache = new Map<string, Component>()
 
 const props = defineProps<{
+  cacheKey?: string
   loader?: () => Promise<{ default: Component }>
 }>()
 
@@ -14,16 +16,30 @@ const isPlaceholder = ref(false)
 let requestId = 0
 
 watch(
-  () => props.loader,
-  async (loader) => {
+  () => [props.cacheKey, props.loader] as const,
+  async ([cacheKey, loader]) => {
     const id = ++requestId
+    if (!loader) {
+      component.value = null
+      isPlaceholder.value = false
+      return
+    }
+
+    if (cacheKey && loadedSidebarCache.has(cacheKey)) {
+      component.value = loadedSidebarCache.get(cacheKey) ?? null
+      isPlaceholder.value = false
+      return
+    }
+
     component.value = null
-    isPlaceholder.value = Boolean(loader)
-    if (!loader) return
+    isPlaceholder.value = true
 
     const startedAt = performance.now()
     try {
       const module = await loader()
+      if (cacheKey) {
+        loadedSidebarCache.set(cacheKey, module.default)
+      }
       const remaining = MIN_PLACEHOLDER_MS - (performance.now() - startedAt)
       if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
       if (id === requestId) component.value = module.default

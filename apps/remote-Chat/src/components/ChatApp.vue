@@ -10,8 +10,9 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-vue-next'
+import { createRemoteTaskReporter, useRemoteHost } from '@kiriyama-agent/remote-sdk'
 import { globalStore } from '@agent/app-state'
-import type { ChatMessage } from '../stores/chatStore'
+import { useChatStore, type ChatMessage } from '../stores/chatStore'
 import { useChatSession } from '../composables/useChatSession'
 import { useConversationSync } from '../composables/useConversationSync'
 import { useDraftPersistence } from '../composables/useDraftPersistence'
@@ -20,6 +21,7 @@ import ChatComposer, { type ChatSubmitPayload } from './chat/ChatComposer.vue'
 import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
+useChatStore().bindTaskReporter(createRemoteTaskReporter(useRemoteHost(), { appLabel: 'Chat' }))
 const {
   messages,
   inputPrompt,
@@ -186,13 +188,18 @@ function handleSubmit(payload: ChatSubmitPayload) {
                 :content="message.content"
                 :final="message.status === 'done' || message.status === 'failed'"
                 :is-dark="isDark"
-                :typewriter="message.status === 'streaming'"
+                :typewriter="false"
+                :smooth-streaming="false"
+                :parse-coalesce-ms="32"
                 :code-block-props="codeBlockProps"
-                smooth-streaming="auto"
-                :max-live-nodes="0"
+                node-virtual="auto"
+                :max-live-nodes="120"
+                :live-node-buffer="24"
+                :viewport-priority="true"
+                :defer-nodes-until-visible="true"
                 :batch-rendering="true"
-                :render-batch-size="16"
-                :render-batch-delay="8"
+                :render-batch-size="24"
+                :render-batch-delay="16"
                 :render-batch-budget-ms="4"
                 :fade="false"
               />

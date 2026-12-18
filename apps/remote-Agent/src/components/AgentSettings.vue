@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { Cpu, Plug, Search, SlidersHorizontal } from 'lucide-vue-next'
 import { NumberInput, Switch, Tabs, toaster, type TabItem } from '@agent/design-system'
-import { McpSettingsPanel } from '@kiriyama-agent/remote-sdk/ui'
+import { McpSettingsPanel, type McpServerPreset } from '@kiriyama-agent/remote-sdk/ui'
 import {
   AGENT_LIMITS_BOUNDS,
   DEFAULT_AGENT_LIMITS,
@@ -13,6 +13,34 @@ import ModelSection from './settings/ModelSection.vue'
 import SearchSection from './settings/SearchSection.vue'
 
 bindMafRuntime()
+
+const AGENT_MCP_PRESETS: McpServerPreset[] = [
+  {
+    id: 'builtin-webmcp-devtools',
+    name: 'WebMCP DevTools',
+    description:
+      '默认内置官方 Chrome DevTools + WebMCP 套件（chrome-devtools-mcp）：支持页面导航、DOM/CSS/控制台/网络诊断、实时截图与页面内 navigator.modelContext WebMCP 工具调用。',
+    transport: 'stdio',
+    command: 'npx',
+    args: [
+      '-y',
+      'chrome-devtools-mcp@latest',
+      '--categoryExperimentalWebmcp',
+      '--categoryExperimentalThirdParty',
+      '--chrome-arg=--enable-features=WebMCP',
+      '--no-usage-statistics',
+    ],
+    builtin: true,
+  },
+  {
+    id: 'preset-host-webmcp-dev',
+    name: 'Host Renderer WebMCP (Dev)',
+    description:
+      '连接当前工作台开发态诊断端点（http://localhost:3000/__webmcp/mcp），用于检视微应用路由、Pinia 状态与虚拟滚动性能。',
+    transport: 'streamable-http',
+    endpoint: 'http://localhost:3000/__webmcp/mcp',
+  },
+]
 
 const CONTEXT_PRESETS = [
   { label: '32K', value: 32_000 },
@@ -120,7 +148,7 @@ function onToggleContextCap(enabled: boolean) {
     </template>
 
     <template #mcp>
-      <McpSettingsPanel v-if="subTab === 'mcp'" :client="getMafClient()" />
+      <McpSettingsPanel v-if="subTab === 'mcp'" :client="getMafClient()" :presets="AGENT_MCP_PRESETS" />
     </template>
 
     <template #search>

@@ -13,13 +13,16 @@ import {
   type StoreQueryRequest,
 } from '@agent/platform'
 import {
+  disposeRemoteCapabilities,
   disposeRemoteStores,
+  registerRemoteCapability,
   type DockRegion,
   type RemoteAppPermission,
   type RemoteDockWidget,
   type RemoteHostContext,
   type RemoteIpcBridge,
   type RemoteLifecycleHooks,
+  type RemoteNavBadge,
   type RemoteNavMetaPatch,
   type RemoteSettingsSection,
   type ShellSlotName,
@@ -39,12 +42,13 @@ interface AppContributionState {
   slots: Partial<Record<ShellSlotName, Component>>
   dockWidgets: Map<string, RemoteDockWidget>
   settings: Map<string, RemoteSettingsSection>
-  badge: string | number | null
+  badge: RemoteNavBadge | null
   meta: RemoteNavMetaPatch
   lifecycles: Set<RemoteLifecycleHooks>
 }
 
 interface HostShellBridgeOptions {
+  activeAppId: Readonly<Ref<string>>
   isSidebarCollapsed: Readonly<Ref<boolean>>
   navigate: (targetAppId: string, params?: Record<string, unknown>, sourceAppId?: string) => Promise<boolean>
   openSettings: (section?: string) => void
@@ -162,6 +166,7 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
 
     const context: RemoteHostContext = {
       appId,
+      isActive: computed(() => options.activeAppId.value === appId),
       isSidebarCollapsed: options.isSidebarCollapsed,
       ipc: buildIpcBridge(appId),
       registerSlotComponent(slot, component) {
@@ -197,6 +202,9 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
           }
         }
       },
+      registerCapability(capabilityId, instance) {
+        return registerRemoteCapability(appId, capabilityId, instance)
+      },
       setNavBadge(badge) {
         ensureState(appId).badge = badge
       },
@@ -213,14 +221,12 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
       },
       navigate: (targetAppId, params) => options.navigate(targetAppId, params, appId),
       notify(toastOptions) {
-        const payload = {
+        toaster.create({
+          type: toastOptions.type ?? 'info',
           title: toastOptions.title,
           description: toastOptions.description,
-        }
-        if (toastOptions.type === 'error') toaster.error(payload)
-        else if (toastOptions.type === 'warning') toaster.warning(payload)
-        else if (toastOptions.type === 'success') toaster.success(payload)
-        else toaster.info(payload)
+          action: toastOptions.action,
+        })
       },
       openSettings: options.openSettings,
     }
@@ -254,6 +260,7 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
   function disposeApp(appId: string): void {
     delete contributions[appId]
     contextCache.delete(appId)
+    disposeRemoteCapabilities(appId)
     disposeRemoteStores(appId)
     slotVersion.value += 1
   }
@@ -263,7 +270,7 @@ export function useShellSlotRegistry(options: HostShellBridgeOptions) {
     return contributions[appId]?.slots[slot]
   }
 
-  function getNavBadge(appId: string): string | number | null {
+  function getNavBadge(appId: string): RemoteNavBadge | null {
     return contributions[appId]?.badge ?? null
   }
 

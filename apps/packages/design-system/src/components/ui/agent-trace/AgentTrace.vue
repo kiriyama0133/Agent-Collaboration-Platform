@@ -39,9 +39,10 @@ watch(
     stopTicker()
     now.value = Date.now()
     if (running) {
+      // 500ms 刷新一次计时即可，避免 100ms 高频触发整棵 Trace VNode diff
       timer = setInterval(() => {
         now.value = Date.now()
-      }, 100)
+      }, 500)
     }
   },
   { immediate: true }
@@ -97,37 +98,13 @@ function toggle() {
   userToggled.value = true
   open.value = !open.value
 }
-
-// 高度要真实像素才能过渡：auto 不能参与 transition
-function onEnter(element: Element) {
-  const node = element as HTMLElement
-  node.style.height = '0px'
-  node.style.opacity = '0'
-  requestAnimationFrame(() => {
-    node.style.height = `${node.scrollHeight}px`
-    node.style.opacity = '1'
-  })
-}
-
-function onAfterEnter(element: Element) {
-  const node = element as HTMLElement
-  node.style.height = 'auto'
-}
-
-function onLeave(element: Element) {
-  const node = element as HTMLElement
-  node.style.height = `${node.scrollHeight}px`
-  requestAnimationFrame(() => {
-    node.style.height = '0px'
-    node.style.opacity = '0'
-  })
-}
 </script>
 
 <template>
-  <div v-if="visible" class="mb-2.5 overflow-hidden rounded-lg border border-border bg-muted/30">
+  <div v-if="visible" class="mb-2.5 overflow-hidden rounded-lg border border-border bg-muted/30 [contain:layout_style]">
     <button
       type="button"
+      data-agent-trace-toggle
       class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60"
       :aria-expanded="open"
       @click="toggle"
@@ -140,45 +117,17 @@ function onLeave(element: Element) {
       <span v-if="showElapsed" class="shrink-0 font-mono text-[11px] tabular-nums opacity-70">
         {{ elapsedSeconds }}s
       </span>
-      <ChevronDown class="size-3.5 shrink-0 transition-transform duration-200" :class="open ? 'rotate-180' : ''" />
+      <ChevronDown class="size-3.5 shrink-0 transition-transform duration-150" :class="open ? 'rotate-180' : ''" />
     </button>
 
-    <Transition @enter="onEnter" @after-enter="onAfterEnter" @leave="onLeave">
-      <div v-if="open" class="trace-collapse border-t border-border/60">
-        <div class="max-h-80 overflow-y-auto px-2.5 py-2">
-          <TransitionGroup name="trace-step" tag="ol" class="relative space-y-3">
-            <AgentStepRow v-for="step in steps" :key="step.id" :step="step" :theme="theme" />
-          </TransitionGroup>
-        </div>
+    <!-- 禁用 scrollHeight 逐帧高度过渡与 TransitionGroup FLIP 位移动画：
+         在虚拟列表中逐帧改高度会连续触发 15+ 帧 ResizeObserver 整表重排，即时开合 + contain:content 零掉帧 -->
+    <div v-if="open && steps.length > 0" class="border-t border-border/60">
+      <div class="max-h-80 overflow-y-auto px-2.5 py-2 [contain:content]">
+        <ol class="relative space-y-2.5">
+          <AgentStepRow v-for="step in steps" :key="step.id" :step="step" :theme="theme" />
+        </ol>
       </div>
-    </Transition>
+    </div>
   </div>
 </template>
-
-<style scoped>
-.trace-collapse {
-  overflow: hidden;
-  transition:
-    height 0.24s ease,
-    opacity 0.18s ease;
-}
-
-.trace-step-enter-active,
-.trace-step-leave-active,
-.trace-step-move {
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-}
-
-.trace-step-enter-from,
-.trace-step-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-.trace-step-leave-active {
-  position: absolute;
-  width: 100%;
-}
-</style>

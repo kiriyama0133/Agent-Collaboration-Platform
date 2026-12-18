@@ -12,7 +12,7 @@ const DEV_FALLBACK_DLLS: Record<string, string> = {
 }
 
 /** 仅允许渲染进程调用的业务命名空间，Host.* 生命周期方法仅供主进程调用 */
-const ALLOWED_NAMESPACES = new Set(['Settings', 'Conversations', 'Chat', 'Diagnostics'])
+const ALLOWED_NAMESPACES = new Set(['Settings', 'Conversations', 'Chat', 'Mcp', 'Diagnostics'])
 const METHOD_PATTERN = /^([A-Za-z]\w*)\.([A-Za-z]\w*)$/
 
 interface ModuleFacade {

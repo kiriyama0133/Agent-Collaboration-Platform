@@ -6,6 +6,7 @@ import {
   type MafBridge,
   type StoreBridge,
 } from '@agent/platform'
+import { registerRemoteCapability } from './capabilities'
 import type { DockRegion, DockVisibilityScope, RemoteAppPermission } from './manifest'
 
 /** 宿主共享容器支持的插槽位置（组件及内部交互行为由微应用自行定义） */
@@ -25,11 +26,27 @@ export interface RemoteLifecycleHooks {
   onSidebarCollapsedChange?: (collapsed: boolean) => void
 }
 
+export interface RemoteToastAction {
+  label: string
+  onClick: () => void
+}
+
 export interface RemoteToastOptions {
   type?: 'info' | 'success' | 'warning' | 'error'
   title: string
   description?: string
+  action?: RemoteToastAction
 }
+
+export type RemoteNavBadgeTone = 'neutral' | 'busy' | 'warning' | 'success' | 'error'
+
+export interface RemoteNavBadgeDescriptor {
+  label: string
+  tone?: RemoteNavBadgeTone
+  tooltip?: string
+}
+
+export type RemoteNavBadge = string | number | RemoteNavBadgeDescriptor
 
 export interface RemoteNavMetaPatch {
   label?: string
@@ -117,6 +134,8 @@ export interface RemoteIpcBridge {
  */
 export interface RemoteHostContext {
   readonly appId: string
+  /** 当前微应用是否处于宿主前台可见状态（切到其他微应用时为 false，可用于判断是否发送后台完成通知） */
+  readonly isActive: Readonly<Ref<boolean>>
   readonly isSidebarCollapsed: Readonly<Ref<boolean>>
   /** 受控桌面原生 / Node.js 能力桥 */
   readonly ipc: RemoteIpcBridge
@@ -126,8 +145,10 @@ export interface RemoteHostContext {
   registerDockWidget(widget: RemoteDockWidget): () => void
   /** 向宿主全局设置面板（SettingsPanel）动态注册设置页签；返回清理函数 */
   registerSettingsSection(section: RemoteSettingsSection): () => void
-  /** 更新本微应用在左侧导航项上的角标（如未读数、运行中状态点，传 null 清除） */
-  setNavBadge(badge: string | number | null): void
+  /** 向同渲染进程插件与其他微应用暴露本微应用的能力实例（禁用/卸载/热更新时自动回收）；返回清理函数 */
+  registerCapability<T>(capabilityId: string, instance: T): () => void
+  /** 更新本微应用在左侧导航项上的角标（如运行中状态、工具调用提示、未读完成提醒，传 null 清除） */
+  setNavBadge(badge: RemoteNavBadge | null): void
   /** 运行时动态覆写本微应用导航项的 label 或 icon */
   setNavMeta(patch: RemoteNavMetaPatch): void
   /** 注册激活/切离拦截等生命周期回调；返回清理函数 */
@@ -181,6 +202,7 @@ function desktopOnlyRejected(method: string): Promise<never> {
  * 为微应用独立开发调试（standalone dev / 单元测试）提供的安全空实现上下文。
  */
 export function createStandaloneHostContext(appId: string): RemoteHostContext {
+  const isActive = ref(true)
   const isSidebarCollapsed = ref(false)
   const ipc: RemoteIpcBridge = {
     isAvailable: false,
@@ -199,11 +221,14 @@ export function createStandaloneHostContext(appId: string): RemoteHostContext {
 
   return {
     appId,
+    isActive,
     isSidebarCollapsed,
     ipc,
     registerSlotComponent: () => noop,
     registerDockWidget: () => noop,
     registerSettingsSection: () => noop,
+    registerCapability: (capabilityId, instance) =>
+      registerRemoteCapability(appId, capabilityId, instance),
     setNavBadge: noop,
     setNavMeta: noop,
     registerLifecycle: () => noop,

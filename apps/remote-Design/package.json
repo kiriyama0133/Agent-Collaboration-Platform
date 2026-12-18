@@ -20,6 +20,7 @@
     "@agent/openpencil-ui": "workspace:*",
     "@agent/platform": "workspace:*",
     "@agent/tools": "workspace:*",
+    "@iconify-json/guidance": "^1.2.2",
     "@kiriyama-agent/remote-sdk": "workspace:*",
     "@open-pencil/canvaskit": "^0.17.0",
     "@open-pencil/core": "^0.17.0",

@@ -48,7 +48,7 @@ namespace Maf.Chat.Infrastructure
     public sealed partial class McpToolManager : IMcpToolProvider, IAsyncDisposable
     {
         private const string SettingKey = "mcp_servers";
-        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
         private readonly IConversationStore? _store;
@@ -326,12 +326,13 @@ namespace Maf.Chat.Infrastructure
                 var env = config.Env is { Count: > 0 }
                     ? config.Env.ToDictionary(kv => kv.Key, kv => (string?)kv.Value, StringComparer.Ordinal)
                     : null;
+                var (command, arguments) = ResolveStdioCommand(config.Command!, config.Args);
 
                 return new StdioClientTransport(new StdioClientTransportOptions
                 {
                     Name = config.Name,
-                    Command = config.Command!,
-                    Arguments = config.Args?.ToList() ?? [],
+                    Command = command,
+                    Arguments = arguments,
                     EnvironmentVariables = env
                 });
             }
@@ -353,6 +354,52 @@ namespace Maf.Chat.Infrastructure
                     ? new Dictionary<string, string>(config.Headers, StringComparer.Ordinal)
                     : null
             });
+        }
+
+        private static (string Command, List<string> Arguments) ResolveStdioCommand(
+            string command,
+            IReadOnlyList<string>? args)
+        {
+            var trimmed = command.Trim();
+            var argList = args?.ToList() ?? [];
+            if (!OperatingSystem.IsWindows()) return (trimmed, argList);
+
+            var ext = Path.GetExtension(trimmed);
+            var needsCmdWrapper = ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+                || (ext.Length == 0 && IsWindowsCmdScriptOnPath(trimmed));
+
+            return needsCmdWrapper
+                ? ("cmd.exe", ["/d", "/c", trimmed, .. argList])
+                : (trimmed, argList);
+        }
+
+        private static bool IsWindowsCmdScriptOnPath(string commandName)
+        {
+            if (commandName.IndexOfAny(['/', '\\']) >= 0)
+            {
+                if (File.Exists(commandName + ".exe")) return false;
+                return File.Exists(commandName + ".cmd") || File.Exists(commandName + ".bat");
+            }
+
+            var pathEnv = Environment.GetEnvironmentVariable("PATH");
+            if (!string.IsNullOrWhiteSpace(pathEnv))
+            {
+                foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (File.Exists(Path.Combine(dir, commandName + ".exe"))) return false;
+                    if (File.Exists(Path.Combine(dir, commandName + ".cmd")) || File.Exists(Path.Combine(dir, commandName + ".bat")))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return commandName.Equals("npx", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("npm", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("pnpm", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("pnpx", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("yarn", StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task DisconnectUnlockedAsync(string id)

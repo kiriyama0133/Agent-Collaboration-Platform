@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * @kiriyama-agent/plugin-tool 统一插件打包脚本
+ * @kiriyama-agent/plugin-tool 统一插件打包脚本（内置 Vue 3 SFC 单文件组件编译器）
  *
- * 将基于 `definePlugin(...)` 编写的 TypeScript / JavaScript 插件打包为符合平台安装规范的独立目录（与可选 .zip）：
+ * 将基于 `definePlugin(...)` 编写的 TypeScript / Vue SFC (`.vue`) 插件打包为符合平台安装规范的独立目录（与可选 .zip）：
  *
  *   <out>/<folderName>/
  *   ├── manifest.json       # 通过 pluginManifestSchema 严格校验的清单
  *   ├── icon.svg            # 可选：manifest.icon 指定的图标文件
  *   ├── tools/index.cjs     # runtime="node" 时：esbuild 单文件 CJS bundle（供 utilityProcess 隔离执行）
- *   ├── ui/index.js         # runtime="node" 且含 uiExtensions 时：浏览器端 ESM UI 扩展 bundle
- *   ├── index.js            # runtime="browser" 时：esbuild 单文件 ESM bundle（同时承载 tools 与 uiExtensions）
+ *   ├── ui/index.js         # runtime="node" 且含 uiExtensions 时：浏览器端 ESM UI 扩展 bundle（含编译后 .vue 组件）
+ *   ├── index.js            # runtime="browser" 时：esbuild 单文件 ESM bundle（同时承载 tools 与 .vue uiExtensions）
  *   ├── skills/...          # 可选：manifest.skills[].file 声明的 Markdown 技能文档
  *   └── README.md           # 可选
  *
@@ -17,7 +17,7 @@
  *   kiriyama-pack-plugin --entry ./src/plugin.ts [--out ./.dist] [--name my-plugin] [--assets .] [--zip]
  */
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -27,98 +27,94 @@ import { promisify } from 'node:util'
 import { build } from 'esbuild'
 
 const require = createRequire(import.meta.url)
+// 使用 CJS 入口加载 Node 完整版 @vue/compiler-sfc（ESM 入口默认指向 browser 版，缺少 Node TS 类型解析能力）
+const {
+  compileScript,
+  compileStyle,
+  compileTemplate,
+  parse: parseSfc,
+  registerTS,
+  rewriteDefault,
+} = require('@vue/compiler-sfc')
+const ts = require('typescript')
+registerTS(() => ts)
+
 const execFileAsync = promisify(execFile)
 const sdkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const sdkEntry = resolve(sdkRoot, 'src/index.ts')
 const sdkUiEntry = resolve(sdkRoot, 'src/ui.ts')
 
-const VUE_EXPORT_NAMES = [
-  'Comment',
-  'Fragment',
-  'KeepAlive',
-  'Static',
-  'Suspense',
-  'Teleport',
-  'Text',
-  'Transition',
-  'TransitionGroup',
-  'cloneVNode',
-  'computed',
-  'createCommentVNode',
-  'createElementBlock',
-  'createElementVNode',
-  'createStaticVNode',
-  'createTextVNode',
-  'createVNode',
-  'customRef',
-  'defineAsyncComponent',
-  'defineComponent',
-  'effectScope',
-  'getCurrentInstance',
-  'getCurrentScope',
-  'h',
-  'inject',
-  'isProxy',
-  'isReactive',
-  'isReadonly',
-  'isRef',
-  'isShallow',
-  'isVNode',
-  'markRaw',
-  'mergeProps',
-  'nextTick',
-  'normalizeClass',
-  'normalizeProps',
-  'normalizeStyle',
-  'onActivated',
-  'onBeforeMount',
-  'onBeforeUnmount',
-  'onBeforeUpdate',
-  'onDeactivated',
-  'onErrorCaptured',
-  'onMounted',
-  'onScopeDispose',
-  'onUnmounted',
-  'onUpdated',
-  'openBlock',
-  'provide',
-  ' proxyRefs',
-  'reactive',
-  'readonly',
-  'ref',
-  'renderList',
-  'renderSlot',
-  'resolveComponent',
-  'resolveDirective',
-  'shallowReactive',
-  'shallowReadonly',
-  'shallowRef',
-  'toDisplayString',
-  'toHandlerKey',
-  'toRaw',
-  'toRef',
-  'toRefs',
-  'toValue',
-  'triggerRef',
-  'unref',
-  'useAttrs',
-  'useId',
-  'useSlots',
-  'vModelCheckbox',
-  'vModelDynamic',
-  'vModelRadio',
-  'vModelSelect',
-  'vModelText',
-  'vShow',
-  'watch',
-  'watchEffect',
-  'watchPostEffect',
-  'watchSyncEffect',
-  'withCtx',
-  'withDirectives',
-  'withKeys',
-  'withModifiers',
-].map((name) => name.trim())
+function resolveVueTypesEntry() {
+  try {
+    const vuePkgPath = require.resolve('vue/package.json')
+    const vuePkg = require(vuePkgPath)
+    return resolve(dirname(vuePkgPath), vuePkg.types || vuePkg.typings || 'dist/vue.d.ts')
+  } catch {
+    return resolve(sdkRoot, 'node_modules/vue/dist/vue.d.ts')
+  }
+}
+
+function createSfcCompilerFs(pluginRootDir) {
+  const virtualTsconfigAbs = resolve(pluginRootDir, 'tsconfig.json')
+  const designSystemCandidate = resolve(sdkRoot, '../design-system/src/index.ts')
+  const defaultPaths = {
+    '@kiriyama-agent/plugin-tool': [sdkEntry.replaceAll('\\', '/')],
+    '@kiriyama-agent/plugin-tool/ui': [sdkUiEntry.replaceAll('\\', '/')],
+    '@kiriyama-agent/tool-sdk': [sdkEntry.replaceAll('\\', '/')],
+    vue: [resolveVueTypesEntry().replaceAll('\\', '/')],
+    ...(ts.sys.fileExists(designSystemCandidate)
+      ? { '@agent/design-system': [designSystemCandidate.replaceAll('\\', '/')] }
+      : {}),
+  }
+
+  const virtualTsconfigContent = JSON.stringify({
+    compilerOptions: {
+      target: 'ES2022',
+      module: 'ESNext',
+      moduleResolution: 'Bundler',
+      strict: true,
+      paths: defaultPaths,
+    },
+  })
+
+  return {
+    fileExists(file) {
+      if (ts.sys.fileExists(file)) return true
+      return resolve(file) === virtualTsconfigAbs
+    },
+    readFile(file) {
+      if (resolve(file) === virtualTsconfigAbs && !ts.sys.fileExists(file)) {
+        return virtualTsconfigContent
+      }
+      if (basename(file) === 'tsconfig.json' && ts.sys.fileExists(file)) {
+        const parsed = ts.readConfigFile(file, ts.sys.readFile)
+        if (!parsed.error && parsed.config && typeof parsed.config === 'object') {
+          const rawConfig = parsed.config
+          const compilerOptions =
+            rawConfig.compilerOptions && typeof rawConfig.compilerOptions === 'object'
+              ? rawConfig.compilerOptions
+              : {}
+          return JSON.stringify({
+            ...rawConfig,
+            compilerOptions: {
+              ...compilerOptions,
+              paths: {
+                ...defaultPaths,
+                ...compilerOptions.paths,
+              },
+            },
+          })
+        }
+      }
+      return ts.sys.readFile(file)
+    },
+    realpath: ts.sys.realpath,
+  }
+}
+
+const VUE_EXPORT_NAMES = Object.keys(require('vue')).filter(
+  (name) => name !== 'default' && name !== '__esModule' && /^[A-Za-z_$][\w$]*$/.test(name)
+)
 
 const DESIGN_SYSTEM_EXPORT_NAMES = [
   'Accordion',
@@ -164,7 +160,138 @@ const DESIGN_SYSTEM_EXPORT_NAMES = [
   'toaster',
 ]
 
-function createHostUiShimPlugin(mode) {
+/**
+ * 使用 @vue/compiler-sfc 将 `.vue` 单文件组件（支持 `<script setup lang="ts">`、`<template>`、`<style scoped>`）
+ * 编译为标准 TypeScript ESM 模块交由 esbuild 打包，并自动注入幂等 `<style>` 标签。
+ */
+function compileVueSingleFileComponent(filename, source, sfcFs) {
+  const scopeHash = createHash('sha256').update(filename).digest('hex').slice(0, 8)
+  const scopeId = `data-v-${scopeHash}`
+  const { descriptor, errors } = parseSfc(source, { filename })
+  if (errors.length > 0) {
+    const first = errors[0]
+    throw new Error(`[plugin-tool] Vue SFC 解析失败 (${filename}): ${first.message}`)
+  }
+
+  const hasScoped = descriptor.styles.some((styleBlock) => styleBlock.scoped)
+  const isTs =
+    descriptor.scriptSetup?.lang === 'ts' ||
+    descriptor.scriptSetup?.lang === 'tsx' ||
+    descriptor.script?.lang === 'ts' ||
+    descriptor.script?.lang === 'tsx'
+  const expressionPlugins = isTs ? ['typescript'] : []
+
+  const output = []
+
+  if (descriptor.script || descriptor.scriptSetup) {
+    const useInlineTemplate = Boolean(descriptor.scriptSetup)
+    const compiledScript = compileScript(descriptor, {
+      id: scopeHash,
+      fs: sfcFs,
+      inlineTemplate: useInlineTemplate,
+      templateOptions: {
+        id: scopeHash,
+        filename,
+        scoped: hasScoped,
+        compilerOptions: {
+          scopeId: hasScoped ? scopeId : undefined,
+          expressionPlugins,
+        },
+      },
+    })
+
+    output.push(rewriteDefault(compiledScript.content, '__sfc_main__', expressionPlugins))
+
+    if (!useInlineTemplate && descriptor.template) {
+      const compiledTemplate = compileTemplate({
+        id: scopeHash,
+        filename,
+        source: descriptor.template.content,
+        scoped: hasScoped,
+        slotted: descriptor.slotted,
+        compilerOptions: {
+          scopeId: hasScoped ? scopeId : undefined,
+          bindingMetadata: compiledScript.bindings,
+          expressionPlugins,
+        },
+      })
+      if (compiledTemplate.errors.length > 0) {
+        const err = compiledTemplate.errors[0]
+        throw new Error(
+          `[plugin-tool] Vue 模板编译失败 (${filename}): ${typeof err === 'string' ? err : err.message}`
+        )
+      }
+      output.push(compiledTemplate.code.replace(/\bexport function render\b/, 'function __sfc_render'))
+      output.push('__sfc_main__.render = __sfc_render;')
+    }
+  } else {
+    output.push('const __sfc_main__ = {};')
+    if (descriptor.template) {
+      const compiledTemplate = compileTemplate({
+        id: scopeHash,
+        filename,
+        source: descriptor.template.content,
+        scoped: hasScoped,
+        slotted: descriptor.slotted,
+        compilerOptions: {
+          scopeId: hasScoped ? scopeId : undefined,
+        },
+      })
+      if (compiledTemplate.errors.length > 0) {
+        const err = compiledTemplate.errors[0]
+        throw new Error(
+          `[plugin-tool] Vue 模板编译失败 (${filename}): ${typeof err === 'string' ? err : err.message}`
+        )
+      }
+      output.push(compiledTemplate.code.replace(/\bexport function render\b/, 'function __sfc_render'))
+      output.push('__sfc_main__.render = __sfc_render;')
+    }
+  }
+
+  if (hasScoped) {
+    output.push(`__sfc_main__.__scopeId = ${JSON.stringify(scopeId)};`)
+  }
+
+  if (descriptor.styles.length > 0) {
+    const cssChunks = []
+    for (const styleBlock of descriptor.styles) {
+      const compiledStyle = compileStyle({
+        source: styleBlock.content,
+        filename,
+        id: scopeId,
+        scoped: Boolean(styleBlock.scoped),
+      })
+      if (compiledStyle.errors.length > 0) {
+        throw new Error(
+          `[plugin-tool] Vue 样式编译失败 (${filename}): ${compiledStyle.errors[0].message}`
+        )
+      }
+      if (compiledStyle.code.trim()) {
+        cssChunks.push(compiledStyle.code.trim())
+      }
+    }
+
+    if (cssChunks.length > 0) {
+      const styleDomId = `kiriyama-plugin-sfc-${scopeHash}`
+      output.push(
+        `if (typeof document !== 'undefined' && !document.getElementById(${JSON.stringify(styleDomId)})) {`,
+        `  const __styleEl = document.createElement('style');`,
+        `  __styleEl.id = ${JSON.stringify(styleDomId)};`,
+        `  __styleEl.textContent = ${JSON.stringify(cssChunks.join('\n'))};`,
+        `  document.head.appendChild(__styleEl);`,
+        `}`
+      )
+    }
+  }
+
+  output.push('export default __sfc_main__;')
+  return {
+    code: output.join('\n'),
+    loader: isTs ? 'ts' : 'js',
+  }
+}
+
+function createHostUiShimPlugin(mode, sfcFs) {
   return {
     name: 'kiriyama-plugin-host-ui-shim',
     setup(b) {
@@ -181,6 +308,22 @@ function createHostUiShimPlugin(mode) {
         contents: await readFile(args.path, 'utf-8'),
       }))
 
+      b.onLoad({ filter: /\.vue$/ }, async (args) => {
+        if (mode === 'node-stub') {
+          return {
+            loader: 'js',
+            contents: 'export default { name: "NodeStubVueSfc" };',
+          }
+        }
+        const source = await readFile(args.path, 'utf-8')
+        const compiled = compileVueSingleFileComponent(args.path, source, sfcFs)
+        return {
+          loader: compiled.loader,
+          contents: compiled.code,
+          resolveDir: dirname(args.path),
+        }
+      })
+
       b.onResolve({ filter: /^(vue|@agent\/design-system)$/ }, (args) => ({
         path: args.path,
         namespace: 'kiriyama-ui-shim',
@@ -190,9 +333,9 @@ function createHostUiShimPlugin(mode) {
         const names = args.path === 'vue' ? VUE_EXPORT_NAMES : DESIGN_SYSTEM_EXPORT_NAMES
         if (mode === 'node-stub') {
           const stubLines = [
-            `const __noop = (v) => v ?? {};`,
+            'const __noop = (v) => v ?? {};',
             ...names.map((name) => `export const ${name} = __noop;`),
-            `export default {};`,
+            'export default {};',
           ]
           return {
             loader: 'js',
@@ -359,6 +502,7 @@ async function main() {
   }
 
   const outBaseDir = resolve(cwd, options.out)
+  const sfcFs = createSfcCompilerFs(dirname(entryPath))
   const assetSearchDirs = [
     ...(options.assets ? [resolve(cwd, options.assets)] : []),
     cwd,
@@ -377,7 +521,7 @@ async function main() {
       format: 'cjs',
       target: 'node20',
       alias: sdkAliases,
-      plugins: [createHostUiShimPlugin('node-stub')],
+      plugins: [createHostUiShimPlugin('node-stub', sfcFs)],
       outfile: inspectOutfile,
       logLevel: 'silent',
     })
@@ -433,7 +577,7 @@ async function main() {
       format: runtime === 'node' ? 'cjs' : 'esm',
       target: runtime === 'node' ? 'node20' : 'esnext',
       alias: sdkAliases,
-      plugins: [createHostUiShimPlugin(runtime === 'node' ? 'node-stub' : 'browser-runtime')],
+      plugins: [createHostUiShimPlugin(runtime === 'node' ? 'node-stub' : 'browser-runtime', sfcFs)],
       outfile: entryBundleAbs,
       minify: false,
       sourcemap: false,
@@ -452,7 +596,7 @@ async function main() {
       format: 'esm',
       target: 'esnext',
       alias: sdkAliases,
-      plugins: [createHostUiShimPlugin('browser-runtime')],
+      plugins: [createHostUiShimPlugin('browser-runtime', sfcFs)],
       outfile: uiBundleAbs,
       minify: false,
       sourcemap: false,

@@ -25,6 +25,8 @@ const hasImage = computed(() => props.attachment.dataUrl.length > 0)
         v-if="hasImage"
         :src="attachment.dataUrl"
         :alt="attachment.name"
+        loading="lazy"
+        decoding="async"
         class="h-full w-full object-cover"
       />
       <div v-else class="flex h-full w-full items-center justify-center text-muted-foreground" :title="attachment.name">
@@ -48,7 +50,13 @@ const hasImage = computed(() => props.attachment.dataUrl.length > 0)
       class="pointer-events-none absolute bottom-full left-0 z-50 mb-2 hidden w-max max-w-[300px] rounded-lg border border-border bg-card p-1 shadow-lg group-hover/img:block"
       data-snapshot-ignore
     >
-      <img :src="attachment.dataUrl" :alt="attachment.name" class="max-h-[240px] w-auto rounded" />
+      <img
+        :src="attachment.dataUrl"
+        :alt="attachment.name"
+        loading="lazy"
+        decoding="async"
+        class="max-h-[240px] w-auto rounded"
+      />
       <p class="mt-1 truncate px-0.5 text-[10.5px] text-muted-foreground">{{ attachment.name }}</p>
     </div>
   </div>

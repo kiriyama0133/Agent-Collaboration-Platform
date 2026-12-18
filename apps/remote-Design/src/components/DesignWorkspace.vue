@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { Dropdown, SplitPane, toaster, type SplitterPanel } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import {
@@ -15,6 +15,7 @@ import { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 import { History, Loader2, Plus } from 'lucide-vue-next'
 import { syncInstalledPluginsToRegistry } from '@agent/tools'
+import { useDesignAiStore } from '../stores/designAiStore'
 import { useDesignStore } from '../stores/designStore'
 import DesignAiChat from './DesignAiChat.vue'
 
@@ -27,11 +28,13 @@ const DEFAULT_PANEL_SIZES = [74, 26]
 
 const { t } = useI18n()
 const store = useDesignStore()
+const aiStore = useDesignAiStore()
 const editor = useEditor()
+const isWorkspaceActive = ref(true)
 
 void syncInstalledPluginsToRegistry()
-useEditorKeyboard()
-useStudioShortcuts()
+useEditorKeyboard({ active: isWorkspaceActive })
+useStudioShortcuts(isWorkspaceActive)
 
 const canvasReady = ref(false)
 const canvasError = ref<string | null>(null)
@@ -149,6 +152,16 @@ onMounted(() => {
   void store.ensureHydrated()
 })
 
+onActivated(() => {
+  isWorkspaceActive.value = true
+  editor.requestRender()
+})
+
+onDeactivated(() => {
+  isWorkspaceActive.value = false
+  void store.saveActiveCanvas()
+})
+
 onBeforeUnmount(() => {
   void store.saveActiveCanvas()
 })
@@ -212,6 +225,7 @@ onBeforeUnmount(() => {
           v-model:active-tab="inspectorTab"
           :svg-preview="svgPreview"
           :document-name="store.activeCanvas?.name ?? t('design.title')"
+          :ai-running="aiStore.isRunning"
           @import-file="handleImportFile"
           @export-fig="handleExportFig"
           @export-svg="handleExportSvg"

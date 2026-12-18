@@ -1,4 +1,14 @@
 export { z } from 'zod'
+export {
+  CAPABILITY_REGISTRY_KEY,
+  disposeAppCapabilities,
+  getCapability,
+  getCapabilityRegistry,
+  onCapabilitiesChange,
+  registerCapability,
+  type CapabilityEntry,
+  type CapabilityRegistry,
+} from './capabilities'
 export { generatePluginGuid } from './guid'
 export {
   createStderrLogger,

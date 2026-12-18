@@ -126,7 +126,8 @@ public sealed class AgentTurnRunner(
             }
             else
             {
-                var agent = BuildAgent("MafWorkspaceAgent", instructions: null, activeTools, maxRounds);
+                var instructions = BuildWorkspaceInstructions(activeTools);
+                var agent = BuildAgent("MafWorkspaceAgent", instructions, activeTools, maxRounds);
                 await foreach (var update in agent.RunStreamingAsync(trimmed.Messages, cancellationToken: cancellationToken))
                 {
                     if (!string.IsNullOrEmpty(update.Text))
@@ -216,6 +217,30 @@ public sealed class AgentTurnRunner(
             logger.LogError(ex, "Failed to persist agent turn for {ConversationId}", record.ConversationId);
             return "回复已生成，但写入本地数据库失败";
         }
+    }
+
+    internal static string? BuildWorkspaceInstructions(IReadOnlyList<IAgentTool> activeTools)
+    {
+        var toolNames = activeTools
+            .Select(t => t.Definition.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var hasWebMcp = toolNames.Contains("list_webmcp_tools")
+            || toolNames.Contains("execute_webmcp_tool")
+            || toolNames.Contains("call_webmcp_tool")
+            || toolNames.Any(n => n.EndsWith("_list_webmcp_tools", StringComparison.OrdinalIgnoreCase));
+        var hasBrowserDevTools = hasWebMcp
+            || toolNames.Contains("navigate_page")
+            || toolNames.Contains("list_console_messages")
+            || toolNames.Contains("take_snapshot");
+
+        if (!hasBrowserDevTools) return null;
+
+        return """
+            你是具备 WebMCP 与 Chrome DevTools 能力的编码 Agent。开发、联调或排查 Web 应用时请遵循以下准则：
+            1. 真实运行态验证：修改前端页面、样式、状态或接口后，优先配合终端启动/确认本地开发服务，并用 `navigate_page` / `list_pages` 打开目标页面，结合 `list_console_messages`、`list_network_requests`、`get_css_styles`、`take_snapshot` 或 `take_screenshot` 校验真实 DOM、控制台报错、接口请求与视觉布局，不要仅凭源码猜测。
+            2. 优先调用页面内 WebMCP 工具：访问页面后可先调用 `list_webmcp_tools`（或 `list_3p_developer_tools`）检查目标应用是否通过 `navigator.modelContext` 暴露了结构化应用内工具；若存在，优先通过 `execute_webmcp_tool`（或 `execute_3p_developer_tool`）读取内部状态或执行确定性业务操作，效率与准确度显著高于盲点 DOM。
+            """;
     }
 
     private sealed class McpFunctionAgentTool(AIFunction function) : IAgentTool

@@ -5,12 +5,19 @@ import {
   defineAsyncComponent,
   defineComponent,
   h,
+  reactive,
   ref,
 } from 'vue'
-import { Badge, Button, Skeleton, TitleBar, Toaster } from '@agent/design-system'
+import { Button, Skeleton, TitleBar, Toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { hasDesktopBridge, type DesktopWindowControls, type InstalledRemoteAppDto } from '@agent/platform'
-import { resolveRemoteNavLabel, type DockRegion, type RemoteHostContext } from '@kiriyama-agent/remote-sdk'
+import {
+  resolveRemoteNavLabel,
+  type DockRegion,
+  type RemoteHostContext,
+  type RemoteNavBadge,
+  type RemoteNavBadgeTone,
+} from '@kiriyama-agent/remote-sdk'
 import {
   Blocks,
   MessageSquare,
@@ -29,6 +36,7 @@ import {
   Globe,
   Layers,
   Code2,
+  Loader2,
 } from 'lucide-vue-next'
 import { useSidebarLayout } from './composables/useSidebarLayout'
 import { useDynamicRemotes } from './composables/useDynamicRemotes'
@@ -41,14 +49,35 @@ import RemoteHostProvider from './components/RemoteHostProvider.vue'
 
 type BuiltinAppKey = 'tools'
 
+interface NormalizedNavBadge {
+  label: string
+  tone: RemoteNavBadgeTone
+  tooltip?: string
+}
+
 interface ResolvedNavItem {
   key: string
   label: string
   iconComponent?: Component
   iconUrl?: string
-  badge: string | number | null
+  badge: NormalizedNavBadge | null
   section: 'primary' | 'bottom'
   order: number
+}
+
+function normalizeNavBadge(raw: RemoteNavBadge | null): NormalizedNavBadge | null {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw === 'string' || typeof raw === 'number') {
+    const label = String(raw).trim()
+    return label ? { label, tone: 'neutral' } : null
+  }
+  const label = raw.label.trim()
+  if (!label) return null
+  return {
+    label,
+    tone: raw.tone ?? 'neutral',
+    tooltip: raw.tooltip,
+  }
 }
 
 const LUCIDE_ICON_MAP: Record<string, Component> = {
@@ -75,7 +104,7 @@ const builtinNavItems: Array<{ key: BuiltinAppKey; labelKey: string; icon: Compo
 ]
 
 const activeApp = ref<string>('tools')
-const remoteRenderKey = ref(0)
+const retryCounters = reactive<Record<string, number>>({})
 const settingsOpen = ref(false)
 const settingsTab = ref<string>('preferences')
 const { isCollapsed, toggleSidebar } = useSidebarLayout()
@@ -83,6 +112,7 @@ const { isCollapsed, toggleSidebar } = useSidebarLayout()
 let disposeAppRef: ((appId: string) => void) | undefined
 
 const dynamicAsyncCache = new Map<string, Component>()
+const hostedViewCache = new Map<string, { name: string; component: Component }>()
 
 function appRevisionKey(app: InstalledRemoteAppDto): string {
   return `${app.id}@${app.activeVersion}:${app.manifest.sha256 ?? ''}:${app.updatedAt}`
@@ -91,12 +121,18 @@ function appRevisionKey(app: InstalledRemoteAppDto): string {
 function clearDynamicAsyncCache(appId?: string): void {
   if (!appId) {
     dynamicAsyncCache.clear()
+    hostedViewCache.clear()
     return
   }
   const prefix = `${appId}@`
   for (const key of Array.from(dynamicAsyncCache.keys())) {
     if (key.startsWith(prefix)) {
       dynamicAsyncCache.delete(key)
+    }
+  }
+  for (const key of Array.from(hostedViewCache.keys())) {
+    if (key === appId || key.startsWith(`${appId}:`) || key.startsWith(prefix)) {
+      hostedViewCache.delete(key)
     }
   }
 }
@@ -109,18 +145,17 @@ const {
 } = useDynamicRemotes((appId) => {
   clearDynamicAsyncCache(appId)
   disposeAppRef?.(appId)
-  if (activeApp.value === appId) {
-    remoteRenderKey.value += 1
-  }
 })
 
 async function retryActiveRemote(): Promise<void> {
-  clearDynamicAsyncCache(activeApp.value)
+  const targetId = activeApp.value
+  clearDynamicAsyncCache(targetId)
+  retryCounters[targetId] = (retryCounters[targetId] ?? 0) + 1
   await refreshDynamicApps()
-  remoteRenderKey.value += 1
 }
 
 const shellSlots = useShellSlotRegistry({
+  activeAppId: activeApp,
   isSidebarCollapsed: isCollapsed,
   navigate: switchActiveApp,
   openSettings: (section) => {
@@ -189,7 +224,7 @@ const navItems = computed<ResolvedNavItem[]>(() => {
         label: override.label ?? t(item.labelKey),
         iconComponent: override.icon ? resolveIcon(override.icon).iconComponent : item.icon,
         iconUrl: override.icon ? resolveIcon(override.icon).iconUrl : undefined,
-        badge: shellSlots.getNavBadge(item.key),
+        badge: normalizeNavBadge(shellSlots.getNavBadge(item.key)),
         section: 'primary',
         order: item.order,
       }
@@ -205,7 +240,7 @@ const navItems = computed<ResolvedNavItem[]>(() => {
         resolveRemoteNavLabel(app.manifest.nav, locale.value, app.manifest.name, (key) => t(key)),
       iconComponent: icon.iconComponent,
       iconUrl: icon.iconUrl,
-      badge: shellSlots.getNavBadge(app.id),
+      badge: normalizeNavBadge(shellSlots.getNavBadge(app.id)),
       section: app.manifest.nav.section ?? 'primary',
       order: app.manifest.nav.order ?? 100,
     })
@@ -239,6 +274,44 @@ function navItemClass(active: boolean) {
       ? 'bg-primary text-primary-foreground'
       : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
   ]
+}
+
+function navBadgeClass(tone: RemoteNavBadgeTone, active: boolean): string[] {
+  if (active) {
+    return ['bg-primary-foreground/20 text-primary-foreground']
+  }
+  switch (tone) {
+    case 'busy':
+      return ['bg-primary/12 text-primary']
+    case 'warning':
+      return ['bg-amber-500/15 text-amber-600 dark:text-amber-400']
+    case 'success':
+      return ['bg-emerald-500/15 text-emerald-600 dark:text-emerald-400']
+    case 'error':
+      return ['bg-destructive/15 text-destructive']
+    default:
+      return ['bg-secondary text-secondary-foreground']
+  }
+}
+
+function navBadgeDotClass(tone: RemoteNavBadgeTone): string[] {
+  switch (tone) {
+    case 'busy':
+      return ['bg-primary animate-pulse']
+    case 'warning':
+      return ['bg-amber-500']
+    case 'success':
+      return ['bg-emerald-500']
+    case 'error':
+      return ['bg-destructive']
+    default:
+      return ['bg-muted-foreground']
+  }
+}
+
+function navButtonTitle(item: ResolvedNavItem): string {
+  if (!item.badge) return item.label
+  return `${item.label} · ${item.badge.tooltip ?? item.badge.label}`
 }
 
 const skeletonBar = (width: string) => h(Skeleton, { class: `h-4 ${width}` })
@@ -300,7 +373,9 @@ function createRemoteErrorState(name: string, origin: string, rollbackTarget?: I
                       onClick: async () => {
                         clearDynamicAsyncCache(rollbackTarget.id)
                         const ok = await rollbackApp(rollbackTarget.id)
-                        if (ok) remoteRenderKey.value += 1
+                        if (ok) {
+                          retryCounters[rollbackTarget.id] = (retryCounters[rollbackTarget.id] ?? 0) + 1
+                        }
                       },
                     },
                     () => `回滚到 v${rollbackTarget.previousVersion}`
@@ -351,10 +426,63 @@ function getCachedRemoteComponent(
   return comp
 }
 
-const activeDynamicComponent = computed<Component | null>(() => {
-  const app = activeDynamicApp.value
-  if (!app) return null
-  return getCachedRemoteComponent(appRevisionKey(app), app, app.manifest.exposes.app, true)
+function getOrCreateHostedView(
+  cacheKey: string,
+  appId: string,
+  innerComponent: Component
+): { name: string; component: Component } {
+  let entry = hostedViewCache.get(cacheKey)
+  if (!entry) {
+    const safeName = `HostedView_${cacheKey.replace(/[^a-zA-Z0-9_]/g, '_')}`
+    const wrapper = defineComponent({
+      name: safeName,
+      setup() {
+        const ctx = shellSlots.getHostContext(appId)
+        return () =>
+          h(RemoteHostProvider, { context: ctx }, () =>
+            h(
+              RemoteBoundary,
+              {
+                onRetry: () => {
+                  void retryActiveRemote()
+                },
+              },
+              () => h(innerComponent, { class: 'h-full w-full' })
+            )
+          )
+      },
+    })
+    entry = { name: safeName, component: wrapper }
+    hostedViewCache.set(cacheKey, entry)
+  }
+  return entry
+}
+
+function getToolsHostedView() {
+  const retry = retryCounters.tools ?? 0
+  return getOrCreateHostedView(`tools:r${retry}`, 'tools', RemoteToolsApp)
+}
+
+function getDynamicHostedView(app: InstalledRemoteAppDto) {
+  const rev = appRevisionKey(app)
+  const retry = retryCounters[app.id] ?? 0
+  const inner = getCachedRemoteComponent(rev, app, app.manifest.exposes.app, true)
+  return getOrCreateHostedView(`${rev}:r${retry}`, app.id, inner)
+}
+
+const aliveHostedViewNames = computed<string[]>(() => [
+  getToolsHostedView().name,
+  ...enabledDynamicApps.value.map((app) => getDynamicHostedView(app).name),
+])
+
+const activeHostedView = computed<{ name: string; component: Component } | null>(() => {
+  if (activeDynamicApp.value) {
+    return getDynamicHostedView(activeDynamicApp.value)
+  }
+  if (activeApp.value === 'tools') {
+    return getToolsHostedView()
+  }
+  return null
 })
 
 const settingsExtensions = computed<HostSettingsExtensionTab[]>(() => {
@@ -529,25 +657,35 @@ const activeNavLabel = computed(
               v-for="item in primaryNavItems"
               :key="item.key"
               type="button"
-              :title="item.label"
+              :data-nav-app-id="item.key"
+              :title="navButtonTitle(item)"
               :class="navItemClass(activeApp === item.key)"
               @click="void switchActiveApp(item.key)"
             >
-              <img
-                v-if="item.iconUrl"
-                :src="item.iconUrl"
-                :alt="item.label"
-                class="size-4 shrink-0 object-contain"
-              />
-              <component :is="item.iconComponent" v-else class="size-4 shrink-0" />
+              <span class="relative inline-flex shrink-0">
+                <img
+                  v-if="item.iconUrl"
+                  :src="item.iconUrl"
+                  :alt="item.label"
+                  class="size-4 shrink-0 object-contain"
+                />
+                <component :is="item.iconComponent" v-else class="size-4 shrink-0" />
+                <span
+                  v-if="isCollapsed && item.badge !== null"
+                  class="absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card"
+                  :class="navBadgeDotClass(item.badge.tone)"
+                />
+              </span>
               <span v-if="!isCollapsed" class="min-w-0 flex-1 truncate text-left">{{ item.label }}</span>
-              <Badge
+              <span
                 v-if="!isCollapsed && item.badge !== null"
-                variant="secondary"
-                class="h-4 px-1.5 text-[10px]"
+                :title="item.badge.tooltip ?? item.badge.label"
+                class="inline-flex h-4 max-w-[84px] shrink-0 items-center gap-1 rounded-full px-1.5 text-[10px] font-medium"
+                :class="navBadgeClass(item.badge.tone, activeApp === item.key)"
               >
-                {{ item.badge }}
-              </Badge>
+                <Loader2 v-if="item.badge.tone === 'busy'" class="size-2.5 shrink-0 animate-spin" />
+                <span class="truncate">{{ item.badge.label }}</span>
+              </span>
             </button>
           </nav>
         </div>
@@ -559,7 +697,11 @@ const activeNavLabel = computed(
         >
           <RemoteHostProvider :key="`sidebar:${activeApp}`" :context="activeHostContext">
             <component :is="activeSidebarSlotComponent" v-if="activeSidebarSlotComponent" class="h-full" />
-            <SidebarOutlet v-else :loader="activeSidebarLoader" />
+            <SidebarOutlet
+              v-else
+              :cache-key="activeDynamicApp ? appRevisionKey(activeDynamicApp) : undefined"
+              :loader="activeSidebarLoader"
+            />
           </RemoteHostProvider>
         </div>
 
@@ -569,18 +711,35 @@ const activeNavLabel = computed(
             v-for="item in bottomNavItems"
             :key="item.key"
             type="button"
-            :title="item.label"
+            :data-nav-app-id="item.key"
+            :title="navButtonTitle(item)"
             :class="navItemClass(activeApp === item.key)"
             @click="void switchActiveApp(item.key)"
           >
-            <img
-              v-if="item.iconUrl"
-              :src="item.iconUrl"
-              :alt="item.label"
-              class="size-4 shrink-0 object-contain"
-            />
-            <component :is="item.iconComponent" v-else class="size-4 shrink-0" />
+            <span class="relative inline-flex shrink-0">
+              <img
+                v-if="item.iconUrl"
+                :src="item.iconUrl"
+                :alt="item.label"
+                class="size-4 shrink-0 object-contain"
+              />
+              <component :is="item.iconComponent" v-else class="size-4 shrink-0" />
+              <span
+                v-if="isCollapsed && item.badge !== null"
+                class="absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card"
+                :class="navBadgeDotClass(item.badge.tone)"
+              />
+            </span>
             <span v-if="!isCollapsed" class="min-w-0 flex-1 truncate text-left">{{ item.label }}</span>
+            <span
+              v-if="!isCollapsed && item.badge !== null"
+              :title="item.badge.tooltip ?? item.badge.label"
+              class="inline-flex h-4 max-w-[84px] shrink-0 items-center gap-1 rounded-full px-1.5 text-[10px] font-medium"
+              :class="navBadgeClass(item.badge.tone, activeApp === item.key)"
+            >
+              <Loader2 v-if="item.badge.tone === 'busy'" class="size-2.5 shrink-0 animate-spin" />
+              <span class="truncate">{{ item.badge.label }}</span>
+            </span>
           </button>
 
           <button
@@ -596,19 +755,15 @@ const activeNavLabel = computed(
         </div>
       </aside>
 
-      <!-- 右侧内容页：通过 RemoteHostProvider 注入宿主上下文，通过 RemoteBoundary 隔离渲染错误 -->
+      <!-- 右侧内容页：通过 KeepAlive 保持已打开微应用存活（切换应用不丢失工作流/画布/编辑器状态；禁用/卸载/热更新时自动移出 include 立即销毁） -->
       <main class="flex flex-1 flex-col overflow-hidden bg-background">
-        <RemoteHostProvider :key="`host:${activeApp}:${remoteRenderKey}`" :context="activeHostContext">
-          <RemoteBoundary :key="`${activeApp}:${remoteRenderKey}`" @retry="void retryActiveRemote()">
-            <component
-              :is="activeDynamicComponent"
-              v-if="activeDynamicComponent && activeDynamicApp"
-              :key="`${appRevisionKey(activeDynamicApp)}:${remoteRenderKey}`"
-              class="h-full w-full"
-            />
-            <RemoteToolsApp v-else-if="activeApp === 'tools'" :key="remoteRenderKey" class="h-full w-full" />
-          </RemoteBoundary>
-        </RemoteHostProvider>
+        <KeepAlive :include="aliveHostedViewNames">
+          <component
+            :is="activeHostedView.component"
+            v-if="activeHostedView"
+            :key="activeHostedView.name"
+          />
+        </KeepAlive>
       </main>
     </div>
 

@@ -170,17 +170,26 @@ export function useChatSession() {
     const controller = new AbortController()
     activeAbort = controller
     chatStore.isSending = true
+    chatStore.getTaskReporter()?.reportThinking()
+    let endedWithError = false
 
     try {
       const conversationId = chatStore.activeConversationId ?? (await createConversation(false))
       if (!conversationId) {
         chatStore.removeMessage(assistantId)
+        chatStore.getTaskReporter()?.clear()
         return
       }
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted) {
+        chatStore.getTaskReporter()?.clear()
+        return
+      }
 
       const maxContextTokens = await resolveChatContextBudget()
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted) {
+        chatStore.getTaskReporter()?.clear()
+        return
+      }
 
       for await (const event of getMafClient().streamChat(
         {
@@ -193,14 +202,37 @@ export function useChatSession() {
       )) {
         if (controller.signal.aborted) break
         if (event.event === 'error') {
-          chatStore.failAssistantMessage(assistantId, resolveErrorText(event))
+          endedWithError = true
+          const errorMsg = resolveErrorText(event)
+          chatStore.failAssistantMessage(assistantId, errorMsg)
+          chatStore.getTaskReporter()?.reportFailed(errorMsg)
           return
+        }
+        if (event.event === 'thought_start') {
+          chatStore.getTaskReporter()?.reportThinking()
+        } else if (event.event === 'tool_call') {
+          chatStore.getTaskReporter()?.reportToolCall(event.toolName ?? 'tool')
+        } else if (event.event === 'tool_result') {
+          chatStore.getTaskReporter()?.reportThinking()
+        } else if (event.event === 'message_delta') {
+          chatStore.getTaskReporter()?.reportGenerating()
         }
         chatStore.applyChatEvent(assistantId, event)
       }
+
+      if (controller.signal.aborted) {
+        chatStore.getTaskReporter()?.clear()
+      } else if (!endedWithError) {
+        const finalReply = chatStore.messages.find((item) => item.id === assistantId)?.content
+        chatStore.getTaskReporter()?.reportFinished(finalReply)
+      }
     } catch (error) {
-      if (!controller.signal.aborted) {
-        chatStore.failAssistantMessage(assistantId, describeServerError(error) ?? t('chat.sendFailed'))
+      if (controller.signal.aborted) {
+        chatStore.getTaskReporter()?.clear()
+      } else {
+        const errorMsg = describeServerError(error) ?? t('chat.sendFailed')
+        chatStore.failAssistantMessage(assistantId, errorMsg)
+        chatStore.getTaskReporter()?.reportFailed(errorMsg)
       }
     } finally {
       if (activeAbort === controller) activeAbort = null

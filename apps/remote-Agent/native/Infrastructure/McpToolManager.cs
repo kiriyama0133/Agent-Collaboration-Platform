@@ -47,9 +47,31 @@ namespace Maf.Agent.Infrastructure
     /// </summary>
     public sealed partial class McpToolManager : IMcpToolProvider, IAsyncDisposable
     {
+        public const string BuiltinWebMcpServerId = "builtin-webmcp-devtools";
         private const string SettingKey = "mcp_servers";
-        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+        internal static readonly IReadOnlyList<string> DefaultWebMcpArgs =
+        [
+            "-y",
+            "chrome-devtools-mcp@latest",
+            "--categoryExperimentalWebmcp",
+            "--categoryExperimentalThirdParty",
+            "--chrome-arg=--enable-features=WebMCP",
+            "--no-usage-statistics"
+        ];
+
+        internal static McpServerConfig CreateDefaultWebMcpServer() => new(
+            Id: BuiltinWebMcpServerId,
+            Name: "WebMCP DevTools",
+            Transport: "stdio",
+            Command: "npx",
+            Args: DefaultWebMcpArgs,
+            Env: new Dictionary<string, string>(StringComparer.Ordinal),
+            Endpoint: null,
+            Headers: null,
+            Enabled: true);
 
         private readonly ISessionStore? _store;
         private readonly ILogger<McpToolManager> _logger;
@@ -210,14 +232,39 @@ namespace Maf.Agent.Infrastructure
 
         private void LoadFromStore()
         {
-            var raw = _store?.ReadSetting(SettingKey);
+            if (_store is null) return;
+
+            var raw = _store.ReadSetting(SettingKey);
+            if (raw is null)
+            {
+                _configs.Add(CreateDefaultWebMcpServer());
+                PersistUnlocked();
+                return;
+            }
+
             if (string.IsNullOrWhiteSpace(raw)) return;
             try
             {
                 var parsed = JsonSerializer.Deserialize<List<McpServerConfig>>(raw, JsonOptions);
                 if (parsed is { Count: > 0 })
                 {
-                    _configs.AddRange(parsed.Where(c => !string.IsNullOrWhiteSpace(c.Id) && !string.IsNullOrWhiteSpace(c.Name)));
+                    var migrated = false;
+                    foreach (var item in parsed.Where(c => !string.IsNullOrWhiteSpace(c.Id) && !string.IsNullOrWhiteSpace(c.Name)))
+                    {
+                        if (string.Equals(item.Id, BuiltinWebMcpServerId, StringComparison.Ordinal)
+                            && item.Args is not null
+                            && item.Args.Any(a => a.Contains("@mcp-b/chrome-devtools-mcp", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            _configs.Add(item with { Args = DefaultWebMcpArgs });
+                            migrated = true;
+                        }
+                        else
+                        {
+                            _configs.Add(item);
+                        }
+                    }
+
+                    if (migrated) PersistUnlocked();
                 }
             }
             catch (JsonException ex)
@@ -330,12 +377,13 @@ namespace Maf.Agent.Infrastructure
                 var env = config.Env is { Count: > 0 }
                     ? config.Env.ToDictionary(kv => kv.Key, kv => (string?)kv.Value, StringComparer.Ordinal)
                     : null;
+                var (command, arguments) = ResolveStdioCommand(config.Command!, config.Args, OperatingSystem.IsWindows());
 
                 return new StdioClientTransport(new StdioClientTransportOptions
                 {
                     Name = config.Name,
-                    Command = config.Command!,
-                    Arguments = config.Args?.ToList() ?? [],
+                    Command = command,
+                    Arguments = arguments,
                     EnvironmentVariables = env
                 });
             }
@@ -357,6 +405,56 @@ namespace Maf.Agent.Infrastructure
                     ? new Dictionary<string, string>(config.Headers, StringComparer.Ordinal)
                     : null
             });
+        }
+
+        public static (string Command, List<string> Arguments) ResolveStdioCommand(
+            string command,
+            IReadOnlyList<string>? args,
+            bool isWindows)
+        {
+            var trimmed = command.Trim();
+            var argList = args?.ToList() ?? [];
+            if (!isWindows)
+            {
+                return (trimmed, argList);
+            }
+
+            var ext = Path.GetExtension(trimmed);
+            var needsCmdWrapper = ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+                || (ext.Length == 0 && IsWindowsCmdScriptOnPath(trimmed));
+
+            return needsCmdWrapper
+                ? ("cmd.exe", ["/d", "/c", trimmed, .. argList])
+                : (trimmed, argList);
+        }
+
+        private static bool IsWindowsCmdScriptOnPath(string commandName)
+        {
+            if (commandName.IndexOfAny(['/', '\\']) >= 0)
+            {
+                if (File.Exists(commandName + ".exe")) return false;
+                return File.Exists(commandName + ".cmd") || File.Exists(commandName + ".bat");
+            }
+
+            var pathEnv = Environment.GetEnvironmentVariable("PATH");
+            if (!string.IsNullOrWhiteSpace(pathEnv))
+            {
+                foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (File.Exists(Path.Combine(dir, commandName + ".exe"))) return false;
+                    if (File.Exists(Path.Combine(dir, commandName + ".cmd")) || File.Exists(Path.Combine(dir, commandName + ".bat")))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return commandName.Equals("npx", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("npm", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("pnpm", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("pnpx", StringComparison.OrdinalIgnoreCase)
+                || commandName.Equals("yarn", StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task DisconnectUnlockedAsync(string id)

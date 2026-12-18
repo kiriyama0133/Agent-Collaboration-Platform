@@ -54,6 +54,7 @@ const props = defineProps<{
   svgPreview?: string
   documentName?: string
   activeTab?: StudioInspectorTab
+  aiRunning?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -312,7 +313,7 @@ function numericValue(value: number | symbol, fallback = 0): number {
         </button>
         <button
           type="button"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-sm px-2 text-xs font-medium transition-colors"
+          class="relative flex h-7 cursor-pointer items-center gap-1 rounded-sm px-2 text-xs font-medium transition-colors"
           :class="
             activeTab === 'ai'
               ? 'border border-border/70 bg-card text-primary shadow-2xs'
@@ -322,6 +323,11 @@ function numericValue(value: number | symbol, fallback = 0): number {
         >
           <Sparkles class="size-3.5" />
           <span>AI</span>
+          <span
+            v-if="aiRunning && activeTab !== 'ai'"
+            class="size-1.5 rounded-full bg-primary animate-pulse"
+            title="Design Agent 正在后台运行"
+          />
         </button>
       </div>
 

@@ -3,6 +3,7 @@ import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { federation } from '@module-federation/vite'
+import { webMcpDevPlugin } from './vitePluginWebMcp'
 
 // 所有前端环境变量集中在 host-app，各应用通过 envDir 读同一份（相对项目根）
 const envDir = '.'
@@ -30,6 +31,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       vue(),
       tailwindcss(),
+      webMcpDevPlugin(),
       federation({
         name: 'host_app',
         filename: 'remoteEntry.js',

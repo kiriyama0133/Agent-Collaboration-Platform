@@ -93,17 +93,28 @@ internal static class AgentMessageFactory
 
     public static ChatMessage BuildSyntheticToolImageMessage(string toolName, IReadOnlyList<ChatAttachment> attachments)
     {
-        var contents = new List<AIContent>(attachments.Count + 1)
-        {
-            new TextContent($"{toolName} 返回的图片：")
-        };
-
+        var images = new List<DataContent>(attachments.Count);
         foreach (var attachment in attachments.Take(ChatAttachment.MaxPerMessage))
         {
             if (attachment.TryDecode() is { Length: > 0 } bytes)
             {
-                contents.Add(new DataContent(bytes, attachment.MediaType));
+                images.Add(new DataContent(bytes, attachment.MediaType));
             }
+        }
+
+        return BuildSyntheticDataImagesMessage(toolName, images);
+    }
+
+    public static ChatMessage BuildSyntheticDataImagesMessage(string toolName, IReadOnlyList<DataContent> images)
+    {
+        var contents = new List<AIContent>(images.Count + 1)
+        {
+            new TextContent($"{toolName} 返回的图片：")
+        };
+
+        foreach (var image in images.Take(ChatAttachment.MaxPerMessage))
+        {
+            contents.Add(image);
         }
 
         return new ChatMessage(ChatRole.User, contents)

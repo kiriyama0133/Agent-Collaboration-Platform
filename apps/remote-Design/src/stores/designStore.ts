@@ -1,6 +1,6 @@
 import '../bootstrapAssets'
 import { computed, markRaw, reactive, ref, watch } from 'vue'
-import { defineStore } from 'pinia'
+import { defineRemoteStore, registerRemoteCapability } from '@kiriyama-agent/remote-sdk'
 import {
   createDefaultEditorState,
   createDocumentGraph,
@@ -13,7 +13,7 @@ import { exportFigFile, parseFigFile, readFigFile } from '@open-pencil/core/io/f
 import { renderNodesToImage } from '@open-pencil/core/io/formats/raster'
 import { createSVGNodes, renderNodesToSVG } from '@open-pencil/core/io/formats/svg'
 import {
-  OPENPENCIL_BRIDGE_KEY,
+  OPENPENCIL_BRIDGE_CAPABILITY_ID,
   type DeleteNodesReceipt,
   type DeleteNodesSkippedItem,
   type DesignBundleResult,
@@ -34,6 +34,11 @@ import {
   savePersistedCanvases,
   type PersistedCanvasRecord,
 } from '../composables/useDesignPersistence'
+import {
+  createOpenPencilIconProvider,
+  insertOpenPencilIcons,
+  searchOpenPencilIcons,
+} from '../services/bundledIcons'
 import { getSemanticTokenPalette, rgbaToHex } from '../services/designTokens'
 import {
   auditCurrentPageLayout,
@@ -159,6 +164,7 @@ const sharedEditor: Editor = markRaw(
   createEditor({
     graph: initialGraph,
     state: reactive(createDefaultEditorState(initialPageId)) as EditorState,
+    icons: createOpenPencilIconProvider(),
   })
 )
 
@@ -166,7 +172,7 @@ export function getDesignEditor(): Editor {
   return sharedEditor
 }
 
-export const useDesignStore = defineStore('openpencil-design', () => {
+export const useDesignStore = defineRemoteStore('remote-design', 'design', () => {
   const editor = sharedEditor
   const persisted = loadPersistedCanvases()
 
@@ -1025,6 +1031,11 @@ export const useDesignStore = defineStore('openpencil-design', () => {
         skipped,
       }
     },
+    searchIcons: (options = {}) => searchOpenPencilIcons(editor, options),
+    insertIcons: (items, options = {}) => {
+      assertTargetCanvas(options.canvasId)
+      return insertOpenPencilIcons(editor, items, options, () => scheduleSave(true))
+    },
     // AI 工具未传 nodeId 时导出整张画布的所有顶层节点，避免误受当前单选图层影响只截出单个色块
     exportSvg: (canvasId, nodeId) => {
       assertTargetCanvas(canvasId)
@@ -1036,7 +1047,7 @@ export const useDesignStore = defineStore('openpencil-design', () => {
     },
   }
 
-  ;(globalThis as Record<PropertyKey, unknown>)[OPENPENCIL_BRIDGE_KEY] = bridge
+  registerRemoteCapability('remote-design', OPENPENCIL_BRIDGE_CAPABILITY_ID, bridge)
 
   return {
     editor,

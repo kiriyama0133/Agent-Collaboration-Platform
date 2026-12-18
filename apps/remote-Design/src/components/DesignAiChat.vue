@@ -1,20 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
-import type {
-  ChatTraceStepDto,
-  ConversationDto,
-  ConversationMessageDto,
-  MafAgentMode,
-  MafPlanDecisionDto,
-  MafPlanProposalDto,
-} from '@kiriyama-agent/remote-sdk'
+import { storeToRefs } from 'pinia'
+import type { MafPlanDecisionDto } from '@kiriyama-agent/remote-sdk'
 import {
   AgentTrace,
   PlanApprovalCard,
   Skeleton,
   VirtualList,
-  type AgentPhase,
-  type AgentStep,
   type DropdownItem,
 } from '@agent/design-system'
 import { MarkdownRender } from '@agent/design-system/markdown'
@@ -36,20 +28,12 @@ import {
   Type,
   X,
 } from 'lucide-vue-next'
+import { useDesignAiStore, type DesignMessage } from '../stores/designAiStore'
 import { useDesignStore } from '../stores/designStore'
-import {
-  describeDesignAgentError,
-  listDesignConversations,
-  loadDesignConversationMessages,
-  runDesignAgentTurn,
-  setDesignStyleSession,
-  submitDesignPlanDecision,
-} from '../services/designAgentSession'
 import {
   extractAssistantStructuredInsights,
   getInteractiveStylePresets,
   isComponentNodeType,
-  parseStoredUserMessage,
   type AssistantStructuredInsights,
   type CanvasLayerCandidate,
   type MentionedLayerRef,
@@ -57,71 +41,24 @@ import {
   type StylePresetOption,
 } from '../services/designMentions'
 import { getSemanticTokenPalette, rgbaToHex } from '../services/designTokens'
-import { bindMafRuntime, onMafRuntimeBound, onMafSettingsChanged } from '../services/mafRuntime'
 import DesignLayerMentionPopover from './DesignLayerMentionPopover.vue'
 import DesignStructuredBlocks from './DesignStructuredBlocks.vue'
 
-bindMafRuntime()
-
-interface DesignMessage {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  mentions: MentionedLayerRef[]
-  status: 'streaming' | 'done' | 'failed'
-  phase: AgentPhase
-  steps: AgentStep[]
-  startedAt: number
-  durationMs?: number
-  error?: string
-  plan?: MafPlanProposalDto
-  planDecision?: MafPlanDecisionDto
-  submittingPlan?: boolean
-}
-
-function toDesignSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
-  return (steps ?? []).map((step) => ({
-    id: crypto.randomUUID(),
-    kind: step.kind,
-    status: step.failed ? 'failed' : 'completed',
-    content: step.content ?? '',
-    toolName: step.toolName ?? undefined,
-    args: step.args,
-    result: step.result ?? undefined,
-    durationMs: step.durationMs,
-  }))
-}
-
-function toDesignMessage(dto: ConversationMessageDto): DesignMessage {
-  const isAssistant = dto.role === 'assistant'
-  const parsed = isAssistant
-    ? { content: dto.text, mentions: [] }
-    : parseStoredUserMessage(dto.text)
-  return {
-    id: dto.id,
-    role: isAssistant ? 'assistant' : 'user',
-    content: parsed.content,
-    mentions: parsed.mentions,
-    status: 'done',
-    phase: 'finished',
-    steps: toDesignSteps(dto.steps),
-    startedAt: Date.parse(dto.createdAt) || Date.now(),
-  }
-}
-
 const store = useDesignStore()
+const aiStore = useDesignAiStore()
+const {
+  messages,
+  conversations,
+  conversationId,
+  loadingHistory,
+  draft,
+  mentionedLayers,
+  agentMode,
+  isRunning,
+} = storeToRefs(aiStore)
 const editor = useEditor()
 const isDark = computed(() => globalStore.theme === 'dark')
 const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
-
-const messages = ref<DesignMessage[]>([])
-const conversations = ref<ConversationDto[]>([])
-const conversationId = ref<string | null>(null)
-const loadingHistory = ref(false)
-const draft = ref('')
-const mentionedLayers = ref<MentionedLayerRef[]>([])
-const agentMode = ref<MafAgentMode>('agent')
-const isRunning = ref(false)
 
 const composerRootRef = ref<HTMLElement | null>(null)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
@@ -129,49 +66,10 @@ const mentionPopoverRef = ref<InstanceType<typeof DesignLayerMentionPopover> | n
 const mentionOpen = ref(false)
 const inlineMentionRange = ref<{ start: number; end: number; query: string } | null>(null)
 const mentionActiveIndex = ref(0)
-
-let activeAbort: AbortController | null = null
-let loadToken = 0
-const activePreviewBlobUrls = new Set<string>()
 const insightsCache = new Map<string, { content: string; layerCount: number; value: AssistantStructuredInsights }>()
 
-/**
- * 将工具返回的大型 data:image/...;base64 字符串转为可回收的 blob: URL，
- * 避免多轮画布预览在 Vue 响应式树与 V8 堆里长期驻留数十 MB UTF-16 base64 字符串。
- */
-function toLightweightPreviewImages<T extends { name: string; mediaType: string; dataUrl: string; size: number }>(
-  images?: T[]
-): T[] | undefined {
-  if (!images || images.length === 0) return undefined
-  return images.map((img) => {
-    if (!img.dataUrl.startsWith('data:')) return img
-    const comma = img.dataUrl.indexOf(',')
-    if (comma < 0) return img
-    try {
-      const binary = atob(img.dataUrl.slice(comma + 1))
-      const bytes = new Uint8Array(binary.length)
-      for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i)
-      }
-      const url = URL.createObjectURL(new Blob([bytes], { type: img.mediaType || 'image/png' }))
-      activePreviewBlobUrls.add(url)
-      return { ...img, dataUrl: url }
-    } catch {
-      return img
-    }
-  })
-}
-
-function clearPreviewResources() {
-  for (const url of activePreviewBlobUrls) {
-    URL.revokeObjectURL(url)
-  }
-  activePreviewBlobUrls.clear()
-  insightsCache.clear()
-}
-
 function stopTurn() {
-  activeAbort?.abort()
+  aiStore.stopTurn()
 }
 
 const keyOfMessage = (message: DesignMessage) => message.id
@@ -416,111 +314,36 @@ function applyStylePreset(preset: StylePresetOption) {
   )
 }
 
-async function refreshCanvasConversations(canvasId: string): Promise<ConversationDto[]> {
-  try {
-    const list = await listDesignConversations(canvasId)
-    if (store.activeCanvasId === canvasId) {
-      conversations.value = list
-    }
-    return list
-  } catch {
-    return []
-  }
-}
-
-async function openHistoryConversation(id: string) {
-  if (isRunning.value || id === conversationId.value) return
-  const token = ++loadToken
-  loadingHistory.value = true
-  try {
-    const history = await loadDesignConversationMessages(id)
-    if (token !== loadToken) return
-    clearPreviewResources()
-    conversationId.value = id
-    setDesignStyleSession(id)
-    messages.value = history.map(toDesignMessage)
-  } finally {
-    if (token === loadToken) loadingHistory.value = false
-  }
-}
-
-async function restoreCanvasHistory(canvasId: string) {
-  const token = ++loadToken
-  loadingHistory.value = true
-  clearPreviewResources()
-  messages.value = []
-  mentionedLayers.value = []
-  closeMentionPopover()
-  conversationId.value = null
-  conversations.value = []
-
-  try {
-    const list = await listDesignConversations(canvasId)
-    if (token !== loadToken) return
-    conversations.value = list
-
-    const latest = list[0]
-    if (!latest) return
-
-    const history = await loadDesignConversationMessages(latest.id)
-    if (token !== loadToken) return
-    conversationId.value = latest.id
-    setDesignStyleSession(latest.id)
-    messages.value = history.map(toDesignMessage)
-  } catch {
-    // 后端未就绪时不阻塞画布编辑
-  } finally {
-    if (token === loadToken) loadingHistory.value = false
-  }
-}
-
 function startNewChat() {
   if (isRunning.value) return
-  setDesignStyleSession(`new-${Date.now()}`)
-  clearPreviewResources()
-  messages.value = []
-  mentionedLayers.value = []
+  insightsCache.clear()
   closeMentionPopover()
-  conversationId.value = null
+  aiStore.startNewChat()
 }
 
 function onHistorySelect(value: string) {
-  if (value === 'new') startNewChat()
-  else if (value !== 'empty') void openHistoryConversation(value)
+  if (value === 'new') {
+    startNewChat()
+  } else if (value !== 'empty') {
+    insightsCache.clear()
+    closeMentionPopover()
+    void aiStore.openHistoryConversation(value)
+  }
 }
 
-watch(
-  () => store.activeCanvasId,
-  (nextCanvasId) => {
-    if (!nextCanvasId || isRunning.value) return
-    void restoreCanvasHistory(nextCanvasId)
-  }
-)
-
-const offRuntimeBound = onMafRuntimeBound(() => {
-  if (store.activeCanvasId && !isRunning.value && conversations.value.length === 0) {
-    void restoreCanvasHistory(store.activeCanvasId)
-  }
-})
-
-const offSettingsChanged = onMafSettingsChanged(() => {
-  if (store.activeCanvasId && !isRunning.value) {
-    void restoreCanvasHistory(store.activeCanvasId)
-  }
+watch(conversationId, () => {
+  insightsCache.clear()
+  closeMentionPopover()
 })
 
 onMounted(() => {
   document.addEventListener('mousedown', handleDocumentPointerDown)
-  if (store.activeCanvasId) {
-    void restoreCanvasHistory(store.activeCanvasId)
-  }
+  aiStore.ensureCanvasHistoryLoaded()
 })
 
 onUnmounted(() => {
   document.removeEventListener('mousedown', handleDocumentPointerDown)
-  offRuntimeBound()
-  offSettingsChanged()
-  clearPreviewResources()
+  insightsCache.clear()
 })
 
 const canSubmit = computed(
@@ -528,157 +351,12 @@ const canSubmit = computed(
 )
 
 async function submit(promptText?: string, explicitMentions?: MentionedLayerRef[]) {
-  const rawText = (promptText ?? draft.value).trim()
-  const turnMentions = explicitMentions ? [...explicitMentions] : [...mentionedLayers.value]
-  if ((!rawText && turnMentions.length === 0) || isRunning.value) return
-
-  const canvas = store.activeCanvas
-  if (!canvas) return
-
-  const effectivePrompt =
-    rawText ||
-    `请检查并优化所引用的图层：${turnMentions.map((item) => `@${item.name}`).join('、')}`
-
-  if (promptText === undefined) {
-    draft.value = ''
-  }
-  mentionedLayers.value = []
   closeMentionPopover()
-
-  const now = Date.now()
-  messages.value.push({
-    id: crypto.randomUUID(),
-    role: 'user',
-    content: rawText,
-    mentions: turnMentions,
-    status: 'done',
-    phase: 'finished',
-    steps: [],
-    startedAt: now,
-  })
-
-  const assistant: DesignMessage = {
-    id: crypto.randomUUID(),
-    role: 'assistant',
-    content: '',
-    mentions: [],
-    status: 'streaming',
-    phase: 'thinking',
-    steps: [],
-    startedAt: now,
-  }
-  messages.value.push(assistant)
-  const reactiveAssistant = messages.value[messages.value.length - 1]
-  const controller = new AbortController()
-  activeAbort = controller
-  isRunning.value = true
-
-  try {
-    const nextConversationId = await runDesignAgentTurn(
-      canvas.id,
-      canvas.name,
-      conversationId.value,
-      effectivePrompt,
-      {
-        thoughtStart(thought) {
-          reactiveAssistant.phase = 'thinking'
-          reactiveAssistant.steps.push({
-            id: crypto.randomUUID(),
-            kind: 'thought',
-            content: thought,
-            status: 'running',
-          })
-        },
-        thoughtDelta(chunk) {
-          const last = reactiveAssistant.steps.at(-1)
-          if (last && last.kind === 'thought') {
-            last.content = `${last.content}${chunk}`
-          }
-        },
-        toolStart(callId, name, args) {
-          reactiveAssistant.phase = 'tool_running'
-          reactiveAssistant.steps.push({
-            id: callId || crypto.randomUUID(),
-            kind: 'tool',
-            content: '',
-            toolName: name,
-            args,
-            status: 'running',
-          })
-        },
-        toolResult(callId, result, failed, images) {
-          const step = reactiveAssistant.steps.find((item) => item.id === callId)
-          if (step) {
-            step.result = result
-            step.status = failed ? 'failed' : 'completed'
-            const previewImages = toLightweightPreviewImages(images)
-            if (previewImages?.length) step.images = previewImages
-          }
-          const hasRunningTools = reactiveAssistant.steps.some(
-            (item) => item.kind === 'tool' && item.status === 'running'
-          )
-          reactiveAssistant.phase = hasRunningTools ? 'tool_running' : 'thinking'
-        },
-        planRequested(plan) {
-          reactiveAssistant.plan = plan
-          reactiveAssistant.planDecision = undefined
-          reactiveAssistant.submittingPlan = false
-        },
-        planResolved(decision) {
-          reactiveAssistant.planDecision = decision
-          reactiveAssistant.submittingPlan = false
-        },
-        delta(chunk) {
-          reactiveAssistant.phase = 'generating'
-          reactiveAssistant.content += chunk
-        },
-      },
-      controller.signal,
-      turnMentions,
-      agentMode.value
-    )
-
-    if (nextConversationId) conversationId.value = nextConversationId
-    reactiveAssistant.status = 'done'
-    reactiveAssistant.phase = 'finished'
-  } catch (error) {
-    if (controller.signal.aborted) {
-      reactiveAssistant.status = 'done'
-      reactiveAssistant.phase = 'finished'
-    } else {
-      reactiveAssistant.status = 'failed'
-      reactiveAssistant.phase = 'error'
-      reactiveAssistant.error = describeDesignAgentError(error)
-    }
-  } finally {
-    if (activeAbort === controller) activeAbort = null
-    for (const step of reactiveAssistant.steps) {
-      if (step.status === 'running') step.status = 'completed'
-    }
-    reactiveAssistant.durationMs = Date.now() - reactiveAssistant.startedAt
-    isRunning.value = false
-    void refreshCanvasConversations(canvas.id)
-  }
+  await aiStore.submit(promptText, explicitMentions)
 }
 
 async function decidePlan(messageId: string, decision: MafPlanDecisionDto) {
-  const target = messages.value.find((item) => item.id === messageId)
-  if (!target?.plan || target.submittingPlan) return
-  target.submittingPlan = true
-  try {
-    const accepted = await submitDesignPlanDecision({
-      requestId: target.plan.requestId,
-      approved: decision.approved,
-      selectedOptionId: decision.selectedOptionId ?? null,
-      selectedOptionLabel: decision.selectedOptionLabel ?? null,
-      customInput: decision.customInput ?? null,
-    })
-    if (accepted) {
-      target.planDecision = decision
-    }
-  } finally {
-    target.submittingPlan = false
-  }
+  await aiStore.decidePlan(messageId, decision)
 }
 
 defineExpose({
@@ -797,15 +475,18 @@ defineExpose({
               :content="message.content"
               :final="message.status === 'done' || message.status === 'failed'"
               :is-dark="isDark"
-              :typewriter="message.status === 'streaming'"
+              :typewriter="false"
+              :smooth-streaming="false"
+              :parse-coalesce-ms="32"
               :code-block-props="codeBlockProps"
-              smooth-streaming="auto"
-              :max-live-nodes="0"
+              node-virtual="auto"
+              :max-live-nodes="100"
+              :live-node-buffer="20"
               :viewport-priority="true"
               :defer-nodes-until-visible="true"
               :batch-rendering="true"
-              :render-batch-size="16"
-              :render-batch-delay="8"
+              :render-batch-size="24"
+              :render-batch-delay="16"
               :render-batch-budget-ms="4"
               :fade="false"
             />

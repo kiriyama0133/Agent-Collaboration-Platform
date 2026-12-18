@@ -24,3 +24,7 @@ const app = createApp(App)
 app.use(pinia)
 app.use(i18n)
 app.mount('#app')
+
+if (import.meta.env.DEV) {
+  void import('./dev/webMcpClient').then(({ initDevWebMcp }) => initDevWebMcp(pinia))
+}

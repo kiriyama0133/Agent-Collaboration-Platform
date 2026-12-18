@@ -23,6 +23,7 @@ import {
   StickyNote,
   Type,
 } from 'lucide-vue-next'
+import StudioIconPicker from './StudioIconPicker.vue'
 
 const TOOL_ICONS: Partial<Record<Tool, Component>> = {
   SELECT: MousePointer2,
@@ -139,6 +140,9 @@ function displayToolOf(
           </button>
         </div>
       </div>
+
+      <span class="mx-1 h-4 w-px bg-border/80" aria-hidden="true" />
+      <StudioIconPicker />
     </div>
   </ToolbarRoot>
 </template>

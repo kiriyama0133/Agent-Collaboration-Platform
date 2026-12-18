@@ -1,4 +1,4 @@
-export const OPENPENCIL_BRIDGE_KEY = Symbol.for('@agent/openpencil/bridge')
+export const OPENPENCIL_BRIDGE_CAPABILITY_ID = 'com.kiriyama.openpencil.bridge'
 
 export type DesignNodeType = 'frame' | 'rect' | 'ellipse' | 'text' | 'path'
 export type DesignQueryNodeType = DesignNodeType | 'component' | 'instance'
@@ -319,6 +319,71 @@ export interface ArrangeGridOptions {
   responseMode?: DesignResponseMode
 }
 
+export interface BundledIconSetSummary {
+  prefix: string
+  name: string
+  total: number
+  offline: true
+  categories: string[]
+}
+
+export interface SearchIconsOptions {
+  /** 支持单个或多个关键词并行搜索；留空或不传可浏览内置离线 guidance 图标库 */
+  queries?: string[]
+  /** 指定图标集前缀（如 "guidance" 走内置离线库，"lucide" / "tabler" / "mdi" 走 Iconify 在线库） */
+  prefix?: string
+  /** 按内置 guidance 分类筛选（如 "UI", "Arrows", "Security", "Work", "Money", "Services" 等） */
+  category?: string
+  /** 每个查询返回的最大图标数（默认 16，最大 100） */
+  limit?: number
+  /** 仅检索本地离线打包的图标集 */
+  offlineOnly?: boolean
+}
+
+export interface SearchIconsQueryHit {
+  icons: string[]
+  total: number
+}
+
+export interface SearchIconsResult {
+  bundledSets: BundledIconSetSummary[]
+  note?: string
+  results: Record<string, SearchIconsQueryHit>
+}
+
+export interface InsertIconInput {
+  /** Iconify 图标名（如 "guidance:bell"、"lucide:search"；省略前缀时优先匹配内置离线 guidance 图标集） */
+  icon: string
+  /** 可选临时别名，回执 idMap 中返回真实节点 id */
+  tempId?: string
+  /** 可选自定义图层名（缺省自动使用 OpenPencil 标准 "Icon / <prefix>:<name>"） */
+  name?: string
+  /** 目标父容器节点 ID（可放入 Auto Layout 容器、按钮或卡片；省略则置于当前 Page 顶层） */
+  parentId?: string
+  /** 在父容器子节点中的 0-based 插入索引（例如在按钮文本前插入传 0） */
+  index?: number
+  /** 替换并重着色已有图标 Frame 节点 ID（保留原位置与父容器） */
+  replaceNodeId?: string
+  x?: number
+  y?: number
+  /** 图标正方形像素尺寸（默认 24） */
+  size?: number
+  /** 图标着色（支持 "$primary"、"$foreground"、"$muted-foreground" 等语义 Token 或 "#RRGGBB"，默认 "$foreground"） */
+  color?: string
+  /** Auto Layout 交叉轴对齐（如 "CENTER"） */
+  layoutAlignSelf?: DesignLayoutAlignSelf
+}
+
+export interface InsertIconsBatchResult {
+  dryRun: boolean
+  insertedCount: number
+  updatedCount: number
+  notFound: string[]
+  idMap?: Record<string, string>
+  warnings: string[]
+  nodes: DesignNodeSummaryItem[] | DesignNodeReceipt[]
+}
+
 export interface DesignBundleTreeNode {
   id: string
   type: DesignNodeType
@@ -434,6 +499,11 @@ export interface OpenPencilBridge {
     options?: { parentId?: string; canvasId?: string }
   ): DesignNodeReceipt
   deleteNodes(nodeIds: string[], canvasId?: string): DeleteNodesReceipt
+  searchIcons(options?: SearchIconsOptions): Promise<SearchIconsResult>
+  insertIcons(
+    items: InsertIconInput[],
+    options?: DesignMutationOptions
+  ): Promise<InsertIconsBatchResult>
   exportSvg(canvasId?: string, nodeId?: string): string
   exportPng(canvasId?: string, nodeId?: string, scale?: number): Promise<string>
 }

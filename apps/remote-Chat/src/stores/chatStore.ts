@@ -1,10 +1,11 @@
-import { computed, ref } from 'vue'
-import { defineStore } from 'pinia'
-import type {
-  ChatAttachmentDto,
-  ChatStreamEvent,
-  ChatTraceStepDto,
-  ChatUsage,
+import { computed, markRaw, onScopeDispose, ref } from 'vue'
+import {
+  defineRemoteStore,
+  type ChatAttachmentDto,
+  type ChatStreamEvent,
+  type ChatTraceStepDto,
+  type ChatUsage,
+  type RemoteTaskReporter,
 } from '@kiriyama-agent/remote-sdk'
 
 export type ChatMessageStatus = 'pending' | 'streaming' | 'done' | 'failed'
@@ -79,13 +80,60 @@ export function toAgentSteps(steps?: ChatTraceStepDto[] | null): AgentStep[] {
   }))
 }
 
-export const useChatStore = defineStore('remote-chat-internal', () => {
+export const useChatStore = defineRemoteStore('remote-chat', 'internal', () => {
   const messages = ref<ChatMessage[]>([])
   const isSending = ref(false)
   /** 切换会话拉取历史期间为 true，内容区用骨架屏占位 */
   const isLoadingMessages = ref(false)
   const conversations = ref<ConversationSummary[]>([])
   const activeConversationId = ref<string | null>(null)
+  let taskReporter: RemoteTaskReporter | null = null
+  const activeBlobUrls: string[] = []
+
+  function toLightweightBlobUrl(dataUrl: string, mediaType: string): string {
+    if (!dataUrl.startsWith('data:')) return dataUrl
+    const comma = dataUrl.indexOf(',')
+    if (comma < 0) return dataUrl
+    try {
+      const binary = atob(dataUrl.slice(comma + 1))
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i)
+      }
+      const url = URL.createObjectURL(new Blob([bytes], { type: mediaType || 'image/png' }))
+      activeBlobUrls.push(url)
+      while (activeBlobUrls.length > 16) {
+        const evicted = activeBlobUrls.shift()
+        if (evicted) URL.revokeObjectURL(evicted)
+      }
+      return url
+    } catch {
+      return dataUrl
+    }
+  }
+
+  function clearBlobUrls() {
+    while (activeBlobUrls.length > 0) {
+      const url = activeBlobUrls.pop()
+      if (url) URL.revokeObjectURL(url)
+    }
+  }
+
+  function bindTaskReporter(reporter: RemoteTaskReporter | null) {
+    if (taskReporter && taskReporter !== reporter) {
+      taskReporter.dispose()
+    }
+    taskReporter = reporter
+  }
+
+  function getTaskReporter(): RemoteTaskReporter | null {
+    return taskReporter
+  }
+
+  onScopeDispose(() => {
+    clearBlobUrls()
+    taskReporter?.dispose()
+  })
 
   const activeConversation = computed(
     () => conversations.value.find((item) => item.id === activeConversationId.value) ?? null
@@ -130,15 +178,25 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
   }
 
   function setMessages(list: ChatMessage[]) {
+    clearBlobUrls()
     messages.value = list
   }
 
   function appendUserMessage(content: string, attachments?: ChatAttachmentDto[]): string {
+    const uiAttachments =
+      attachments && attachments.length > 0
+        ? markRaw(
+            attachments.map((att) => ({
+              ...att,
+              dataUrl: toLightweightBlobUrl(att.dataUrl, att.mediaType),
+            }))
+          )
+        : undefined
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
       content,
-      attachments: attachments && attachments.length > 0 ? attachments : undefined,
+      attachments: uiAttachments,
       status: 'done',
       phase: 'finished',
       steps: [],
@@ -329,5 +387,7 @@ export const useChatStore = defineStore('remote-chat-internal', () => {
     endAssistantMessage,
     failAssistantMessage,
     removeMessage,
+    bindTaskReporter,
+    getTaskReporter,
   }
 })

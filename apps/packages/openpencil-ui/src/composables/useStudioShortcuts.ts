@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, toValue, type MaybeRefOrGetter } from 'vue'
 import { useEditor } from '@open-pencil/vue'
 
 type StudioEditor = ReturnType<typeof useEditor>
@@ -66,11 +66,11 @@ export function toggleSelectedVisibility(editor: StudioEditor): void {
   }
 }
 
-export function useStudioShortcuts(): void {
+export function useStudioShortcuts(active: MaybeRefOrGetter<boolean> = true): void {
   const editor = useEditor()
 
   function onKeydown(event: KeyboardEvent) {
-    if (isEditableTarget(event.target)) return
+    if (!toValue(active) || isEditableTarget(event.target)) return
     const mod = event.ctrlKey || event.metaKey
     const key = event.key.toLowerCase()
 

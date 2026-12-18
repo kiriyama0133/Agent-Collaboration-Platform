@@ -1,5 +1,6 @@
 import {
   createStderrLogger,
+  getCapability,
   type DefinedToolPlugin,
   type ToolContext,
 } from '@kiriyama-agent/plugin-tool'
@@ -59,6 +60,7 @@ export function adaptSdkPluginToToolProvider<
           signal: controller.signal,
           workspaceDir: options.workspaceDir?.(),
           getRootElement: options.getRootElement,
+          getCapability: <T = unknown>(capabilityId: string) => getCapability<T>(capabilityId),
         }
         return tool.invoke(args, context)
       },

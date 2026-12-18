@@ -6,4 +6,4 @@
  */
 export * from '@agent/design-system'
 export { ensurePluginUiRuntime, PluginSlot } from './pluginUi'
-export { McpSettingsPanel } from './mcpSettings'
+export { McpSettingsPanel, type McpServerPreset } from './mcpSettings'

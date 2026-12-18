@@ -6,6 +6,16 @@ export {
   type PluginUiMountProps,
 } from '@kiriyama-agent/plugin-tool'
 export {
+  CAPABILITY_REGISTRY_KEY,
+  disposeRemoteCapabilities,
+  getRemoteCapability,
+  onCapabilitiesChange,
+  registerRemoteCapability,
+  useCapability,
+  type CapabilityEntry,
+  type CapabilityRegistry,
+} from './capabilities'
+export {
   createUnavailableMafBridge,
   DEFAULT_AGENT_ID,
   isMafError,
@@ -76,13 +86,22 @@ export {
   type RemoteHostContext,
   type RemoteIpcBridge,
   type RemoteLifecycleHooks,
+  type RemoteNavBadge,
+  type RemoteNavBadgeDescriptor,
+  type RemoteNavBadgeTone,
   type RemoteNavigationPayload,
   type RemoteNavMetaPatch,
   type RemotePickPathOptions,
   type RemoteSettingsSection,
+  type RemoteToastAction,
   type RemoteToastOptions,
   type ShellSlotName,
 } from './hostContract'
+export {
+  createRemoteTaskReporter,
+  type RemoteTaskReporter,
+  type RemoteTaskReporterOptions,
+} from './taskActivity'
 export {
   defineRemoteApp,
   dockRegionSchema,

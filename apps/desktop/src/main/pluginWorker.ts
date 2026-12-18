@@ -56,6 +56,7 @@ async function handleInvoke(req: PluginWorkerRequest): Promise<PluginToolInvokeR
     config: req.config,
     signal: AbortSignal.timeout(req.timeoutMs),
     workspaceDir: req.workspaceDir,
+    getCapability: () => undefined,
   }
 
   const raw = await executeLoadedModule(loaded, req.toolName, req.args ?? {}, context)
