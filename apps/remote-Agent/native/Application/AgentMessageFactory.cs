@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Maf.Agent.Domain;
 using Microsoft.Extensions.AI;
 
@@ -73,5 +74,27 @@ internal static class AgentMessageFactory
         }
 
         return contents;
+    }
+
+    private static readonly Regex DsmlBlockRegex = new(
+        @"<[\s｜|]*DSML[\s｜|]*(?:function_)?calls\b[^>]*>[\s\S]*?</[\s｜|]*DSML[\s｜|]*(?:function_)?calls\s*>",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex DsmlTrailingRegex = new(
+        @"<[\s｜|]*DSML[\s｜|]*[\s\S]*$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex DsmlTagRegex = new(
+        @"</?[\s｜|]*DSML[\s｜|]*[^>]*>",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>剥离部分模型（如 DeepSeek）在工具轮次耗尽或回退时泄漏到正文的原始 DSML 工具调用标记。</summary>
+    public static string StripLeakedToolMarkup(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var cleaned = DsmlBlockRegex.Replace(text, string.Empty);
+        cleaned = DsmlTrailingRegex.Replace(cleaned, string.Empty);
+        cleaned = DsmlTagRegex.Replace(cleaned, string.Empty);
+        return cleaned.Trim();
     }
 }

@@ -8,12 +8,15 @@ import {
   reactive,
   ref,
 } from 'vue'
-import { Button, Skeleton, TitleBar, Toaster } from '@agent/design-system'
+import { Button, Skeleton, TitleBar, Toaster, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import { hasDesktopBridge, type DesktopWindowControls, type InstalledRemoteAppDto } from '@agent/platform'
 import {
+  HOST_APPS_CAPABILITY_ID,
+  registerRemoteCapability,
   resolveRemoteNavLabel,
   type DockRegion,
+  type HostAppsCapability,
   type RemoteHostContext,
   type RemoteNavBadge,
   type RemoteNavBadgeTone,
@@ -166,6 +169,30 @@ const shellSlots = useShellSlotRegistry({
 })
 
 disposeAppRef = shellSlots.disposeApp
+
+// 向同进程微应用与外部插件暴露宿主应用操作能力（跨应用跳转、应用列表、通知、设置面板）
+registerRemoteCapability<HostAppsCapability>('host-app', HOST_APPS_CAPABILITY_ID, {
+  listApps: () =>
+    dynamicApps.value.map((item) => ({
+      id: item.id,
+      name: item.manifest.name,
+      enabled: item.enabled,
+      active: activeApp.value === item.id,
+    })),
+  navigate: (targetAppId, params) => switchActiveApp(targetAppId, params, 'host-capability'),
+  notify: (toastOptions) => {
+    toaster.create({
+      type: toastOptions.type ?? 'info',
+      title: toastOptions.title,
+      description: toastOptions.description,
+      action: toastOptions.action,
+    })
+  },
+  openSettings: (section) => {
+    if (section) settingsTab.value = section
+    settingsOpen.value = true
+  },
+})
 
 async function switchActiveApp(
   targetAppId: string,

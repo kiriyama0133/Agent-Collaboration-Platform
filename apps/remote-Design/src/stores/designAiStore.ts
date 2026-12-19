@@ -4,11 +4,13 @@ import {
   type ChatTraceStepDto,
   type ConversationDto,
   type ConversationMessageDto,
-  type MafAgentMode,
-  type MafPlanDecisionDto,
-  type MafPlanProposalDto,
   type RemoteTaskReporter,
 } from '@kiriyama-agent/remote-sdk'
+import type {
+  DesignAgentMode as MafAgentMode,
+  DesignPlanDecisionDto as MafPlanDecisionDto,
+  DesignPlanProposalDto as MafPlanProposalDto,
+} from '../contracts/maf'
 import type { AgentPhase, AgentStep } from '@agent/design-system'
 import {
   describeDesignAgentError,

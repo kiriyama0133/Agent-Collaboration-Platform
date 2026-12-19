@@ -1,13 +1,17 @@
+import type { ChatAttachmentDto } from '@kiriyama-agent/remote-sdk'
+import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/tools'
 import type {
-  ChatAttachmentDto,
-  ChatStreamEvent,
+  AgentChatStreamEvent,
   MafAgentMode,
   MafPlanDecisionDto,
   MafPlanDecisionInput,
   MafPlanProposalDto,
-  PluginPromptContribution,
-} from '@kiriyama-agent/remote-sdk'
-import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/tools'
+  MafStudyPlanDecisionDto,
+  MafStudyPlanDecisionInput,
+  MafStudyPlanProposalDto,
+  MafStudyStateDto,
+} from '../contracts/maf'
+import type { PluginPromptContribution } from '../contracts/slots'
 import { getTool, resolveAgentLimits, syncTools } from './agentSession'
 import { getMafClient } from './mafRuntime'
 
@@ -29,6 +33,9 @@ export interface AgentTurnHandlers {
   toolResult(callId: string, result: string, failed: boolean, change?: AgentFileChange, images?: AgentImage[]): void
   planRequested(plan: MafPlanProposalDto): void
   planResolved(decision: MafPlanDecisionDto): void
+  studyPlanRequested?(plan: MafStudyPlanProposalDto): void
+  studyPlanResolved?(decision: MafStudyPlanDecisionDto): void
+  studyStateUpdated?(state: MafStudyStateDto): void
   delta(text: string): void
   fileChanged(change: AgentFileChange): void
 }
@@ -42,7 +49,33 @@ export interface AgentPrompt {
 }
 
 export async function submitAgentPlanDecision(input: MafPlanDecisionInput): Promise<boolean> {
-  return getMafClient().submitPlanDecision(input)
+  const res = await getMafClient().invoke<{ accepted: boolean }>('Chat.submitPlanDecision', {
+    requestId: input.requestId,
+    approved: input.approved,
+    selectedOptionId: input.selectedOptionId ?? null,
+    selectedOptionLabel: input.selectedOptionLabel ?? null,
+    customInput: input.customInput ?? null,
+  })
+  return res.accepted
+}
+
+export async function submitAgentStudyDecision(input: MafStudyPlanDecisionInput): Promise<boolean> {
+  const res = await getMafClient().invoke<{ accepted: boolean }>('Chat.submitStudyDecision', {
+    requestId: input.requestId,
+    approved: input.approved,
+    skippedUnitIds: input.skippedUnitIds ?? null,
+    startUnitId: input.startUnitId ?? null,
+    customInput: input.customInput ?? null,
+  })
+  return res.accepted
+}
+
+export async function loadAgentStudyState(conversationId: string): Promise<MafStudyStateDto | null> {
+  const client = getMafClient()
+  if (!client.bridge.isAvailable) return null
+  return client
+    .invoke<MafStudyStateDto | null>('Conversations.getStudyState', { conversationId })
+    .catch(() => null)
 }
 
 export async function streamAgentTurn(
@@ -105,7 +138,7 @@ function buildPrompt(context: AgentTurnContext): string {
 }
 
 function handleEvent(
-  event: ChatStreamEvent,
+  event: AgentChatStreamEvent,
   handlers: AgentTurnHandlers,
   inflightTools: Set<Promise<void>>,
   signal?: AbortSignal
@@ -136,6 +169,15 @@ function handleEvent(
     case 'plan_approval_resolved':
       if (event.planDecision) handlers.planResolved(event.planDecision)
       return
+    case 'study_plan_requested':
+      if (event.studyPlan) handlers.studyPlanRequested?.(event.studyPlan)
+      return
+    case 'study_plan_resolved':
+      if (event.studyPlanDecision) handlers.studyPlanResolved?.(event.studyPlanDecision)
+      return
+    case 'study_state_updated':
+      if (event.studyState) handlers.studyStateUpdated?.(event.studyState)
+      return
     case 'error':
       throw new Error(event.message ?? 'Agent 执行失败')
     default:
@@ -144,7 +186,7 @@ function handleEvent(
 }
 
 async function runTool(
-  event: ChatStreamEvent,
+  event: AgentChatStreamEvent,
   handlers: AgentTurnHandlers,
   signal?: AbortSignal
 ): Promise<void> {

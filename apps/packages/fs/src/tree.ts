@@ -7,6 +7,8 @@ export interface FileNode {
   name: string
   type: 'file' | 'directory'
   children?: FileNode[]
+  /** 懒加载标记：false/undefined 表示该目录尚未读取子项，展开时再按需拉取 */
+  loaded?: boolean
 }
 
 export interface TreeLimits {
@@ -23,6 +25,22 @@ function sortNodes(nodes: FileNode[]): FileNode[] {
     if (left.type !== right.type) return left.type === 'directory' ? -1 : 1
     return left.name.localeCompare(right.name, 'zh-Hans-CN', { numeric: true })
   })
+}
+
+/**
+ * 按需只读取单个目录的直接子项（1 次 IPC 往返，不递归深扫）。
+ * 目录节点初始 `loaded: false`，在文件浏览器展开该目录时再按需加载。
+ */
+export async function readDirectoryChildren(fs: FileSystem, dirPath = '/'): Promise<FileNode[]> {
+  const normalized = normalizePath(dirPath)
+  const entries = (await fs.readdirEntries(normalized)).filter((entry) => !isIgnoredName(entry.name))
+  const nodes: FileNode[] = entries.map((entry) => {
+    const childPath = joinPath(normalized, entry.name)
+    return entry.type === 'directory'
+      ? { path: childPath, name: entry.name, type: 'directory', loaded: false }
+      : { path: childPath, name: entry.name, type: 'file' }
+  })
+  return sortNodes(nodes)
 }
 
 /**
@@ -55,7 +73,7 @@ export async function readTree(fs: FileSystem, root = '/', limits: Partial<TreeL
 
       // eslint-disable-next-line no-await-in-loop -- 串行是刻意的：并发递归会把整棵子树同时挂起
       const children = await walk(childPath, depth + 1)
-      nodes.push({ path: childPath, name: entry.name, type: 'directory', children })
+      nodes.push({ path: childPath, name: entry.name, type: 'directory', children, loaded: true })
     }
 
     return sortNodes(nodes)

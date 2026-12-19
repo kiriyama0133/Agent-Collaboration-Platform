@@ -21,7 +21,7 @@ internal sealed class AgentTurnPersister(ISessionStore store, ILogger logger)
             turn.ProjectId,
             model,
             question?.Text ?? string.Empty,
-            state.GetAnswer(),
+            AgentMessageFactory.StripLeakedToolMarkup(state.GetAnswer()),
             state.SnapshotSteps(),
             state.GetTotalUsageOrNull(),
             question?.Attachments);

@@ -45,7 +45,8 @@ public sealed class AgentTurnRunner(
         string? mode = null,
         Func<string, TaskCompletionSource<PlanDecisionDto>>? registerPlanWaiter = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default,
-        int? requestedMaxContextTokens = null)
+        int? requestedMaxContextTokens = null,
+        Func<string, TaskCompletionSource<StudyPlanDecisionDto>>? registerStudyWaiter = null)
     {
         var channel = Channel.CreateUnbounded<ChatStreamEvent>(new UnboundedChannelOptions
         {
@@ -53,14 +54,15 @@ public sealed class AgentTurnRunner(
             SingleWriter = false
         });
 
-        var isPlanMode = string.Equals(mode, "plan", StringComparison.OrdinalIgnoreCase);
+        var normalizedMode = (mode ?? "agent").Trim().ToLowerInvariant();
         var producer = ProduceAsync(
             turn,
             connectionId,
             requestedMaxRounds,
             requestedMaxContextTokens,
-            isPlanMode,
+            normalizedMode,
             registerPlanWaiter,
+            registerStudyWaiter,
             channel.Writer,
             cancellationToken);
 
@@ -77,8 +79,9 @@ public sealed class AgentTurnRunner(
         string connectionId,
         int? requestedMaxRounds,
         int? requestedMaxContextTokens,
-        bool isPlanMode,
+        string normalizedMode,
         Func<string, TaskCompletionSource<PlanDecisionDto>>? registerPlanWaiter,
+        Func<string, TaskCompletionSource<StudyPlanDecisionDto>>? registerStudyWaiter,
         ChannelWriter<ChatStreamEvent> writer,
         CancellationToken cancellationToken)
     {
@@ -96,10 +99,15 @@ public sealed class AgentTurnRunner(
                 => _agentFactory.CreateAgent(name, instructions, rawClient, tools, rounds, state, writer);
 
             var stopwatch = Stopwatch.StartNew();
-            if (isPlanMode)
+            if (normalizedMode == "plan")
             {
                 await AgentPlanWorkflow.ExecuteAsync(
                     BuildAgent, trimmed.Messages, capabilities.Tools, state, registerPlanWaiter, writer, cancellationToken, capabilities.McpServerInstructions);
+            }
+            else if (normalizedMode == "study")
+            {
+                await AgentStudyWorkflow.ExecuteAsync(
+                    BuildAgent, store, turn.ConversationId, trimmed.Messages, capabilities.Tools, state, registerStudyWaiter, writer, cancellationToken, capabilities.McpServerInstructions);
             }
             else
             {

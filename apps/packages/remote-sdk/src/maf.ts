@@ -10,7 +10,6 @@ import {
   type MafConversationListOptions,
   type MafMcpServerDto,
   type MafMcpServerInput,
-  type MafPlanDecisionInput,
   type MafRuntimeSnapshot,
   type MafSearchConfigDto,
   type MafSearchConfigInput,
@@ -26,6 +25,8 @@ import {
  */
 export interface MafClient {
   readonly bridge: MafBridge
+  /** 调用本微应用专属 Native RPC 方法，自动解包 MafResult */
+  invoke<T = unknown>(method: string, payload?: unknown): Promise<T>
   listConversations(options?: MafConversationListOptions): Promise<ConversationDto[]>
   getMessages(conversationId: string, limit?: number): Promise<ConversationMessageDto[]>
   createConversation(title: string, agentId?: string | null): Promise<ConversationDto>
@@ -51,7 +52,6 @@ export interface MafClient {
     failed?: boolean,
     attachments?: readonly ChatAttachmentDto[]
   ): Promise<boolean>
-  submitPlanDecision(input: MafPlanDecisionInput): Promise<boolean>
   configureAi(input: MafAiConfigInput): Promise<MafAiConfigDto>
   snapshot(): Promise<MafRuntimeSnapshot>
   configureSearch(input: MafSearchConfigInput): Promise<MafSearchConfigDto>
@@ -107,6 +107,8 @@ export function createMafClient(bridge: MafBridge): MafClient {
 
   return {
     bridge,
+    invoke: async <T = unknown>(method: string, payload?: unknown) =>
+      unwrapMaf(await bridge.invoke<T>(method, payload)),
     listConversations: async (options) => unwrapMaf(await bridge.listConversations(options)),
     getMessages: async (conversationId, limit) =>
       unwrapMaf(await bridge.getMessages(conversationId, limit)),
@@ -131,8 +133,6 @@ export function createMafClient(bridge: MafBridge): MafClient {
     },
     submitToolResult: async (callId, result, failed = false, attachments = []) =>
       unwrapMaf(await bridge.submitToolResult(callId, result, failed, attachments)).accepted,
-    submitPlanDecision: async (input) =>
-      unwrapMaf(await bridge.submitPlanDecision(input)).accepted,
     configureAi: async (input) => unwrapMaf(await bridge.configureAi(input)),
     snapshot: async () => unwrapMaf(await bridge.currentSnapshot()),
     configureSearch: async (input) => unwrapMaf(await bridge.configureSearch(input)),

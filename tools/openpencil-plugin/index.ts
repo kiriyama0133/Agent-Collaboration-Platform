@@ -6,7 +6,12 @@ import {
   type ToolImageOutput,
 } from '@kiriyama-agent/plugin-tool'
 import { getPluginStyleGuide } from './styleGuides'
-import { OPENPENCIL_BRIDGE_CAPABILITY_ID, openpencilAgentCanvasPickerExtension } from './ui/index'
+import { buildKnowledgeMapNodes } from './knowledgeMap'
+import {
+  OPENPENCIL_BRIDGE_CAPABILITY_ID,
+  openpencilAgentCanvasPickerExtension,
+  openpencilStudyKnowledgeMapExtension,
+} from './ui/index'
 
 export { OPENPENCIL_BRIDGE_CAPABILITY_ID }
 
@@ -135,6 +140,7 @@ export interface OpenPencilBridge {
     includeSvg?: boolean
     maxDepth?: number
   }): Record<string, unknown>
+  createCanvas(name?: string): Promise<{ id: string; name: string }>
   createPage(
     name?: string,
     switchTo?: boolean
@@ -1159,13 +1165,88 @@ export const pencilExportAssetTool = defineTool({
   },
 })
 
+const pencilCreateKnowledgeMapTool = defineTool({
+  name: 'pencil_create_knowledge_map',
+  description:
+    'Create a new OpenPencil canvas (by default) and render a structured knowledge graph with deterministic topological layout, mastery status cards (mastered / in_progress / not_started / skipped), and dependency arrows. Ideal for Study mode or architecture visualization.',
+  platforms: ['desktop', 'browser'],
+  appIds: ['remote-agent', 'remote-design'],
+  parameters: z.object({
+    title: z.string().min(1).describe('Title of the knowledge map / study objective'),
+    summary: z.string().optional().describe('Optional subtitle or learning route overview'),
+    createNewCanvas: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe('Create and switch to a brand-new OpenPencil canvas before drawing (default true)'),
+    canvasId: z
+      .string()
+      .optional()
+      .describe('Target existing canvas ID when createNewCanvas is false'),
+    nodes: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          label: z.string().min(1),
+          summary: z.string().optional(),
+          status: z.enum(['mastered', 'in_progress', 'not_started', 'skipped']).optional(),
+        })
+      )
+      .min(1)
+      .describe('Ordered knowledge concept nodes'),
+    edges: z
+      .array(
+        z.object({
+          from: z.string().min(1),
+          to: z.string().min(1),
+          label: z.string().optional(),
+        })
+      )
+      .default([])
+      .describe('Directed dependency / call-chain edges between node IDs'),
+  }),
+  async execute(args, context) {
+    const bridge = requireBridge(context)
+    let targetCanvasId = args.canvasId
+    let targetCanvasName = args.title
+
+    if (args.createNewCanvas !== false) {
+      const created = await bridge.createCanvas(`知识图谱 · ${args.title}`)
+      targetCanvasId = created.id
+      targetCanvasName = created.name
+    }
+
+    const payloadNodes = buildKnowledgeMapNodes({
+      title: args.title,
+      summary: args.summary,
+      nodes: args.nodes,
+      edges: args.edges,
+    })
+
+    const receipt = bridge.createNodes(payloadNodes, {
+      canvasId: targetCanvasId,
+      responseMode: 'summary',
+    })
+
+    return JSON.stringify({
+      canvasId: targetCanvasId,
+      canvasName: targetCanvasName,
+      rootFrameId: receipt.idMap?.km_root ?? null,
+      createdNodes: receipt.createdCount,
+      conceptCount: args.nodes.length,
+      edgeCount: args.edges.length,
+      warnings: receipt.warnings,
+    })
+  },
+})
+
 export const openPencilPlugin = definePlugin<OpenPencilPluginConfig>({
   manifest: {
     id: 'com.kiriyama.openpencil-studio',
     name: 'OpenPencil Design Tools',
-    version: '1.5.0',
+    version: '1.7.0',
     description:
-      'Atomic vector design, bundled offline Iconify (Guidance) + online icon search & batch placement, PATCH updates, filtered node queries, native typography, Auto Layout HUG/FILL sizing, selective subtree cloning, layout auditing, PNG/SVG export, and Agent canvas picker Vue SFC extension.',
+      'Atomic vector design, bundled offline Iconify (Guidance) + online icon search & batch placement, Study knowledge-map canvas generator, PATCH updates, filtered node queries, native typography, Auto Layout HUG/FILL sizing, selective subtree cloning, layout auditing, PNG/SVG export, and Agent canvas picker Vue SFC extension.',
     icon: 'icon.svg',
     author: 'Kiriyama Agent',
     runtime: 'browser',
@@ -1223,8 +1304,9 @@ export const openPencilPlugin = definePlugin<OpenPencilPluginConfig>({
     pencilCheckLayoutTool,
     pencilRenderPreviewTool,
     pencilExportAssetTool,
+    pencilCreateKnowledgeMapTool,
   ],
-  uiExtensions: [openpencilAgentCanvasPickerExtension],
+  uiExtensions: [openpencilAgentCanvasPickerExtension, openpencilStudyKnowledgeMapExtension],
 })
 
 export default openPencilPlugin

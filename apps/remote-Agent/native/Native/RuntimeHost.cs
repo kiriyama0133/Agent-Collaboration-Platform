@@ -170,7 +170,8 @@ internal static class RuntimeHost
         var directory = Path.GetDirectoryName(assembly.Location);
         if (string.IsNullOrEmpty(directory)) return;
 
-        var loadedNames = AssemblyLoadContext.Default.Assemblies
+        var alc = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
+        var loadedNames = alc.Assemblies
             .Select(a => a.GetName().Name)
             .Where(n => !string.IsNullOrEmpty(n))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -184,7 +185,7 @@ internal static class RuntimeHost
 
             try
             {
-                AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+                alc.LoadFromAssemblyPath(path);
                 loadedNames.Add(simpleName);
             }
             catch (BadImageFormatException) { }

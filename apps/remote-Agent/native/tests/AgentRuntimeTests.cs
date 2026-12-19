@@ -984,4 +984,209 @@ public sealed class AgentRuntimeTests
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
     }
+
+    [Fact]
+    public async Task StudyModeWorkflow_IsolatesWorkspaceWriteTools_ConfirmsCurriculumViaRequestPort_PersistsState_AndAdvancesOnMastery()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-study-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-study", "deepseek-chat", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-study", "Study 模式闭环测试", null);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:study", "proj-study", [
+                Decl("read_file"),
+                Decl("write_file"),
+                Decl("run_command"),
+                Decl("pencil_create_knowledge_map")
+            ]);
+
+            var studyProvider = new StudyWorkflowInspectProvider();
+            var runner = new AgentTurnRunner(
+                studyProvider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            // Round 1：开课建图 → RequestPort 暂停 → 跳过 u1、从 u2 开始 → 落盘 StudyState 并讲解 u2
+            var prepared1 = await sessions.PrepareTurnAsync(created.Id, "我想系统学习 FunctionInvokingChatClient", 40, null);
+            var studyWaiters = new Dictionary<string, TaskCompletionSource<StudyPlanDecisionDto>>();
+            StudyPlanProposalDto? receivedProposal = null;
+            StudyStateDto? latestState = null;
+            var reply1 = new StringBuilder();
+
+            await foreach (var evt in runner.RunAsync(
+                prepared1,
+                "wc:study",
+                10,
+                mode: "study",
+                registerStudyWaiter: reqId =>
+                {
+                    var tcs = new TaskCompletionSource<StudyPlanDecisionDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    studyWaiters[reqId] = tcs;
+                    return tcs;
+                }))
+            {
+                if (evt.Event == "study_plan_requested" && evt.StudyPlan is { } proposal)
+                {
+                    receivedProposal = proposal;
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(15);
+                        studyWaiters[proposal.RequestId].TrySetResult(new StudyPlanDecisionDto(
+                            Approved: true,
+                            SkippedUnitIds: ["u1"],
+                            StartUnitId: "u2",
+                            CustomInput: "重点结合并发调用链讲解"));
+                    });
+                }
+                else if (evt.Event == "study_state_updated" && evt.StudyState is { } st)
+                {
+                    latestState = st;
+                }
+                else if (evt.Event == "message_delta")
+                {
+                    reply1.Append(evt.Content);
+                }
+            }
+
+            // 验证物理工具隔离：允许 read_file 与 OpenPencil 知识图谱工具，屏蔽 write_file 与 run_command
+            Assert.Contains("read_file", studyProvider.CurriculumToolNames);
+            Assert.Contains("pencil_create_knowledge_map", studyProvider.CurriculumToolNames);
+            Assert.DoesNotContain("write_file", studyProvider.CurriculumToolNames);
+            Assert.DoesNotContain("run_command", studyProvider.CurriculumToolNames);
+
+            Assert.NotNull(receivedProposal);
+            Assert.Equal(2, receivedProposal!.Units.Count);
+            Assert.NotNull(latestState);
+            Assert.Equal("learning", latestState!.Phase);
+            Assert.Equal("skipped", latestState.Units[0].Mastery);
+            Assert.Equal("in_progress", latestState.Units[1].Mastery);
+            Assert.Contains("为什么需要包装为 AIFunction", latestState.LastQuestion ?? string.Empty);
+
+            // 验证跨回合持久化：从 SQLite 重新读取 StudyState
+            var persisted = await StudyStateRepository.LoadAsync(store, created.Id, CancellationToken.None);
+            Assert.NotNull(persisted);
+            Assert.Equal(1, persisted!.CurrentUnitIndex);
+
+            // Round 2：学习者提交作答 → Evaluator 判定 mastered → 所有单元完成并进入 Synthesis 复盘
+            var prepared2 = await sessions.PrepareTurnAsync(created.Id, "因为 FunctionInvokingChatClient 只识别 AIFunction 抽象", 40, null);
+            var reply2 = new StringBuilder();
+            await foreach (var evt in runner.RunAsync(prepared2, "wc:study", 10, mode: "study"))
+            {
+                if (evt.Event == "study_state_updated" && evt.StudyState is { } st)
+                {
+                    latestState = st;
+                }
+                else if (evt.Event == "message_delta")
+                {
+                    reply2.Append(evt.Content);
+                }
+            }
+
+            Assert.Equal("completed", latestState!.Phase);
+            Assert.Equal("mastered", latestState.Units[1].Mastery);
+            Assert.Contains("全局复盘完成", reply2.ToString());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class StudyWorkflowInspectProvider : IAiClientProvider, IChatClient
+    {
+        private int _callIndex;
+        public List<string> CurriculumToolNames { get; } = [];
+
+        public IChatClient CreateClient(AiConfig config) => this;
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId) => new("deepseek", false, null, null);
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            _callIndex++;
+            await Task.Yield();
+            if (_callIndex == 1)
+            {
+                CurriculumToolNames.AddRange((options?.Tools ?? []).Select(t => t.Name));
+                yield return new ChatResponseUpdate(ChatRole.Assistant, """
+                    {
+                      "learningObjective": "掌握 FunctionInvokingChatClient 工具循环机制",
+                      "summary": "从适配器抽象到并发循环的二阶段路线",
+                      "units": [
+                        { "id": "u1", "concept": "Function Calling 基础", "objective": "理解工具声明协议", "prerequisites": [], "presentationType": "mermaid_flow" },
+                        { "id": "u2", "concept": "AIFunction 适配与并发执行", "objective": "理解 AgentToolAdapters 包装原因", "prerequisites": ["u1"], "presentationType": "mermaid_sequence" }
+                      ],
+                      "graph": {
+                        "nodes": [
+                          { "id": "u1", "label": "Function Calling", "summary": "模型工具声明协议", "unitId": "u1" },
+                          { "id": "u2", "label": "AIFunction 适配", "summary": "跨进程工具包装执行", "unitId": "u2" }
+                        ],
+                        "edges": [
+                          { "from": "u1", "to": "u2", "label": "支撑" }
+                        ]
+                      },
+                      "question": "请确认学习路线"
+                    }
+                    """);
+                yield break;
+            }
+
+            if (_callIndex == 2)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, "本节讲解 AIFunction 适配机制。\n**思考题**：为什么需要包装为 AIFunction 而不是直接传 IClientTool？");
+                yield break;
+            }
+
+            if (_callIndex == 3)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, """
+                    {
+                      "intent": "answer",
+                      "mastery": "mastered",
+                      "strengths": "准确指出了框架只识别 AIFunction 抽象",
+                      "gaps": "",
+                      "nextAction": "advance",
+                      "briefFeedback": "理解到位！"
+                    }
+                    """);
+                yield break;
+            }
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "全局复盘完成：已串联 Function Calling 到 AIFunction 并发执行全链路。");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void StudyCurriculum_StripsLeakedDsmlToolMarkup_FromFallbackSummary()
+    {
+        const string leakedAscii =
+            """< | DSML | calls> < | DSML | invoke name="fs_node_read_file"> < | DSML | parameter name="path" string="true">/apps/packages/remote-sdk/src/maf.ts</ | DSML | parameter> </ | DSML | invoke> </ | DSML | calls>""";
+        const string leakedFullwidth =
+            """<｜DSML｜function_calls><｜DSML｜invoke name="fs_node_read_file"><｜DSML｜parameter name="path" string="true">foo.cs</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>""";
+
+        Assert.Equal(string.Empty, AgentMessageFactory.StripLeakedToolMarkup(leakedAscii));
+        Assert.Equal(string.Empty, AgentMessageFactory.StripLeakedToolMarkup(leakedFullwidth));
+        Assert.Equal("保留正文", AgentMessageFactory.StripLeakedToolMarkup("保留正文\n" + leakedFullwidth));
+
+        var proposal = AgentStudyWorkflow.ParseStudyPlanProposal(leakedAscii);
+        Assert.DoesNotContain("DSML", proposal.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("已生成三阶段脚手架学习路线。", proposal.Summary);
+    }
 }

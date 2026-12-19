@@ -1,21 +1,34 @@
 import { getCurrentScope, onScopeDispose } from 'vue'
 import {
   CAPABILITY_REGISTRY_KEY,
+  HOST_APPS_CAPABILITY_ID,
   disposeAppCapabilities,
   getCapability,
   onCapabilitiesChange,
   registerCapability,
   type CapabilityEntry,
   type CapabilityRegistry,
+  type HostAppInfo,
+  type HostAppsCapability,
+  type HostToastOptions,
 } from '@kiriyama-agent/plugin-tool'
 import { useCapability } from '@kiriyama-agent/plugin-tool/ui'
 
 export {
   CAPABILITY_REGISTRY_KEY,
+  HOST_APPS_CAPABILITY_ID,
   onCapabilitiesChange,
   useCapability,
   type CapabilityEntry,
   type CapabilityRegistry,
+  type HostAppInfo,
+  type HostAppsCapability,
+  type HostToastOptions,
+}
+
+/** 响应式获取宿主应用操作能力（跨应用跳转、应用列表、全局通知、设置面板） */
+export function useHostApps() {
+  return useCapability<HostAppsCapability>(HOST_APPS_CAPABILITY_ID)
 }
 
 /**

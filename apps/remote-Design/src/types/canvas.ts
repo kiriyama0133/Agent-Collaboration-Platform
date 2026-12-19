@@ -439,6 +439,7 @@ export interface OpenPencilBridge {
     includeSvg?: boolean
     maxDepth?: number
   }): DesignBundleResult
+  createCanvas(name?: string): Promise<{ id: string; name: string }>
   createPage(
     name?: string,
     switchTo?: boolean

@@ -5,16 +5,24 @@ import {
   type ConversationDto,
   type ConversationMessageDto,
   type ChatTraceStepDto,
-  type MafAgentMode,
-  type MafPlanDecisionDto,
-  type MafPlanProposalDto,
-  type PluginPromptContribution,
   type RemoteTaskReporter,
 } from '@kiriyama-agent/remote-sdk'
+import type {
+  MafAgentMode,
+  MafPlanDecisionDto,
+  MafPlanProposalDto,
+  MafStudyPlanDecisionDto,
+  MafStudyPlanDecisionInput,
+  MafStudyPlanProposalDto,
+  MafStudyStateDto,
+} from '../contracts/maf'
+import type { PluginPromptContribution } from '../contracts/slots'
 import type { AgentFileChange, AgentImage } from '@agent/tools'
 import {
+  loadAgentStudyState,
   streamAgentTurn,
   submitAgentPlanDecision,
+  submitAgentStudyDecision,
   type AgentPrompt,
   type AgentTurnContext,
   type AgentTurnHandlers,
@@ -66,6 +74,10 @@ export interface AgentMessage {
   plan?: MafPlanProposalDto
   planDecision?: MafPlanDecisionDto
   submittingPlan?: boolean
+  /** Study 模式路线规划提案与确认状态 */
+  studyPlan?: MafStudyPlanProposalDto
+  studyPlanDecision?: MafStudyPlanDecisionDto
+  submittingStudyPlan?: boolean
 }
 
 const MAX_UI_STEP_RESULT_CHARS = 12_000
@@ -133,6 +145,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
   const messages = ref<AgentMessage[]>([])
   const isRunning = ref(false)
   const mode = ref<MafAgentMode>('agent')
+  const studyState = ref<MafStudyStateDto | null>(null)
   let currentAbort: AbortController | null = null
   let taskReporter: RemoteTaskReporter | null = null
   const activeBlobUrls: string[] = []
@@ -222,6 +235,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     isRunning.value = false
     conversations.value = []
     activeId.value = undefined
+    studyState.value = null
     historyError.value = undefined
     session.resetConversation()
   }
@@ -231,6 +245,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     clearBlobUrls()
     messages.value = []
     activeId.value = undefined
+    studyState.value = null
     historyError.value = undefined
     session.resetConversation()
   }
@@ -243,10 +258,17 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     historyError.value = undefined
 
     try {
-      const history = await session.openConversation(id)
+      const [history, persistedStudy] = await Promise.all([
+        session.openConversation(id),
+        loadAgentStudyState(id),
+      ])
       clearBlobUrls()
       activeId.value = id
       messages.value = history.map(toMessage)
+      studyState.value = persistedStudy ? markRaw(persistedStudy) : null
+      if (persistedStudy && persistedStudy.phase === 'learning') {
+        mode.value = 'study'
+      }
     } catch (error) {
       historyError.value = error instanceof Error ? error.message : String(error)
     } finally {
@@ -270,13 +292,18 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
       if (!targetId) {
         activeId.value = undefined
         messages.value = []
+        studyState.value = null
         return
       }
 
-      const history = await session.openConversation(targetId)
+      const [history, persistedStudy] = await Promise.all([
+        session.openConversation(targetId),
+        loadAgentStudyState(targetId),
+      ])
       clearBlobUrls()
       activeId.value = targetId
       messages.value = history.map(toMessage)
+      studyState.value = persistedStudy ? markRaw(persistedStudy) : null
     } catch (error) {
       historyError.value = error instanceof Error ? error.message : String(error)
     } finally {
@@ -430,6 +457,23 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
           taskReporter?.reportThinking()
         }
       },
+      studyPlanRequested(plan) {
+        closeRunningSteps(reply)
+        reply.studyPlan = markRaw(plan)
+        reply.studyPlanDecision = undefined
+        reply.submittingStudyPlan = false
+        taskReporter?.reportPlanWaiting(plan.learningObjective)
+      },
+      studyPlanResolved(decision) {
+        reply.studyPlanDecision = markRaw(decision)
+        reply.submittingStudyPlan = false
+        if (decision.approved) {
+          taskReporter?.reportThinking()
+        }
+      },
+      studyStateUpdated(nextState) {
+        studyState.value = markRaw(nextState)
+      },
       delta(delta) {
         closeRunningSteps(reply, 'thought')
         reply.content += delta
@@ -511,10 +555,35 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     }
   }
 
+  async function decideStudyPlan(messageId: string, input: MafStudyPlanDecisionInput) {
+    const target = messages.value.find((item) => item.id === messageId)
+    if (!target?.studyPlan || target.submittingStudyPlan) return
+    target.submittingStudyPlan = true
+    try {
+      const accepted = await submitAgentStudyDecision(input)
+      if (accepted) {
+        target.studyPlanDecision = markRaw({
+          approved: input.approved,
+          skippedUnitIds: input.skippedUnitIds ?? null,
+          startUnitId: input.startUnitId ?? null,
+          customInput: input.customInput ?? null,
+        })
+        if (input.approved) {
+          taskReporter?.reportThinking()
+        } else {
+          taskReporter?.clear()
+        }
+      }
+    } finally {
+      target.submittingStudyPlan = false
+    }
+  }
+
   return {
     messages,
     isRunning,
     mode,
+    studyState,
     conversations,
     activeId,
     loadingHistory,
@@ -522,6 +591,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     bindTaskReporter,
     send,
     decidePlan,
+    decideStudyPlan,
     stop,
     open,
     restore,

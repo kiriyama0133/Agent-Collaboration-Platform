@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Remove="tests/**;dist/**" />
+    <InternalsVisibleTo Include="Maf.Agent.Tests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -7,7 +7,7 @@ export {
   registerFileSystem,
   type FileSystemBackend,
 } from './provider'
-export { readTree, ancestorPaths, type FileNode } from './tree'
+export { readDirectoryChildren, readTree, ancestorPaths, type FileNode } from './tree'
 export {
   copyEntry,
   createDirectory,

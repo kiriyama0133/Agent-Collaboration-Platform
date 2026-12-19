@@ -18,60 +18,21 @@ export interface ChatUsage {
   reasoningTokens: number
 }
 
-export type MafAgentMode = 'agent' | 'plan'
-
-export interface MafPlanStepDto {
-  id: string
-  title: string
-  description: string
-}
-
-export interface MafPlanOptionDto {
-  id: string
-  label: string
-  description: string
-  recommended?: boolean
-}
-
-export interface MafPlanProposalDto {
-  requestId: string
-  title: string
-  summary: string
-  steps: MafPlanStepDto[]
-  question: string
-  options: MafPlanOptionDto[]
-}
-
-export interface MafPlanDecisionDto {
-  approved: boolean
-  selectedOptionId?: string | null
-  selectedOptionLabel?: string | null
-  customInput?: string | null
-}
-
-export interface MafPlanDecisionInput {
-  requestId: string
-  approved: boolean
-  selectedOptionId?: string | null
-  selectedOptionLabel?: string | null
-  customInput?: string | null
-}
-
-/** 与 Maf.Application.Boundaries.Conversations.ChatStreamEvent 对应 */
-export type ChatStreamEventName =
+/** 通用流式事件名；各微应用可在自己的契约层扩展专属事件名（如 plan / study 等） */
+export type CoreChatStreamEventName =
   | 'turn_started'
   | 'thought_start'
   | 'thought_delta'
   | 'message_delta'
   | 'tool_call'
   | 'tool_result'
-  | 'plan_approval_requested'
-  | 'plan_approval_resolved'
   | 'usage'
   | 'turn_finished'
   | 'error'
   /** 助手消息已落库，会话列表的标题与排序都变了；不是对话内容，由客户端转成广播 */
   | 'conversations_changed'
+
+export type ChatStreamEventName = CoreChatStreamEventName | (string & {})
 
 export interface ChatStreamEvent {
   event: ChatStreamEventName
@@ -95,9 +56,8 @@ export interface ChatStreamEvent {
   estimatedInputTokens?: number
   budgetTokens?: number
   droppedMessages?: number
-  /** Plan 模式 Human-in-the-Loop 规划提案与审批结果 */
-  plan?: MafPlanProposalDto
-  planDecision?: MafPlanDecisionDto
+  /** 供具体微应用透传专属事件负载（如 Plan / Study 协议字段），平台层不解释 */
+  [key: string]: unknown
 }
 
 /** 落库的 trace 步骤（历史会话回放用），与 Maf.Application 的 ChatTraceStep 对应 */
@@ -239,8 +199,8 @@ export interface MafStartChatRequest {
   maxRounds?: number | null
   /** 单轮输入上下文 Token 预算上限；null 或 <=0 表示不限制（默认不限制） */
   maxContextTokens?: number | null
-  /** 执行模式：agent（直接读写执行）或 plan（先只读规划 + HITL 人工确认 + 后执行） */
-  mode?: MafAgentMode | null
+  /** 微应用自定义的运行模式标识（如 agent / plan / study），平台层透传不解释 */
+  mode?: string | null
   attachments?: ChatAttachmentDto[]
 }
 
@@ -303,6 +263,8 @@ export const MAF_MODULE_ID = CHAT_MODULE_ID
 export interface MafBridge {
   /** 当前宿主是否真的挂了运行时（web 端为 false，所有调用回 maf_unavailable） */
   readonly isAvailable: boolean
+  /** 通用原生方法调用入口：供各微应用调用自身专属 Native RPC，避免业务方法耦合到平台层 */
+  invoke<T = unknown>(method: string, payload?: unknown): Promise<MafResult<T>>
   listConversations(options?: MafConversationListOptions): Promise<MafResult<ConversationDto[]>>
   getMessages(conversationId: string, limit?: number): Promise<MafResult<ConversationMessageDto[]>>
   createConversation(
@@ -335,8 +297,6 @@ export interface MafBridge {
     failed: boolean,
     attachments?: readonly ChatAttachmentDto[]
   ): Promise<MafResult<{ accepted: boolean }>>
-  /** 提交 Plan 模式 Human-in-the-Loop 审批结果（支持选择预设项及附加自定义说明） */
-  submitPlanDecision(input: MafPlanDecisionInput): Promise<MafResult<{ accepted: boolean }>>
   configureAi(input: MafAiConfigInput): Promise<MafResult<MafAiConfigDto>>
   currentSnapshot(): Promise<MafResult<MafRuntimeSnapshot>>
   configureSearch(input: MafSearchConfigInput): Promise<MafResult<MafSearchConfigDto>>
@@ -378,6 +338,7 @@ export function createMafBridge(invoke: NativeInvoke): MafBridge {
 
   return {
     isAvailable: true,
+    invoke: <T = unknown>(method: string, payload?: unknown) => call<T>(method, payload),
     listConversations: (options) =>
       call<ConversationDto[]>('Conversations.list', {
         agentId: options?.agentId ?? null,
@@ -452,14 +413,6 @@ export function createMafBridge(invoke: NativeInvoke): MafBridge {
         failed,
         attachments: attachments ?? [],
       }),
-    submitPlanDecision: (input) =>
-      call<{ accepted: boolean }>('Chat.submitPlanDecision', {
-        requestId: input.requestId,
-        approved: input.approved,
-        selectedOptionId: input.selectedOptionId ?? null,
-        selectedOptionLabel: input.selectedOptionLabel ?? null,
-        customInput: input.customInput ?? null,
-      }),
     configureAi: (input) => call<MafAiConfigDto>('Settings.configureAi', input),
     currentSnapshot: () => call<MafRuntimeSnapshot>('Settings.snapshot', {}),
     configureSearch: (input) => call<MafSearchConfigDto>('Settings.configureSearch', input),
@@ -485,6 +438,7 @@ export function createUnavailableMafBridge(reason: MafErrorDto = UNAVAILABLE): M
 
   return {
     isAvailable: false,
+    invoke: fail,
     listConversations: fail,
     getMessages: fail,
     createConversation: fail,
@@ -496,7 +450,6 @@ export function createUnavailableMafBridge(reason: MafErrorDto = UNAVAILABLE): M
     cancelChat: () => undefined,
     registerClientTools: fail,
     submitToolResult: fail,
-    submitPlanDecision: fail,
     configureAi: fail,
     currentSnapshot: fail,
     configureSearch: fail,

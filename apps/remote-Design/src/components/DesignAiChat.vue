@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
 import { storeToRefs } from 'pinia'
-import type { MafPlanDecisionDto } from '@kiriyama-agent/remote-sdk'
+import type { DesignPlanDecisionDto as MafPlanDecisionDto } from '../contracts/maf'
 import {
   AgentTrace,
   PlanApprovalCard,

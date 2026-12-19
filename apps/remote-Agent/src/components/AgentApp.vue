@@ -111,6 +111,7 @@ function exportArchive() {
 const {
   nodes,
   expanded,
+  loadingPaths,
   tabs,
   activePath,
   selectedPath,
@@ -138,6 +139,8 @@ const {
   applyExternalChange,
   clearError,
 } = useAgentWorkspace()
+
+const openTabPaths = computed(() => tabs.value.map((tab) => tab.path))
 
 const creating = ref<'file' | 'directory' | null>(null)
 const draftName = ref('')
@@ -484,6 +487,7 @@ watch(
             v-model:expanded="expanded"
             v-model:selected-path="selectedPath"
             :nodes="nodes"
+            :loading-paths="loadingPaths"
             :context-menu-items="contextMenuItems"
             draggable
             @select="onSelect"
@@ -556,10 +560,11 @@ watch(
               </div>
             </div>
 
-            <!-- monaco 自己跟容器尺寸，包一层定位容器免得 h-full 和 flex-1 互相打架 -->
+            <!-- 单实例复用 MonacoEditor + 有界 ITextModel 缓存，切标签零重建、关标签即释放内存 -->
             <div v-if="activePath" class="relative min-h-0 flex-1">
               <MonacoEditor
-                :key="activePath"
+                :path="activePath"
+                :open-paths="openTabPaths"
                 :model-value="content"
                 :language="language"
                 :theme="theme"

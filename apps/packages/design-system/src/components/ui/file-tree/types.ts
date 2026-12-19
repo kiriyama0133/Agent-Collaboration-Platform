@@ -6,6 +6,8 @@ export interface FileTreeNode {
   name: string
   type: 'file' | 'directory'
   children?: FileTreeNode[]
+  /** 懒加载标记：false/undefined 表示尚未读取子项 */
+  loaded?: boolean
 }
 
 export interface FileTreeContextAction {

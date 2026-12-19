@@ -1037,6 +1037,10 @@ export const useDesignStore = defineRemoteStore('remote-design', 'design', () =>
       return insertOpenPencilIcons(editor, items, options, () => scheduleSave(true))
     },
     // AI 工具未传 nodeId 时导出整张画布的所有顶层节点，避免误受当前单选图层影响只截出单个色块
+    createCanvas: async (name) => {
+      const created = await createCanvas(name?.trim() || `Canvas ${canvases.value.length + 1}`)
+      return { id: created.id, name: created.name }
+    },
     exportSvg: (canvasId, nodeId) => {
       assertTargetCanvas(canvasId)
       return exportSvgMarkup(nodeId, false)

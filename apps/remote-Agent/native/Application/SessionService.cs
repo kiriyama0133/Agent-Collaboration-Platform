@@ -12,6 +12,8 @@ public interface ISessionStore
     Task<bool> UpdatePinnedAsync(Guid id, bool isPinned, CancellationToken cancellationToken = default);
     Task<bool> SoftDeleteAsync(Guid id, DateTime updatedAt, CancellationToken cancellationToken = default);
     Task PersistTurnAsync(AgentTurnPersistRecord turn, CancellationToken cancellationToken = default);
+    Task<string?> GetStudyStateJsonAsync(Guid conversationId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+    Task SaveStudyStateJsonAsync(Guid conversationId, string stateJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
     string? ReadSetting(string key) => null;
     void WriteSetting(string key, string valueJson) { }
 }

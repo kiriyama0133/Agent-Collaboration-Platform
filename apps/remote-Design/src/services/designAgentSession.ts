@@ -8,14 +8,16 @@ import {
 } from '@agent/platform'
 import {
   isMafError,
-  type ChatStreamEvent,
   type ConversationDto,
   type ConversationMessageDto,
-  type MafAgentMode,
-  type MafPlanDecisionDto,
-  type MafPlanDecisionInput,
-  type MafPlanProposalDto,
 } from '@kiriyama-agent/remote-sdk'
+import type {
+  DesignAgentMode as MafAgentMode,
+  DesignChatStreamEvent,
+  DesignPlanDecisionDto as MafPlanDecisionDto,
+  DesignPlanDecisionInput as MafPlanDecisionInput,
+  DesignPlanProposalDto as MafPlanProposalDto,
+} from '../contracts/maf'
 import {
   MICRO_APP_IDS,
   syncInstalledPluginsToRegistry,
@@ -85,7 +87,14 @@ export interface DesignAgentHandlers {
 }
 
 export async function submitDesignPlanDecision(input: MafPlanDecisionInput): Promise<boolean> {
-  return getMafClient().submitPlanDecision(input)
+  const res = await getMafClient().invoke<{ accepted: boolean }>('Chat.submitPlanDecision', {
+    requestId: input.requestId,
+    approved: input.approved,
+    selectedOptionId: input.selectedOptionId ?? null,
+    selectedOptionLabel: input.selectedOptionLabel ?? null,
+    customInput: input.customInput ?? null,
+  })
+  return res.accepted
 }
 
 export function designAgentIdOf(canvasId: string): string {
@@ -178,7 +187,7 @@ export async function runDesignAgentTurn(
 }
 
 function handleEvent(
-  event: ChatStreamEvent,
+  event: DesignChatStreamEvent,
   handlers: DesignAgentHandlers,
   inflightTools: Set<Promise<void>>,
   signal?: AbortSignal
@@ -217,7 +226,7 @@ function handleEvent(
 }
 
 async function executeToolCall(
-  event: ChatStreamEvent,
+  event: DesignChatStreamEvent,
   handlers: DesignAgentHandlers,
   signal?: AbortSignal
 ): Promise<void> {

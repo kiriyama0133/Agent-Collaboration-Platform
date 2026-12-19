@@ -167,7 +167,17 @@ namespace Maf.Design.Infrastructure
                 foreach (var config in _configs)
                 {
                     if (!config.Enabled) continue;
-                    var session = await EnsureConnectedUnlockedAsync(config, cancellationToken);
+                    ConnectedSession? session;
+                    try
+                    {
+                        session = await EnsureConnectedUnlockedAsync(config, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _errors[config.Id] = ex.Message;
+                        _logger.LogWarning(ex, "MCP server {Name} ({Id}) connection failed unexpectedly", config.Name, config.Id);
+                        continue;
+                    }
                     if (session is null) continue;
 
                     var prefix = SanitizeToolPrefix(config.Name);

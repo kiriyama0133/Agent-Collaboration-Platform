@@ -19,6 +19,8 @@ interface Props {
   selectedPath?: string
   /** 受控展开项，值为目录的 path */
   expanded?: string[]
+  /** 正在按需加载子项的目录路径集合 */
+  loadingPaths?: ReadonlySet<string>
   /** 开启节点的拖拽移动，落点通过 move 事件交给调用方处理 */
   draggable?: boolean
   /** 右键菜单项生成器：node 为右键命中的文件/目录节点，null 表示点在空白区域 */
@@ -46,8 +48,12 @@ const collection = computed<TreeCollection<FileTreeNode>>(() =>
     rootNode: { path: '', name: '', type: 'directory', children: props.nodes },
     nodeToValue: (node) => node.path,
     nodeToString: (node) => node.name,
+    // 目录节点即使尚未懒加载 children 也返回空数组，保证被识别为可展开分支
+    nodeToChildren: (node) => node.children ?? [],
   })
 )
+
+const expandedSet = computed(() => new Set(props.expanded))
 
 const selectedValue = computed(() => (props.selectedPath ? [props.selectedPath] : []))
 
@@ -109,6 +115,8 @@ function menuItemClass(item: DropdownItem) {
           <FileTreeNodes
             :nodes="props.nodes"
             :collection="collection"
+            :expanded-set="expandedSet"
+            :loading-paths="props.loadingPaths"
             :index-path="[]"
             :draggable="props.draggable"
           />
@@ -148,6 +156,8 @@ function menuItemClass(item: DropdownItem) {
       <FileTreeNodes
         :nodes="props.nodes"
         :collection="collection"
+        :expanded-set="expandedSet"
+        :loading-paths="props.loadingPaths"
         :index-path="[]"
         :draggable="props.draggable"
       />

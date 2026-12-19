@@ -7,6 +7,42 @@
  */
 export const CAPABILITY_REGISTRY_KEY = Symbol.for('@kiriyama-agent/capabilities')
 
+/** 宿主（host-app）向微应用与插件暴露的应用操作能力标准 ID */
+export const HOST_APPS_CAPABILITY_ID = 'com.kiriyama.host.apps'
+
+export interface HostAppInfo {
+  readonly id: string
+  readonly name: string
+  readonly enabled: boolean
+  readonly active: boolean
+}
+
+export interface HostToastOptions {
+  type?: 'info' | 'success' | 'warning' | 'error'
+  title: string
+  description?: string
+  action?: {
+    label: string
+    onClick: () => void
+  }
+}
+
+/**
+ * 宿主应用操作能力：由 host-app 统一注册到能力表，
+ * 供任意微应用或外部插件（UI 扩展 / 工具执行期）完成跨应用查询、跳转、通知与打开设置，
+ * 避免微应用之间互相感知或硬编码跳转逻辑。
+ */
+export interface HostAppsCapability {
+  /** 列出当前已注册的微应用及其启用/激活状态 */
+  listApps(): HostAppInfo[]
+  /** 跳转到指定微应用（返回 false 表示被拦截或目标不存在） */
+  navigate(targetAppId: string, params?: Record<string, unknown>): Promise<boolean>
+  /** 通过宿主统一 Toaster 发送通知 */
+  notify(options: HostToastOptions): void
+  /** 打开宿主全局设置面板 */
+  openSettings(section?: string): void
+}
+
 export interface CapabilityEntry<T = unknown> {
   readonly appId: string
   readonly capabilityId: string

@@ -13,42 +13,26 @@ export interface PluginUiRuntimeBridge {
   readonly designSystem: Record<string, unknown>
 }
 
-export interface PluginPromptAttachment {
-  name: string
-  mediaType: string
-  dataUrl: string
-  size: number
-}
-
 /**
- * 插件向聊天输入框（如 composer:toolbar 槽位）注入的上下文条目（Chip + Prompt 提示 + 可选多模态图片附件）
+ * 开放的插槽上下文注册表（通过 TypeScript Module Augmentation 由各微应用自行扩展）。
+ * SDK 本身保持零业务字段，不感知任何具体微应用的 Slot Schema。
+ *
+ * @example
+ * ```ts
+ * declare module '@kiriyama-agent/plugin-tool' {
+ *   interface PluginSlotContextMap {
+ *     'composer:toolbar': MyComposerToolbarContext
+ *   }
+ * }
+ * ```
  */
-export interface PluginPromptContribution {
-  /** 全局唯一贡献项 ID，例如 `openpencil:canvas-starter` */
-  id: string
-  /** 来源插件 ID，例如 `com.kiriyama.openpencil-studio` */
-  pluginId: string
-  /** 输入框上方 Chip 展示文案 */
-  label: string
-  /** 悬浮提示信息 */
-  tooltip?: string
-  /** 发送消息时拼入用户 Prompt 的结构化说明 */
-  promptNote: string
-  /** 发送消息前按需生成的图片或文件附件（如实时渲染的 PNG 快照） */
-  resolveAttachments?: () => Promise<PluginPromptAttachment[]> | PluginPromptAttachment[]
-}
+export interface PluginSlotContextMap {}
 
-/**
- * 标准槽位 `composer:toolbar` 传递给扩展组件的上下文契约
- */
-export interface ComposerToolbarSlotContext {
-  readonly disabled?: boolean
-  readonly contributions: readonly PluginPromptContribution[]
-  upsertContribution(item: PluginPromptContribution): void
-  removeContribution(id: string): void
-  toggleContribution(item: PluginPromptContribution): void
-  hasContribution(id: string): boolean
-}
+export type PluginSlotName = keyof PluginSlotContextMap | (string & {})
+
+export type SlotContextOf<TSlot extends string> = TSlot extends keyof PluginSlotContextMap
+  ? PluginSlotContextMap[TSlot]
+  : Record<string, unknown>
 
 export interface PluginUiMountProps<
   TSlotContext = Record<string, unknown>,

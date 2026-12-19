@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { inject } from 'vue'
 import { TreeView, type TreeCollection } from '@ark-ui/vue/tree-view'
-import { ChevronRight, File as FileIcon, FileCode, FileJson, FileText, Folder, FolderOpen } from 'lucide-vue-next'
+import { ChevronRight, File as FileIcon, FileCode, FileJson, FileText, Folder, FolderOpen, Loader2 } from 'lucide-vue-next'
 import { useFileTreeDrag } from './useFileTreeDrag'
 import { FILE_TREE_CONTEXT_KEY, type FileTreeNode } from './types'
 
 const props = defineProps<{
   nodes: FileTreeNode[]
   collection: TreeCollection<FileTreeNode>
+  /** 当前已展开目录集合：未展开目录绝不递归挂载子树 DOM */
+  expandedSet: ReadonlySet<string>
+  /** 正在按需拉取子项的目录路径集合 */
+  loadingPaths?: ReadonlySet<string>
   /** 父级索引链，Ark 用它定位节点；缩进和键盘导航都依赖它 */
   indexPath: number[]
   draggable: boolean
@@ -52,7 +56,12 @@ const rowClass =
           @drop.prevent="drop(node, $event)"
           @dragend="end"
         >
+          <Loader2
+            v-if="props.loadingPaths?.has(node.path)"
+            class="size-3.5 shrink-0 animate-spin text-muted-foreground"
+          />
           <ChevronRight
+            v-else
             class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-data-[state=open]:rotate-90"
           />
           <Folder class="inline size-4 shrink-0 text-muted-foreground group-data-[state=open]:hidden" />
@@ -60,11 +69,14 @@ const rowClass =
           <TreeView.BranchText class="truncate text-[13px]">{{ node.name }}</TreeView.BranchText>
         </TreeView.BranchControl>
 
-        <!-- Ark 用 hidden 属性收起内容，这里不能加 display 类，否则会盖掉它 -->
+        <!-- 仅在展开时才挂载子树 DOM，避免折叠态渲染上千个隐藏节点 -->
         <TreeView.BranchContent class="ps-3">
           <FileTreeNodes
-            :nodes="node.children ?? []"
+            v-if="props.expandedSet.has(node.path) && (node.children?.length ?? 0) > 0"
+            :nodes="node.children!"
             :collection="props.collection"
+            :expanded-set="props.expandedSet"
+            :loading-paths="props.loadingPaths"
             :index-path="[...props.indexPath, index]"
             :draggable="props.draggable"
           />

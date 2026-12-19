@@ -15,20 +15,32 @@ import { globalStore } from '@agent/app-state'
 import {
   AlertCircle,
   Blocks,
+  BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  FastForward,
   FileText,
+  Flag,
+  GraduationCap,
   History,
+  Lightbulb,
   Loader2,
   MessageSquareText,
   Plus,
   Sparkles,
 } from 'lucide-vue-next'
+import type { StudyHeaderActionsSlotContext } from '../contracts/slots'
+import { PluginSlot } from '@kiriyama-agent/remote-sdk/ui'
 import type { AgentFileChange } from '@agent/tools'
 import type { AgentPrompt } from '../services/agentTurn'
 import type { AgentMessage } from '../stores/agentChatStore'
 import { useAgentChatStore } from '../stores/agentChatStore'
 import ChatComposer from './chat/ChatComposer.vue'
 import AttachmentPreview from './chat/AttachmentPreview.vue'
+import StudyCurriculumCard from './study/StudyCurriculumCard.vue'
+import StudyKnowledgeMap from './study/StudyKnowledgeMap.vue'
 
 const props = defineProps<{ filePath?: string; fileName?: string; theme?: 'light' | 'dark' }>()
 
@@ -36,12 +48,54 @@ const emit = defineEmits<{ fileChanged: [change: AgentFileChange]; workspaceChan
 
 const { t } = useI18n()
 const store = useAgentChatStore()
-const { messages, isRunning, conversations, activeId, loadingHistory, historyError } = storeToRefs(store)
+const { messages, isRunning, conversations, activeId, loadingHistory, historyError, studyState } = storeToRefs(store)
 
 const composer = ref<InstanceType<typeof ChatComposer>>()
+const studyMapExpanded = ref(true)
 const isDark = computed(() => globalStore.theme === 'dark')
 const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
 const keyOfMessage = (message: AgentMessage) => message.id
+
+const studyProgress = computed(() => {
+  const s = studyState.value
+  if (!s || s.units.length === 0) return null
+  const active = s.units[s.currentUnitIndex] ?? null
+  const mastered = s.units.filter((u) => u.mastery === 'mastered').length
+  const total = s.units.filter((u) => u.mastery !== 'skipped').length
+  return { state: s, active, mastered, total }
+})
+
+function sendStudyAction(actionTag: string, displayPrompt?: string) {
+  if (isRunning.value) return
+  const text = displayPrompt ? `[STUDY_ACTION:${actionTag}] ${displayPrompt}` : `[STUDY_ACTION:${actionTag}]`
+  onSubmit({
+    text,
+    mode: 'study',
+    references: [],
+    attachments: [],
+  })
+}
+
+const studyHeaderSlotContext = computed<StudyHeaderActionsSlotContext | null>(() => {
+  const progress = studyProgress.value
+  if (!progress) return null
+  return {
+    disabled: isRunning.value,
+    learningObjective: progress.state.learningObjective,
+    graph: progress.state.graph,
+    units: progress.state.units,
+    activeUnitId: progress.active?.id ?? null,
+    submitPrompt(text: string) {
+      if (isRunning.value) return
+      onSubmit({
+        text,
+        mode: 'study',
+        references: [],
+        attachments: [],
+      })
+    },
+  }
+})
 
 /** 空状态里的示例：点一下就填进输入框，比只写一句「你可以问我」有用 */
 const suggestions = computed(() => [
@@ -124,6 +178,49 @@ function nameOf(path: string) {
         >
           <Plus class="size-3.5" />
         </button>
+      </div>
+    </div>
+
+    <!-- Study 模式顶部知识图谱与进度条（跨回合持久恢复、支持点击节点跳转与一键同步到 OpenPencil） -->
+    <div
+      v-if="studyProgress"
+      class="shrink-0 border-b border-border/80 bg-muted/20 px-3 py-2"
+    >
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-start"
+          @click="studyMapExpanded = !studyMapExpanded"
+        >
+          <ChevronDown v-if="studyMapExpanded" class="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronRight v-else class="size-3.5 shrink-0 text-muted-foreground" />
+          <GraduationCap class="size-3.5 shrink-0 text-primary" />
+          <span class="truncate text-[11.5px] font-medium text-foreground">
+            {{ studyProgress.state.learningObjective }}
+          </span>
+        </button>
+
+        <span class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[10px] font-medium text-primary">
+          {{ studyProgress.mastered }}/{{ studyProgress.total }}
+        </span>
+
+        <!-- 可扩展 Study 顶部操作插槽（由外部插件按需挂载，Agent 本身不感知任何具体画布/外部应用） -->
+        <PluginSlot
+          v-if="studyHeaderSlotContext"
+          slot="study:header-actions"
+          app-id="remote-agent"
+          :context="studyHeaderSlotContext"
+        />
+      </div>
+
+      <div v-if="studyMapExpanded" class="mt-2">
+        <StudyKnowledgeMap
+          :graph="studyProgress.state.graph"
+          :units="studyProgress.state.units"
+          :active-unit-id="studyProgress.active?.id ?? null"
+          :interactive="!isRunning"
+          @select-unit="(unitId) => sendStudyAction(`jump:${unitId}`, `跳转到单元 ${unitId}`)"
+        />
       </div>
     </div>
 
@@ -235,6 +332,14 @@ function nameOf(path: string) {
                 @decide="(decision) => store.decidePlan(message.id, decision)"
               />
 
+              <StudyCurriculumCard
+                v-if="message.studyPlan"
+                :plan="message.studyPlan"
+                :decision="message.studyPlanDecision"
+                :submitting="message.submittingStudyPlan"
+                @decide="(decision) => store.decideStudyPlan(message.id, decision)"
+              />
+
               <MarkdownRender
                 v-if="message.content"
                 mode="chat"
@@ -269,6 +374,55 @@ function nameOf(path: string) {
         </div>
       </template>
     </VirtualList>
+
+    <!-- Study 模式脚手架快捷动作条 -->
+    <div
+      v-if="store.mode === 'study' && studyProgress && studyProgress.state.phase === 'learning'"
+      class="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-border/60 bg-muted/15 px-3 py-1.5"
+    >
+      <span class="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">
+        <BookOpen class="size-3 text-primary" />
+        <span class="max-w-[140px] truncate">{{ studyProgress.active?.concept ?? '学习中' }}</span>
+      </span>
+      <div class="ms-auto flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          :disabled="isRunning"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 text-[10.5px] text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-45"
+          @click="sendStudyAction('hint', '给个提示')"
+        >
+          <Lightbulb class="size-3" />
+          <span>给个提示</span>
+        </button>
+        <button
+          type="button"
+          :disabled="isRunning"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 text-[10.5px] text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-45"
+          @click="sendStudyAction('source', '结合源码讲解')"
+        >
+          <Code2 class="size-3" />
+          <span>看源码</span>
+        </button>
+        <button
+          type="button"
+          :disabled="isRunning"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 text-[10.5px] text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-45"
+          @click="sendStudyAction('advance', '我已掌握，下一节')"
+        >
+          <FastForward class="size-3" />
+          <span>下一节</span>
+        </button>
+        <button
+          type="button"
+          :disabled="isRunning"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 text-[10.5px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground disabled:opacity-45"
+          @click="sendStudyAction('finish', '结束并生成复盘总结')"
+        >
+          <Flag class="size-3" />
+          <span>结束总结</span>
+        </button>
+      </div>
+    </div>
 
     <ChatComposer
       ref="composer"

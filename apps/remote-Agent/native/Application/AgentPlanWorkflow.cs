@@ -215,10 +215,11 @@ internal static class AgentPlanWorkflow
             }
         }
 
-        var fallbackSummary = string.IsNullOrWhiteSpace(rawText)
+        var sanitized = AgentMessageFactory.StripLeakedToolMarkup(rawText);
+        var fallbackSummary = string.IsNullOrWhiteSpace(sanitized)
             ? "已完成工作区探索，请确认执行策略或输入补充说明。"
-            : rawText.Trim();
-        var fallbackSteps = rawText
+            : sanitized;
+        var fallbackSteps = sanitized
             .Split('\n')
             .Select(l => l.Trim())
             .Where(l => l.StartsWith("- ") || l.StartsWith("* ") || (l.Length > 2 && char.IsDigit(l[0]) && l[1] is '.' or ')'))

@@ -37,6 +37,16 @@ internal sealed record SubmitPlanDecisionRequest(
     string? SelectedOptionLabel,
     string? CustomInput);
 
+internal sealed record SubmitStudyDecisionRequest(
+    [property: JsonPropertyName("__context")] HostContext? Context,
+    string RequestId,
+    bool Approved,
+    string[]? SkippedUnitIds,
+    string? StartUnitId,
+    string? CustomInput);
+
+internal sealed record GetStudyStateRequest(Guid ConversationId);
+
 internal sealed record StreamRequest(string? StreamId);
 
 internal sealed record ClientToolDeclarationDto(string Name, string Description, JsonElement Parameters);
@@ -106,6 +116,7 @@ public static class MafAgentModule
         "Settings.configureSearch" => SettingsImpl.ConfigureSearch(payloadJson),
         "Conversations.list" => ConversationsImpl.List(payloadJson),
         "Conversations.getMessages" => ConversationsImpl.GetMessages(payloadJson),
+        "Conversations.getStudyState" => ConversationsImpl.GetStudyState(payloadJson),
         "Conversations.create" => ConversationsImpl.Create(payloadJson),
         "Conversations.rename" => ConversationsImpl.Rename(payloadJson),
         "Conversations.setPinned" => ConversationsImpl.SetPinned(payloadJson),
@@ -116,6 +127,7 @@ public static class MafAgentModule
         "Chat.registerTools" => Task.FromResult(ChatImpl.RegisterTools(payloadJson)),
         "Chat.submitToolResult" => Task.FromResult(ChatImpl.SubmitToolResult(payloadJson)),
         "Chat.submitPlanDecision" => Task.FromResult(ChatImpl.SubmitPlanDecision(payloadJson)),
+        "Chat.submitStudyDecision" => Task.FromResult(ChatImpl.SubmitStudyDecision(payloadJson)),
         "Mcp.list" => Task.FromResult(McpImpl.List()),
         "Mcp.upsert" => McpImpl.Upsert(payloadJson),
         "Mcp.setEnabled" => McpImpl.SetEnabled(payloadJson),
@@ -292,6 +304,23 @@ internal static class ConversationsImpl
         }
     }
 
+    public static async Task<string> GetStudyState(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+
+        try
+        {
+            var req = Json.Deserialize<GetStudyStateRequest>(requestJson)
+                ?? throw new InputValidationException("getStudyState 需要 conversationId");
+            var state = await StudyStateRepository.LoadAsync(RuntimeHost.Current.Store, req.ConversationId, CancellationToken.None);
+            return Json.Ok(state);
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
     public static async Task<string> Create(string requestJson)
     {
         if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
@@ -424,7 +453,8 @@ internal static class ChatImpl
                         mode,
                         session.RegisterPlanWaiter,
                         token,
-                        maxContextTokens))
+                        maxContextTokens,
+                        session.RegisterStudyWaiter))
                     {
                         await session.Events.Writer.WriteAsync(evt, token);
                     }
@@ -591,6 +621,44 @@ internal static class ChatImpl
         }
     }
 
+    public static string SubmitStudyDecision(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+
+        try
+        {
+            var req = Json.Deserialize<SubmitStudyDecisionRequest>(requestJson)
+                ?? throw new InputValidationException("submitStudyDecision 缺少请求体");
+            if (string.IsNullOrWhiteSpace(req.RequestId))
+            {
+                throw new InputValidationException("requestId 不能为空");
+            }
+
+            var connId = string.IsNullOrWhiteSpace(req.Context?.ConnectionId) ? DefaultConnectionId : req.Context.ConnectionId;
+            var decision = new StudyPlanDecisionDto(
+                req.Approved,
+                req.SkippedUnitIds,
+                req.StartUnitId,
+                req.CustomInput);
+
+            var accepted = false;
+            foreach (var (_, session) in Streams)
+            {
+                if (session.ConnectionId == connId && session.TryCompleteStudy(req.RequestId, decision))
+                {
+                    accepted = true;
+                    break;
+                }
+            }
+
+            return Json.Ok(new { accepted });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
     internal static int ReleaseConnection(string connectionId)
     {
         var released = 0;
@@ -621,6 +689,7 @@ internal static class ChatImpl
         public bool IsCancelled { get; private set; }
         public CancellationToken Token { get; }
         private readonly ConcurrentDictionary<string, TaskCompletionSource<PlanDecisionDto>> _pendingPlans = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<StudyPlanDecisionDto>> _pendingStudies = new(StringComparer.Ordinal);
 
         public Channel<ChatStreamEvent> Events { get; } = Channel.CreateBounded<ChatStreamEvent>(
             new BoundedChannelOptions(256)
@@ -645,6 +714,16 @@ internal static class ChatImpl
 
         public bool TryCompletePlan(string requestId, PlanDecisionDto decision)
             => _pendingPlans.TryRemove(requestId, out var tcs) && tcs.TrySetResult(decision);
+
+        public TaskCompletionSource<StudyPlanDecisionDto> RegisterStudyWaiter(string requestId)
+        {
+            var tcs = new TaskCompletionSource<StudyPlanDecisionDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingStudies[requestId] = tcs;
+            return tcs;
+        }
+
+        public bool TryCompleteStudy(string requestId, StudyPlanDecisionDto decision)
+            => _pendingStudies.TryRemove(requestId, out var tcs) && tcs.TrySetResult(decision);
 
         public void Cancel()
         {

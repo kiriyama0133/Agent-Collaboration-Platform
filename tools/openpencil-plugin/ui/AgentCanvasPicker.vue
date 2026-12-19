@@ -1,15 +1,36 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArkPopover } from '@agent/design-system'
-import {
-  useCapability,
-  type ComposerToolbarSlotContext,
-  type PluginPromptAttachment,
-  type PluginUiMountProps,
-} from '@kiriyama-agent/plugin-tool/ui'
+import { useCapability, type PluginUiMountProps } from '@kiriyama-agent/plugin-tool/ui'
 import { readWebCanvasManifest } from '../src/composables/useOpenPencilCanvases'
 
-const props = defineProps<PluginUiMountProps<ComposerToolbarSlotContext>>()
+interface PromptAttachment {
+  name: string
+  mediaType: string
+  dataUrl: string
+  size: number
+}
+
+interface PromptContribution {
+  id: string
+  pluginId: string
+  label: string
+  tooltip?: string
+  promptNote: string
+  resolveAttachments?: () => Promise<PromptAttachment[]> | PromptAttachment[]
+}
+
+/** 仅声明本插件在 `composer:toolbar` 槽位中实际消费的最小结构化子类型 */
+interface ComposerToolbarContextLike {
+  readonly disabled?: boolean
+  readonly contributions: readonly PromptContribution[]
+  upsertContribution(item: PromptContribution): void
+  removeContribution(id: string): void
+  toggleContribution(item: PromptContribution): void
+  hasContribution(id: string): boolean
+}
+
+const props = defineProps<PluginUiMountProps<ComposerToolbarContextLike>>()
 
 const OPENPENCIL_BRIDGE_CAPABILITY_ID = 'com.kiriyama.openpencil.bridge'
 
@@ -86,7 +107,7 @@ async function listReferenceableCanvases(): Promise<CanvasPickerItem[]> {
 async function captureActiveCanvasPng(canvas: {
   id: string
   name: string
-}): Promise<PluginPromptAttachment[]> {
+}): Promise<PromptAttachment[]> {
   const bridge = liveBridge.value
   if (!bridge?.exportPng) return []
   const active = bridge.listCanvases().find((item) => item.id === canvas.id && item.active)

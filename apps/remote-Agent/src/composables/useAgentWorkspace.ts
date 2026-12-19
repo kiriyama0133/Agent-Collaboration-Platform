@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   FileSystemError,
   copyEntry,
@@ -8,8 +8,8 @@ import {
   getFileSystem,
   joinPath,
   parentPath,
+  readDirectoryChildren,
   readTextFile,
-  readTree,
   removeEntry,
   renameEntry,
   writeTextFile,
@@ -136,9 +136,47 @@ function pickUniqueName(existingNames: Set<string>, originalName: string, isDire
   return candidate
 }
 
+/** 不可变地替换树中某个目录节点的 children，避免深层 Proxy 追踪 */
+function replaceDirectoryChildren(tree: FileNode[], dirPath: string, children: FileNode[]): FileNode[] {
+  if (dirPath === '/') return children
+  let changed = false
+  const next = tree.map((node) => {
+    if (node.path === dirPath && node.type === 'directory') {
+      changed = true
+      return { ...node, children, loaded: true }
+    }
+    if (node.type === 'directory' && node.children && dirPath.startsWith(`${node.path}/`)) {
+      const updatedChildren = replaceDirectoryChildren(node.children, dirPath, children)
+      if (updatedChildren !== node.children) {
+        changed = true
+        return { ...node, children: updatedChildren }
+      }
+    }
+    return node
+  })
+  return changed ? next : tree
+}
+
+/** 刷新单个目录时保留该目录下已加载子目录的 children，避免已展开的深层目录被瞬间折叠丢数据 */
+function mergeLoadedSubtrees(existing: FileNode[] | undefined, fresh: FileNode[]): FileNode[] {
+  if (!existing || existing.length === 0) return fresh
+  const existingMap = new Map(existing.map((node) => [node.path, node]))
+  return fresh.map((node) => {
+    if (node.type !== 'directory') return node
+    const prev = existingMap.get(node.path)
+    if (prev?.type === 'directory' && prev.loaded) {
+      return { ...node, children: prev.children, loaded: true }
+    }
+    return node
+  })
+}
+
+const MAX_EDITOR_FILE_CHARS = 2_000_000
+
 function createAgentWorkspaceState() {
-  const nodes = ref<FileNode[]>([])
+  const nodes = shallowRef<FileNode[]>([])
   const expanded = ref<string[]>([])
+  const loadingPaths = shallowRef<ReadonlySet<string>>(new Set())
   const tabs = ref<OpenFile[]>([])
   const activePath = ref<string>()
   const selectedPath = ref<string>()
@@ -146,6 +184,7 @@ function createAgentWorkspaceState() {
   const busy = ref(false)
   const errorKey = ref<string>()
   const errorDetail = ref<string>()
+  const inflightDirs = new Map<string, Promise<void>>()
 
   const activeTab = computed(() => tabs.value.find((tab) => tab.path === activePath.value))
   const activeName = computed(() => nameOf(activePath.value))
@@ -173,10 +212,74 @@ function createAgentWorkspaceState() {
     errorDetail.value = error instanceof Error ? error.message : String(error)
   }
 
+  function setDirLoading(dirPath: string, active: boolean) {
+    const next = new Set(loadingPaths.value)
+    if (active) next.add(dirPath)
+    else next.delete(dirPath)
+    loadingPaths.value = next
+  }
+
+  /** 按需读取单个目录的直接子项（force=true 时强制从磁盘重读并保留已加载的子树） */
+  async function loadDirectory(dirPath: string, force = false): Promise<void> {
+    const normalized = dirPath === '/' ? '/' : dirPath.replace(/\/+$/, '') || '/'
+    if (!force && normalized !== '/') {
+      const existing = findNode(nodes.value, normalized)
+      if (!existing || existing.type !== 'directory' || existing.loaded) return
+    }
+
+    const pending = inflightDirs.get(normalized)
+    if (pending && !force) return pending
+
+    const task = (async () => {
+      setDirLoading(normalized, true)
+      try {
+        const fs = await getFileSystem()
+        const fresh = await readDirectoryChildren(fs, normalized)
+        const prevChildren =
+          normalized === '/' ? nodes.value : findNode(nodes.value, normalized)?.children
+        const merged = mergeLoadedSubtrees(prevChildren, fresh)
+        nodes.value = replaceDirectoryChildren(nodes.value, normalized, merged)
+        clearError()
+      } catch (error) {
+        fail(error)
+      } finally {
+        setDirLoading(normalized, false)
+        inflightDirs.delete(normalized)
+      }
+    })()
+
+    inflightDirs.set(normalized, task)
+    await task
+  }
+
+  /** 按需确保路径沿线所有祖先目录均已加载并展开 */
+  async function ensureAncestorsLoaded(targetPath: string): Promise<void> {
+    const chain = ancestorsOf(targetPath)
+    for (const dir of chain) {
+      // eslint-disable-next-line no-await-in-loop -- 必须按父→子顺序逐层挂载，子节点才存在
+      await loadDirectory(dir, false)
+    }
+    const nextExpanded = new Set(expanded.value)
+    for (const dir of chain) {
+      if (dir !== '/') nextExpanded.add(dir)
+    }
+    expanded.value = [...nextExpanded]
+  }
+
+  /** 仅刷新根目录与当前已展开的目录，彻底避免大项目启动或改文件时递归深扫 5000 个节点 */
   async function reload() {
     busy.value = true
     try {
-      nodes.value = await readTree(await getFileSystem())
+      await loadDirectory('/', true)
+      const openDirs = [...expanded.value]
+        .filter((p) => p && p !== '/')
+        .toSorted((a, b) => a.split('/').length - b.split('/').length)
+      for (const dir of openDirs) {
+        if (findNode(nodes.value, dir)?.type === 'directory') {
+          // eslint-disable-next-line no-await-in-loop -- 逐层刷新保持父目录先就绪
+          await loadDirectory(dir, true)
+        }
+      }
       clearError()
     } catch (error) {
       fail(error)
@@ -185,8 +288,25 @@ function createAgentWorkspaceState() {
     }
   }
 
+  // 用户在文件树里展开任意目录时自动按需拉取该目录子项
+  watch(
+    expanded,
+    (next) => {
+      for (const dir of next) {
+        if (!dir || dir === '/') continue
+        const node = findNode(nodes.value, dir)
+        if (node?.type === 'directory' && !node.loaded) {
+          void loadDirectory(dir, false)
+        }
+      }
+    },
+    { flush: 'post' }
+  )
+
   /** 切项目时清空视图：旧项目的节点、展开项和标签不能带进新项目 */
   function reset() {
+    inflightDirs.clear()
+    loadingPaths.value = new Set()
     nodes.value = []
     expanded.value = []
     tabs.value = []
@@ -227,7 +347,11 @@ function createAgentWorkspaceState() {
 
     busy.value = true
     try {
-      const text = await readTextFile(await getFileSystem(), path)
+      const raw = await readTextFile(await getFileSystem(), path)
+      const text =
+        raw.length > MAX_EDITOR_FILE_CHARS
+          ? `${raw.slice(0, MAX_EDITOR_FILE_CHARS)}\n\n/* [文件超过 2 MB，已截断以保护内存，原始长度 ${raw.length.toLocaleString()} 字符] */`
+          : raw
       tabs.value = [...tabs.value, { path, content: text, saved: text, pinned: false }]
       activePath.value = path
       clearError()
@@ -296,7 +420,7 @@ function createAgentWorkspaceState() {
         await createFile(fs, path)
       }
       expanded.value = [...new Set([...expanded.value, parent])]
-      await reload()
+      await loadDirectory(parent, true)
       if (kind === 'file') await openFile(path)
       clearError()
     } catch (error) {
@@ -342,7 +466,9 @@ function createAgentWorkspaceState() {
       }
 
       expanded.value = [...new Set([...expanded.value, parent])]
-      await reload()
+      const sourceParent = parentPath(move.source.path)
+      await loadDirectory(sourceParent, true)
+      if (parent !== sourceParent) await loadDirectory(parent, true)
       clearError()
     } catch (error) {
       fail(error)
@@ -423,7 +549,7 @@ function createAgentWorkspaceState() {
 
       await renameEntry(fs, path, destination)
       rewriteOpenPaths(path, destination)
-      await reload()
+      await loadDirectory(parent, true)
       clearError()
       return destination
     } catch (error) {
@@ -454,7 +580,7 @@ function createAgentWorkspaceState() {
 
       await copyEntry(fs, source.path, destination)
       expanded.value = [...new Set([...expanded.value, targetDir])]
-      await reload()
+      await loadDirectory(targetDir, true)
       clearError()
       return destination
     } catch (error) {
@@ -476,7 +602,7 @@ function createAgentWorkspaceState() {
       ) {
         clipboard.value = null
       }
-      await reload()
+      await loadDirectory(parentPath(path), true)
       clearError()
       return true
     } catch (error) {
@@ -492,11 +618,11 @@ function createAgentWorkspaceState() {
    * 这里再写一次只会覆盖掉用户刚敲的内容。
    */
   async function applyExternalChange(change: AgentFileChange) {
-    await reload()
-
+    const parent = parentPath(change.path)
     if (change.before === '' && change.after !== '') {
-      expanded.value = [...new Set([...expanded.value, ...ancestorsOf(change.path)])]
+      await ensureAncestorsLoaded(change.path)
     }
+    await loadDirectory(parent, true)
 
     // 标签可能没打开也可能不是当前标签，按路径找而不是只看 activePath
     const tab = tabs.value.find((item) => item.path === change.path)
@@ -517,21 +643,24 @@ function createAgentWorkspaceState() {
 
   /** 展开文件全部祖先目录、高亮文件树节点并在编辑器中打开（供顶部搜索框与面包屑跳转使用） */
   async function revealAndOpenFile(path: string) {
-    expanded.value = [...new Set([...expanded.value, ...ancestorsOf(path)])]
+    await ensureAncestorsLoaded(path)
     selectedPath.value = path
     await openFile(path)
   }
 
   /** 在文件树中展开并定位某个目录节点（供顶部面包屑点击目录段使用） */
-  function revealDirectory(dirPath: string) {
+  async function revealDirectory(dirPath: string) {
     const normalized = dirPath.startsWith('/') ? dirPath : `/${dirPath}`
-    expanded.value = [...new Set([...expanded.value, ...ancestorsOf(normalized), normalized])]
+    await ensureAncestorsLoaded(normalized)
+    await loadDirectory(normalized, false)
+    expanded.value = [...new Set([...expanded.value, normalized])]
     selectedPath.value = normalized
   }
 
   return {
     nodes,
     expanded,
+    loadingPaths,
     tabs,
     activePath,
     selectedPath,

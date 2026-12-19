@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type {
-  ChatAttachmentDto,
-  ComposerToolbarSlotContext,
-  MafAgentMode,
-  PluginPromptContribution,
-} from '@kiriyama-agent/remote-sdk'
+import type { ChatAttachmentDto } from '@kiriyama-agent/remote-sdk'
 import { PluginSlot } from '@kiriyama-agent/remote-sdk/ui'
+import type { MafAgentMode } from '../../contracts/maf'
+import type { ComposerToolbarSlotContext, PluginPromptContribution } from '../../contracts/slots'
 import { ArkPopover, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { AtSign, Blocks, FileText, ListChecks, SendHorizontal, Sparkles, Square, X } from 'lucide-vue-next'
+import { AtSign, Blocks, FileText, GraduationCap, ListChecks, SendHorizontal, Sparkles, Square, X } from 'lucide-vue-next'
 import { matchMentions, useFileMentions, type MentionFile } from '../../composables/useFileMentions'
 import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import type { AgentPrompt } from '../../services/agentTurn'
@@ -435,6 +432,21 @@ onMounted(autoGrow)
               >
                 <ListChecks class="size-2.5" />
                 <span>Plan</span>
+              </button>
+              <button
+                type="button"
+                :disabled="props.disabled"
+                class="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium transition-colors disabled:opacity-45"
+                :class="
+                  mode === 'study'
+                    ? 'bg-card text-primary shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                title="Study 模式：脚手架式苏格拉底教学，先建知识依赖图并确认学习路线，再逐单元视觉化讲解与主动回忆检验"
+                @click="mode = 'study'"
+              >
+                <GraduationCap class="size-2.5" />
+                <span>Study</span>
               </button>
             </div>
 

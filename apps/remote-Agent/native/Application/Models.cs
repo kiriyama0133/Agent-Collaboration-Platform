@@ -215,6 +215,18 @@ public sealed record ChatStreamEvent
     [JsonPropertyName("planDecision")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PlanDecisionDto? PlanDecision { get; init; }
+
+    [JsonPropertyName("studyPlan")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StudyPlanProposalDto? StudyPlan { get; init; }
+
+    [JsonPropertyName("studyPlanDecision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StudyPlanDecisionDto? StudyPlanDecision { get; init; }
+
+    [JsonPropertyName("studyState")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StudyStateDto? StudyState { get; init; }
 }
 
 public static class ChatStreamEvents
@@ -265,6 +277,9 @@ public static class ChatStreamEvents
     public static ChatStreamEvent ConversationsChanged() => new() { Event = "conversations_changed" };
     public static ChatStreamEvent PlanApprovalRequested(PlanProposalDto plan) => new() { Event = "plan_approval_requested", Plan = plan };
     public static ChatStreamEvent PlanApprovalResolved(PlanDecisionDto decision) => new() { Event = "plan_approval_resolved", PlanDecision = decision };
+    public static ChatStreamEvent StudyPlanRequested(StudyPlanProposalDto plan) => new() { Event = "study_plan_requested", StudyPlan = plan };
+    public static ChatStreamEvent StudyPlanResolved(StudyPlanDecisionDto decision) => new() { Event = "study_plan_resolved", StudyPlanDecision = decision };
+    public static ChatStreamEvent StudyStateUpdated(StudyStateDto state) => new() { Event = "study_state_updated", StudyState = state };
 }
 
 public static class SessionContent
