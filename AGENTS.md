@@ -46,17 +46,25 @@
   - **[CN]** 所有 AI 会话统一通过 `@kiriyama-agent/remote-sdk` 的 `createMafClient(bridge)` 驱动：`Chat.start` 创建流，`Chat.next` 逐条拉取 `ChatStreamEvent` 直至 `null`，`Chat.cancel` 取消回合。禁止为本地对话回加 SignalR、WebSocket 或 HTTP 服务。
 
 ### 3.3 Microsoft Agent Framework Turn Pipeline / MAF 回合与工作流架构
-- **Modular Turn Responsibilities / 职责拆分（严禁巨型 Runner 文件）**:
-  - **[EN]** In `Maf.Agent` and `Maf.Design`, turn execution is cleanly split across four focused files instead of one monolithic runner:
-    1. `AgentTurnRunner.cs` / `DesignTurnRunner.cs`: Top-level orchestration only — resolves active model/settings, merges server tools + Native MCP tools (`IMcpToolProvider`) + client tools (`IClientToolBroker`), trims context (`AgentContextWindow`), runs `ChatClientAgent` or Plan workflow, and persists the completed turn.
-    2. `AgentTurnPipeline.cs` / `DesignTurnPipeline.cs`: Thread-safe `TurnState` (`Lock` / `Interlocked` / `ConcurrentDictionary`), `MessageFactory` (multimodal `DataContent` assembly), and `StreamingMiddleware` (injects synthetic tool/MCP screenshots, enforces optional user `InputTokenBudget`, streams `thought_start`/`thought_delta` and token `usage`).
-    3. `AgentToolAdapters.cs` / `DesignToolAdapters.cs`: Wraps `IClientTool` and server/MCP `AIFunction` into `AITool` instances supporting **parallel execution** (`AllowConcurrentInvocation = true`, `AllowMultipleToolCalls = true`), consecutive-failure circuit breaking (`MaxIdleRounds = 3`), and automatic extraction of MCP `CallToolResult` image blocks (`take_screenshot`) into `ToolImagesByCallId`.
-    4. `AgentPlanWorkflow.cs` / `DesignPlanWorkflow.cs`: Microsoft Agent Framework `WorkflowBuilder` graph (`PlannerExecutor` -> `RequestPort<PlanProposalDto, PlanDecisionDto>` -> `PlanExecutor`). The Planner phase physically strips all write/mutating/shell tools (`IsReadOnlyToolName`), outputs a structured plan + options, suspends at `RequestPort` (`plan_approval_requested`) for Human-in-the-Loop approval (including custom user instructions `CustomInput`), and unlocks full tools only after user approval.
-  - **[CN]** `Maf.Agent` 与 `Maf.Design` 的回合执行严格拆分为四个高内聚文件（严禁堆砌成单文件巨石）：
-    1. `*TurnRunner.cs`：顶层编排（读取当前保存的模型配置、合并服务端工具 + Native MCP 工具 + 前端代理工具、裁剪上下文、驱动 `ChatClientAgent` 或 Plan 工作流、事务落库）。
-    2. `*TurnPipeline.cs`：并发安全的回合状态容器（支持多工具并行回传）、多模态消息工厂（`DataContent` 解码）、流式拦截中间件（工具截图补丁注入、可选上下文 Token 预算校验、思维链与用量事件推送）。
-    3. `*ToolAdapters.cs`：开启并行工具调用（`AllowConcurrentInvocation = true`、`AllowMultipleToolCalls = true`）、连续失败熔断，并自动识别客户端工具截图与 MCP `CallToolResult` 图像块（如 WebMCP `take_screenshot`），转为多模态 `DataContent` 直传视觉上下文而非拼接 Base64 文本。
-    4. `*PlanWorkflow.cs`：基于 MAF `WorkflowBuilder` + `RequestPort` 的 Plan 模式——规划节点物理剥离写文件/终端命令等副作用工具，生成结构化步骤与方案选项后在 `RequestPort` 挂起等待前端确认（支持用户附加自定义补充要求 `CustomInput`），批准后才进入全量工具执行节点。
+- **Modular Turn Responsibilities / 单一职责拆分（严禁巨型 Runner 与管道混杂）**:
+  - **[EN]** Across `Maf.Agent`, `Maf.Design`, and `Maf.Chat`, turn execution is cleanly split into small, review-friendly single-responsibility files:
+    1. `*TurnRunner.cs`: Thin top-level lifecycle orchestrator only (~100 lines) — initializes turn context, emits `TurnStarted`/`TurnFinished`, dispatches to direct streaming or Plan workflow, and delegates persistence.
+    2. `*TurnState.cs`: Pure thread-safe state container (zero I/O, zero event emission) — encapsulates `_answer` (`AppendAnswer`/`GetAnswer`), steps, usage, tool screenshots (`RecordToolImage`/`TryGetToolImage`), **per-iteration batch tool failure tracking** (`RecordToolOutcome(iteration, batchSize, failed, maxRounds)` without side effects), explicit `TryTripCircuitBreaker()`, and `ResetForNextPhase()` (which also clears planner screenshots).
+    3. `*MessageFactory.cs`: Stateless message & multimodal `DataContent` builder.
+    4. `*ChatMiddlewares.cs` / `ChatMiddlewares.cs`: Two single-responsibility `DelegatingChatClient` layers registered in `ChatClientBuilder` outer-to-inner (`FunctionInvocation` -> `ContextPreparation` -> `StreamTelemetry` -> `rawClient`):
+       - `ContextPreparationMiddleware`: short-circuits on `AbortedWithError`, trims text history **first**, injects at most the newest `2` deduplicated tool screenshots within remaining token budget, and trips `context_budget_exceeded` before hitting upstream (`0` upstream calls/retries).
+       - `StreamTelemetryMiddleware`: pure streaming observer for `TextReasoningContent` (`thought_start`/`thought_delta`) and `UsageContent`.
+    5. `*ToolAdapters.cs`: Parallel tool adapters (`AllowConcurrentInvocation = true`), explicit circuit breaker tripping on consecutive all-failed rounds, and MCP `CallToolResult` image block extraction into multimodal `DataContent`.
+    6. `*AgentFactory.cs` & `*TurnPersister.cs`: Dedicated agent/pipeline assembly (+ WebMCP instructions in `AgentAgentFactory`) and SQLite persistence + tail event emission.
+    7. `AgentPlanWorkflow.cs` / `DesignPlanWorkflow.cs`: MAF `WorkflowBuilder` + `RequestPort<PlanProposalDto, PlanDecisionDto>` Human-in-the-Loop workflow with physical read-only tool isolation in the Planner node.
+  - **[CN]** `Maf.Agent`、`Maf.Design` 与 `Maf.Chat` 的回合执行统一按单一职责拆分为小型可审查文件（严禁巨型 Runner 与状态/中间件副作用混杂）：
+    1. `*TurnRunner.cs`（~100 行）：仅负责顶层生命周期编排（初始化、发送起止事件、分派直跑或 Plan 工作流、委托落库）。
+    2. `*TurnState.cs`：纯线程安全状态容器（零 I/O、零事件写入），收口 `AppendAnswer`/`GetAnswer`、按模型轮次 `Iteration` 聚合的并发批次失败评估 `RecordToolOutcome`（纯评估不改熔断标志）、显式 `TryTripCircuitBreaker()` 及跨阶段清理 `ResetForNextPhase()`。
+    3. `*MessageFactory.cs`：无状态消息与多模态 `DataContent` 组装器。
+    4. `*ChatMiddlewares.cs` / `ChatMiddlewares.cs`：按 `ChatClientBuilder` 外→内顺序拆成两层独立中间件：`ContextPreparationMiddleware`（已熔断短路、先裁剪纯文本再有界/去重注入最新 2 张工具截图、超预算零上游调用直接短路）与 `StreamTelemetryMiddleware`（纯粹观测思维链与 Token 用量）。
+    5. `*ToolAdapters.cs`：支持并发工具调用，仅当连续多轮整批工具全败时由调用方显式触发熔断，并自动提取 MCP `CallToolResult` 图像块直传视觉上下文。
+    6. `*AgentFactory.cs` 与 `*TurnPersister.cs`：独立负责 `ChatClientAgent` 管道装配（含 WebMCP 提示词）与 SQLite 事务落库通知。
+    7. `*PlanWorkflow.cs`：基于 MAF `WorkflowBuilder` + `RequestPort` 的 Plan 审批工作流（规划期物理屏蔽副作用工具，支持自定义补充指令 `CustomInput`）。
 - **No Hardcoded Context Cap or Model Guessing / 无硬编码上下文上限与无保底模型猜测**:
   - **[EN]** Context token budgets default to **unlimited (`null` / `0`)**, deferring to the upstream model's native window unless the user explicitly enables a token cap in Settings. Saving model settings (`Settings.configureAi`) immediately updates the active runtime configuration and triggers session refresh; never guess multimodal capability by model name strings or degrade user/tool images into placeholder text.
   - **[CN]** 上下文 Token 上限默认关闭（不设死 `24000` 等硬编码限制），交由模型原生窗口决定，仅在用户于「运行约束」中主动开启时生效。模型配置保存即刻生效，严禁靠模型名字字符串猜测是否支持多模态，也严禁在代码里将图片悄悄降级为“不支持多模态”的占位文本。

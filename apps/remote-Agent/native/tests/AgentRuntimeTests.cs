@@ -642,4 +642,342 @@ public sealed class AgentRuntimeTests
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
     }
+
+    [Fact]
+    public async Task AgentTurnRunner_ConcurrentBatchOfThreeFailedTools_CountsAsSingleRoundAndRecovers()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-batch-fail-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-batch", "deepseek-chat", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-batch", "并发失败不误熔断测试", null);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:batch", "proj-batch", [Decl("read_a"), Decl("read_b"), Decl("read_c")]);
+
+            var provider = new ConcurrentBatchFailureRecoveryProvider();
+            var runner = new AgentTurnRunner(
+                provider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "并行试探三个文件", 40, null);
+            var events = new List<ChatStreamEvent>();
+
+            await foreach (var evt in runner.RunAsync(prepared, "wc:batch", 6))
+            {
+                events.Add(evt);
+                if (evt.Event == "tool_call" && evt.ToolCallId is { } callId)
+                {
+                    var isRecoveryCall = callId == "call-recover";
+                    _ = Task.Run(async () =>
+                    {
+                        while (!broker.TryComplete(
+                            "wc:batch",
+                            callId,
+                            isRecoveryCall ? "recovered-content" : "ENOENT: not found",
+                            failed: !isRecoveryCall))
+                        {
+                            await Task.Delay(5);
+                        }
+                    });
+                }
+            }
+
+            // 第一轮 3 个并发工具全部失败只计 1 轮失败，不触发 tool_stuck，允许第 2 轮成功恢复
+            Assert.DoesNotContain(events, e => e.Event == "error" && e.Code == "tool_stuck");
+            Assert.Equal(3, provider.ModelCalls);
+            Assert.Equal("并发失败后已成功自纠恢复", string.Concat(events.Where(e => e.Event == "message_delta").Select(e => e.Content)));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task AgentTurnRunner_ContextBudgetExceeded_ShortCircuitsWithoutCallingUpstreamModel()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-budget-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-budget", "deepseek-chat", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-budget", "预算熔断测试", null);
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+
+            var spyProvider = new CountingUpstreamProvider();
+            var runner = new AgentTurnRunner(
+                spyProvider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, new string('超', 200), 40, null);
+            var events = new List<ChatStreamEvent>();
+            await foreach (var evt in runner.RunAsync(prepared, "wc:budget", 5, requestedMaxContextTokens: 50))
+            {
+                events.Add(evt);
+            }
+
+            // 超出预算时必须立即短路：上游模型调用次数严格为 0，仅发一次 context_budget_exceeded，不发 turn_finished
+            Assert.Equal(0, spyProvider.UpstreamCalls);
+            Assert.Single(events, e => e.Event == "error" && e.Code == "context_budget_exceeded");
+            Assert.DoesNotContain(events, e => e.Event == "turn_finished");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task AgentTurnRunner_BoundsRetainedToolScreenshotsToLatestTwoAcrossRounds()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-shots-cap-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-shots", "deepseek-flash", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-shots", "截图上限测试", null);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:shots", "proj-shots", [Decl("capture_app_view")]);
+
+            var multiShotProvider = new MultiRoundScreenshotProvider();
+            var runner = new AgentTurnRunner(
+                multiShotProvider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "连续截三次图后总结", 40, null);
+            var reply = new StringBuilder();
+            await foreach (var evt in runner.RunAsync(prepared, "wc:shots", 6))
+            {
+                if (evt.Event == "tool_call" && evt.ToolCallId is { } callId)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        var shot = new ChatAttachment($"{callId}.png", "image/png", SamplePngDataUrl, 68);
+                        while (!broker.TryComplete("wc:shots", callId, $"shot {callId}", false, [shot]))
+                        {
+                            await Task.Delay(5);
+                        }
+                    });
+                }
+                else if (evt.Event == "message_delta")
+                {
+                    reply.Append(evt.Content);
+                }
+            }
+
+            // 连续 3 轮工具截图后，第 4 次发往上游模型时最多保留最新 2 张合成截图，防止历史截图无限堆积
+            Assert.Equal(2, multiShotProvider.FinalSyntheticImageCount);
+            Assert.Equal("已完成有界截图检查", reply.ToString());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task AgentTurnRunner_ThreeConsecutiveAllFailedRounds_TripsCircuitBreakerOnceAndStops()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-agent-stuck-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SqliteSessionStore();
+            store.Initialize(tempDir);
+
+            var aiSettings = new AiSettings(store);
+            aiSettings.Update("https://api.deepseek.com/v1", "sk-stuck", "deepseek-chat", null);
+            var sessions = new SessionService(store, aiSettings);
+            var created = await sessions.CreateAsync("proj-stuck", "连续三轮全败熔断测试", null);
+
+            var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
+            broker.Register("wc:stuck", "proj-stuck", [Decl("read_missing")]);
+
+            var provider = new AlwaysFailingRoundsProvider();
+            var runner = new AgentTurnRunner(
+                provider,
+                aiSettings,
+                store,
+                [],
+                broker,
+                NullLogger<AgentTurnRunner>.Instance);
+
+            var prepared = await sessions.PrepareTurnAsync(created.Id, "反复读不存在的文件", 40, null);
+            var events = new List<ChatStreamEvent>();
+
+            await foreach (var evt in runner.RunAsync(prepared, "wc:stuck", 10))
+            {
+                events.Add(evt);
+                if (evt.Event == "tool_call" && evt.ToolCallId is { } callId)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        while (!broker.TryComplete("wc:stuck", callId, "ENOENT", failed: true))
+                        {
+                            await Task.Delay(5);
+                        }
+                    });
+                }
+            }
+
+            Assert.Equal(3, provider.ModelCalls);
+            Assert.Single(events, e => e.Event == "error" && e.Code == "tool_stuck");
+            Assert.DoesNotContain(events, e => e.Event == "turn_finished");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class AlwaysFailingRoundsProvider : IAiClientProvider, IChatClient
+    {
+        public int ModelCalls { get; private set; }
+
+        public IChatClient CreateClient(AiConfig config) => this;
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId) => new("deepseek", false, null, null);
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            ModelCalls++;
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, [
+                new FunctionCallContent($"fail-r{ModelCalls}-a", "read_missing"),
+                new FunctionCallContent($"fail-r{ModelCalls}-b", "read_missing")
+            ]);
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class ConcurrentBatchFailureRecoveryProvider : IAiClientProvider, IChatClient
+    {
+        public int ModelCalls { get; private set; }
+
+        public IChatClient CreateClient(AiConfig config) => this;
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId) => new("deepseek", false, null, null);
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            ModelCalls++;
+            await Task.Yield();
+            if (ModelCalls == 1)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [
+                    new FunctionCallContent("call-f1", "read_a"),
+                    new FunctionCallContent("call-f2", "read_b"),
+                    new FunctionCallContent("call-f3", "read_c")
+                ]);
+                yield break;
+            }
+
+            if (ModelCalls == 2)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [
+                    new FunctionCallContent("call-recover", "read_a")
+                ]);
+                yield break;
+            }
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "并发失败后已成功自纠恢复");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class CountingUpstreamProvider : IAiClientProvider, IChatClient
+    {
+        public int UpstreamCalls { get; private set; }
+
+        public IChatClient CreateClient(AiConfig config) => this;
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId) => new("deepseek", false, null, null);
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            UpstreamCalls++;
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "should not be reached");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class MultiRoundScreenshotProvider : IAiClientProvider, IChatClient
+    {
+        private int _round;
+        public int FinalSyntheticImageCount { get; private set; }
+
+        public IChatClient CreateClient(AiConfig config) => this;
+        public ProviderAdapter ResolveAdapter(string? endpoint, string? modelId) => new("deepseek", true, null, null);
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var list = messages.ToList();
+            _round++;
+            await Task.Yield();
+            if (_round <= 3)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [
+                    new FunctionCallContent($"shot-call-{_round}", "capture_app_view")
+                ]);
+                yield break;
+            }
+
+            FinalSyntheticImageCount = list.Count(m =>
+                m.AdditionalProperties?.ContainsKey(AgentContextWindow.SyntheticImageFlag) == true);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "已完成有界截图检查");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
 }

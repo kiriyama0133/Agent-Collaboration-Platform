@@ -85,7 +85,7 @@ internal static class AgentPlanWorkflow
                 var cancelNote = string.IsNullOrWhiteSpace(decision.CustomInput)
                     ? "已根据你的决定取消本次计划执行，未对工作区进行任何修改。"
                     : $"已取消本次计划执行（备注：{decision.CustomInput.Trim()}），未对工作区进行任何修改。";
-                state.Answer.Append(cancelNote);
+                state.AppendAnswer(cancelNote);
                 await writer.WriteAsync(ChatStreamEvents.MessageDelta(cancelNote), ct);
                 return cancelNote;
             }
@@ -97,8 +97,8 @@ internal static class AgentPlanWorkflow
                 new(ChatRole.User, approvalContext)
             };
 
-            state.ResetRoundCountersForNextPhase();
-            var webGuidance = AgentTurnRunner.BuildWorkspaceInstructions(allTools);
+            state.ResetForNextPhase();
+            var webGuidance = AgentAgentFactory.BuildWorkspaceInstructions(allTools);
             var executorInstructions = string.IsNullOrEmpty(webGuidance)
                 ? ExecutorSystemInstructions
                 : $"{ExecutorSystemInstructions}\n\n{webGuidance}";
@@ -108,12 +108,12 @@ internal static class AgentPlanWorkflow
             {
                 if (!string.IsNullOrEmpty(update.Text))
                 {
-                    state.Answer.Append(update.Text);
+                    state.AppendAnswer(update.Text);
                     await writer.WriteAsync(ChatStreamEvents.MessageDelta(update.Text), ct);
                 }
             }
 
-            return state.Answer.ToString();
+            return state.GetAnswer();
         };
 
         var plannerNode = planPhase.BindAsExecutor("PlannerExecutor");

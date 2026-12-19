@@ -14,10 +14,14 @@ public interface IAiClientProvider
 }
 
 /// <summary>
-/// 基于 Microsoft Agent Framework (<see cref="ChatClientAgent"/>) 的 OpenPencil 画布回合执行器（顶层编排层）：
-/// - 工具适配见 <see cref="DesignToolAdapters"/>（支持并行画布工具调用 <c>AllowConcurrentInvocation = true</c>）；
-/// - Plan 工作流见 <see cref="DesignPlanWorkflow"/>；
-/// - 流式管道与状态见 <see cref="DesignTurnPipeline"/>（<see cref="DesignTurnState"/> / <see cref="DesignStreamingMiddleware"/>）。
+/// OpenPencil 画布回合顶层编排器（仅负责生命周期协调，其余职责已按单一职责拆出）：
+/// - 状态容器：<see cref="DesignTurnState"/>
+/// - 消息组装：<see cref="DesignMessageFactory"/>
+/// - 中间件管道：<see cref="DesignContextPreparationMiddleware"/> / <see cref="DesignStreamTelemetryMiddleware"/>
+/// - 工具适配与并行熔断：<see cref="DesignToolAdapters"/>
+/// - Agent 装配：<see cref="DesignAgentFactory"/>
+/// - Plan 审批工作流：<see cref="DesignPlanWorkflow"/>
+/// - 落库与收尾通知：<see cref="DesignTurnPersister"/>
 /// </summary>
 public sealed class DesignTurnRunner(
     IAiClientProvider clientProvider,
@@ -29,6 +33,9 @@ public sealed class DesignTurnRunner(
 {
     public const int DefaultMaxRounds = 50;
     public const int MaxRoundsCeiling = 100;
+
+    private readonly DesignAgentFactory _agentFactory = new(clientToolBroker, mcpTools, logger);
+    private readonly DesignTurnPersister _persister = new(store, logger);
 
     public async IAsyncEnumerable<ChatStreamEvent> RunAsync(
         PreparedDesignTurn turn,
@@ -76,84 +83,35 @@ public sealed class DesignTurnRunner(
     {
         try
         {
-            var maxRounds = requestedMaxRounds is > 0
-                ? Math.Min(requestedMaxRounds.Value, MaxRoundsCeiling)
-                : DefaultMaxRounds;
+            var (rawClient, model, state) = InitializeTurn(requestedMaxRounds, requestedMaxContextTokens);
+            var (canvasTools, mcpFunctions) = await _agentFactory.ResolveToolsAsync(connectionId, turn.CanvasId, cancellationToken);
+            var trimmed = DesignContextWindow.Trim(DesignMessageFactory.BuildMessages(turn.Messages), state.InputTokenBudget);
 
-            var config = aiSettings.Current;
-            var rawClient = clientProvider.CreateClient(config);
-            var model = config.ModelId;
-            var adapter = clientProvider.ResolveAdapter(config.Endpoint, model);
-            var effectiveBudget = requestedMaxContextTokens is > 0
-                ? requestedMaxContextTokens
-                : adapter.InputTokenBudget is > 0
-                    ? adapter.InputTokenBudget
-                    : null;
-            var state = new DesignTurnState(adapter, effectiveBudget, maxRounds);
-
-            var activeTools = clientToolBroker.Resolve(connectionId, turn.CanvasId).ToList();
-            var mcpFunctions = mcpTools is not null
-                ? await mcpTools.ResolveToolsAsync(cancellationToken)
-                : [];
-            var trimmed = DesignContextWindow.Trim(DesignMessageFactory.BuildMessages(turn.Messages), effectiveBudget);
             await writer.WriteAsync(
-                ChatStreamEvents.TurnStarted(model, trimmed.EstimatedTokens, effectiveBudget, trimmed.DroppedMessages),
+                ChatStreamEvents.TurnStarted(model, trimmed.EstimatedTokens, state.InputTokenBudget, trimmed.DroppedMessages),
                 cancellationToken);
 
             ChatClientAgent BuildAgent(string name, string? instructions, IReadOnlyList<IClientTool> tools, int rounds)
-                => CreateChatClientAgent(name, instructions, rawClient, tools, mcpFunctions, rounds, state, writer);
+                => _agentFactory.CreateAgent(name, instructions, rawClient, tools, mcpFunctions, rounds, state, writer);
 
             var stopwatch = Stopwatch.StartNew();
-
             if (isPlanMode)
             {
                 await DesignPlanWorkflow.ExecuteAsync(
-                    BuildAgent,
-                    trimmed.Messages,
-                    activeTools,
-                    state,
-                    registerPlanWaiter,
-                    writer,
-                    cancellationToken);
+                    BuildAgent, trimmed.Messages, canvasTools, state, registerPlanWaiter, writer, cancellationToken);
             }
             else
             {
-                var agent = BuildAgent("MafDesignAgent", instructions: null, activeTools, maxRounds);
-                await foreach (var update in agent.RunStreamingAsync(trimmed.Messages, cancellationToken: cancellationToken))
-                {
-                    if (!string.IsNullOrEmpty(update.Text))
-                    {
-                        state.Answer.Append(update.Text);
-                        await writer.WriteAsync(ChatStreamEvents.MessageDelta(update.Text), cancellationToken);
-                    }
-                }
+                await StreamDirectTurnAsync(BuildAgent, trimmed.Messages, canvasTools, state, writer, cancellationToken);
             }
-
             stopwatch.Stop();
+
             if (!state.AbortedWithError)
             {
                 await writer.WriteAsync(ChatStreamEvents.TurnFinished(stopwatch.ElapsedMilliseconds), cancellationToken);
             }
 
-            var question = turn.Messages.LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase));
-            var persistError = await TryPersistAsync(new DesignTurnPersistRecord(
-                turn.ConversationId,
-                turn.CanvasId,
-                model,
-                question?.Text ?? string.Empty,
-                state.Answer.ToString(),
-                state.SnapshotSteps(),
-                state.GetTotalUsageOrNull(),
-                question?.Attachments), cancellationToken);
-
-            if (persistError is not null)
-            {
-                await writer.WriteAsync(ChatStreamEvents.Error("database_error", persistError), cancellationToken);
-            }
-            else
-            {
-                await writer.WriteAsync(ChatStreamEvents.ConversationsChanged(), cancellationToken);
-            }
+            await _persister.PersistAndNotifyAsync(turn, model, state, writer, cancellationToken);
         }
         finally
         {
@@ -161,53 +119,42 @@ public sealed class DesignTurnRunner(
         }
     }
 
-    private ChatClientAgent CreateChatClientAgent(
-        string agentName,
-        string? instructions,
-        IChatClient rawClient,
-        IReadOnlyList<IClientTool> tools,
-        IReadOnlyList<AIFunction> mcpFunctions,
-        int maxRounds,
-        DesignTurnState state,
-        ChannelWriter<ChatStreamEvent> writer)
+    private (IChatClient RawClient, string Model, DesignTurnState State) InitializeTurn(
+        int? requestedMaxRounds,
+        int? requestedMaxContextTokens)
     {
-        var wrappedTools = DesignToolAdapters.WrapAll(tools, mcpFunctions, state, writer, logger);
-        var streamMiddleware = new DesignStreamingMiddleware(rawClient, state, writer);
-        var pipelineClient = new ChatClientBuilder(streamMiddleware)
-            .UseFunctionInvocation(loggerFactory: null, configure: fic =>
-            {
-                fic.MaximumIterationsPerRequest = maxRounds;
-                fic.AllowConcurrentInvocation = true;
-            })
-            .Build();
+        var maxRounds = requestedMaxRounds is > 0
+            ? Math.Min(requestedMaxRounds.Value, MaxRoundsCeiling)
+            : DefaultMaxRounds;
 
-        return new ChatClientAgent(
-            pipelineClient,
-            new ChatClientAgentOptions
-            {
-                Name = agentName,
-                UseProvidedChatClientAsIs = true,
-                ChatOptions = new ChatOptions
-                {
-                    Instructions = instructions,
-                    MaxOutputTokens = state.Adapter.MaxOutputTokens,
-                    AllowMultipleToolCalls = true,
-                    Tools = wrappedTools.Count > 0 ? wrappedTools : null
-                }
-            });
+        var config = aiSettings.Current;
+        var rawClient = clientProvider.CreateClient(config);
+        var adapter = clientProvider.ResolveAdapter(config.Endpoint, config.ModelId);
+        var effectiveBudget = requestedMaxContextTokens is > 0
+            ? requestedMaxContextTokens
+            : adapter.InputTokenBudget is > 0
+                ? adapter.InputTokenBudget
+                : null;
+
+        return (rawClient, config.ModelId, new DesignTurnState(adapter, effectiveBudget, maxRounds));
     }
 
-    private async Task<string?> TryPersistAsync(DesignTurnPersistRecord record, CancellationToken cancellationToken)
+    private static async Task StreamDirectTurnAsync(
+        Func<string, string?, IReadOnlyList<IClientTool>, int, ChatClientAgent> buildAgent,
+        List<ChatMessage> messages,
+        IReadOnlyList<IClientTool> canvasTools,
+        DesignTurnState state,
+        ChannelWriter<ChatStreamEvent> writer,
+        CancellationToken cancellationToken)
     {
-        try
+        var agent = buildAgent("MafDesignAgent", null, canvasTools, state.MaxRounds);
+        await foreach (var update in agent.RunStreamingAsync(messages, cancellationToken: cancellationToken))
         {
-            await store.PersistTurnAsync(record, cancellationToken);
-            return null;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to persist design turn for {ConversationId}", record.ConversationId);
-            return "回复已生成，但写入本地数据库失败";
+            if (!string.IsNullOrEmpty(update.Text))
+            {
+                state.AppendAnswer(update.Text);
+                await writer.WriteAsync(ChatStreamEvents.MessageDelta(update.Text), cancellationToken);
+            }
         }
     }
 }

@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Maf.Design.Domain;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -38,11 +40,16 @@ internal static class DesignToolAdapters
         ChannelWriter<ChatStreamEvent> writer,
         CancellationToken cancellationToken)
     {
-        if (state.RecordToolOutcomeAndCheckStuck(failed, MaxIdleRounds))
+        var iteration = ctx?.Iteration ?? state.CurrentRound;
+        var batchSize = ctx?.FunctionCount ?? 1;
+        var evaluation = state.RecordToolOutcome(iteration, batchSize, failed, MaxIdleRounds);
+        if (!evaluation.ShouldTripCircuitBreaker) return;
+
+        if (ctx is not null) ctx.Terminate = true;
+        if (state.TryTripCircuitBreaker())
         {
-            if (ctx is not null) ctx.Terminate = true;
             await writer.WriteAsync(
-                ChatStreamEvents.Error("tool_stuck", $"连续 {MaxIdleRounds} 次画布工具调用失败，本轮已中止"),
+                ChatStreamEvents.Error("tool_stuck", $"连续 {MaxIdleRounds} 轮画布工具调用全部失败，本轮已中止"),
                 cancellationToken);
         }
     }
@@ -79,7 +86,7 @@ internal static class DesignToolAdapters
 
                 if (outcome.Attachments is { Count: > 0 })
                 {
-                    state.ToolImagesByCallId[callId] = DesignMessageFactory.BuildSyntheticToolImageMessage(Name, outcome.Attachments);
+                    state.RecordToolImage(callId, DesignMessageFactory.BuildSyntheticToolImageMessage(Name, outcome.Attachments));
                 }
 
                 await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, outcome.Failed), cancellationToken);
@@ -125,17 +132,16 @@ internal static class DesignToolAdapters
             try
             {
                 var raw = await base.InvokeCoreAsync(arguments, cancellationToken);
-                var text = raw switch
+                var (text, isError, images) = ExtractServerToolOutput(raw);
+                if (images.Count > 0)
                 {
-                    null => string.Empty,
-                    string str => str,
-                    JsonElement { ValueKind: JsonValueKind.String } jsonStr => jsonStr.GetString() ?? string.Empty,
-                    _ => JsonSerializer.Serialize(raw, WireOptions)
-                };
+                    state.RecordToolImage(callId, DesignMessageFactory.BuildSyntheticDataImagesMessage(Name, images));
+                }
+
                 var clipped = Clip(text);
-                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, false), cancellationToken);
-                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, false));
-                await CheckToolHealthAsync(false, ctx, state, writer, cancellationToken);
+                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, isError), cancellationToken);
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, isError));
+                await CheckToolHealthAsync(isError, ctx, state, writer, cancellationToken);
                 return clipped;
             }
             catch (OperationCanceledException)
@@ -151,6 +157,133 @@ internal static class DesignToolAdapters
                 await CheckToolHealthAsync(true, ctx, state, writer, cancellationToken);
                 return clipped;
             }
+        }
+    }
+
+    internal static (string Text, bool IsError, List<DataContent> Images) ExtractServerToolOutput(object? raw)
+    {
+        var images = new List<DataContent>();
+        switch (raw)
+        {
+            case null:
+                return (string.Empty, false, images);
+            case string str:
+                return (str, false, images);
+            case DataContent data when IsSupportedImageMime(data.MediaType):
+                images.Add(data);
+                return ($"[image: {data.MediaType}, {data.Data.Length} bytes]", false, images);
+            case AIContent singleContent:
+                return ExtractFromAiContents([singleContent], images);
+            case IEnumerable<AIContent> contentList:
+                return ExtractFromAiContents(contentList, images);
+            case JsonElement json:
+                return ExtractFromJsonElement(json, images);
+            default:
+                var serialized = JsonSerializer.SerializeToElement(raw, WireOptions);
+                return ExtractFromJsonElement(serialized, images);
+        }
+    }
+
+    private static (string Text, bool IsError, List<DataContent> Images) ExtractFromAiContents(
+        IEnumerable<AIContent> contents,
+        List<DataContent> images)
+    {
+        var lines = new List<string>();
+        foreach (var item in contents)
+        {
+            if (item is TextContent text && !string.IsNullOrEmpty(text.Text))
+            {
+                lines.Add(text.Text);
+            }
+            else if (item is DataContent data && IsSupportedImageMime(data.MediaType) && images.Count < ChatAttachment.MaxPerMessage)
+            {
+                images.Add(data);
+                lines.Add($"[image: {data.MediaType}, {data.Data.Length} bytes]");
+            }
+            else
+            {
+                lines.Add(JsonSerializer.Serialize(item, WireOptions));
+            }
+        }
+
+        return (string.Join("\n", lines), false, images);
+    }
+
+    private static (string Text, bool IsError, List<DataContent> Images) ExtractFromJsonElement(
+        JsonElement json,
+        List<DataContent> images)
+    {
+        if (json.ValueKind == JsonValueKind.String)
+        {
+            return (json.GetString() ?? string.Empty, false, images);
+        }
+
+        if (json.ValueKind == JsonValueKind.Object
+            && json.TryGetProperty("content", out var contentArr)
+            && contentArr.ValueKind == JsonValueKind.Array)
+        {
+            var isError = json.TryGetProperty("isError", out var errProp) && errProp.ValueKind == JsonValueKind.True;
+            var sb = new StringBuilder();
+            foreach (var block in contentArr.EnumerateArray())
+            {
+                if (block.ValueKind != JsonValueKind.Object) continue;
+                var type = block.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String
+                    ? t.GetString()
+                    : null;
+
+                if (string.Equals(type, "text", StringComparison.OrdinalIgnoreCase)
+                    && block.TryGetProperty("text", out var txt)
+                    && txt.ValueKind == JsonValueKind.String)
+                {
+                    if (sb.Length > 0) sb.AppendLine();
+                    sb.Append(txt.GetString());
+                }
+                else if (string.Equals(type, "image", StringComparison.OrdinalIgnoreCase)
+                         && block.TryGetProperty("data", out var b64Prop)
+                         && b64Prop.ValueKind == JsonValueKind.String)
+                {
+                    var mime = block.TryGetProperty("mimeType", out var mProp) && mProp.ValueKind == JsonValueKind.String
+                        ? mProp.GetString() ?? "image/png"
+                        : "image/png";
+                    if (IsSupportedImageMime(mime)
+                        && images.Count < ChatAttachment.MaxPerMessage
+                        && TryDecodeBase64(b64Prop.GetString(), out var bytes))
+                    {
+                        images.Add(new DataContent(bytes, mime));
+                        if (sb.Length > 0) sb.AppendLine();
+                        sb.Append($"[image: {mime}, {bytes.Length} bytes]");
+                    }
+                }
+                else
+                {
+                    if (sb.Length > 0) sb.AppendLine();
+                    sb.Append(block.GetRawText());
+                }
+            }
+
+            return (sb.ToString(), isError, images);
+        }
+
+        return (json.GetRawText(), false, images);
+    }
+
+    private static bool IsSupportedImageMime(string? mediaType)
+        => !string.IsNullOrWhiteSpace(mediaType)
+           && mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+           && !mediaType.Contains("svg", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryDecodeBase64(string? raw, out byte[] bytes)
+    {
+        bytes = [];
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        try
+        {
+            bytes = Convert.FromBase64String(raw.Trim());
+            return bytes.Length > 0 && bytes.Length <= ChatAttachment.MaxBytes;
+        }
+        catch (FormatException)
+        {
+            return false;
         }
     }
 }

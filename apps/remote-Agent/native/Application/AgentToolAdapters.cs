@@ -48,11 +48,16 @@ internal static class AgentToolAdapters
         ChannelWriter<ChatStreamEvent> writer,
         CancellationToken cancellationToken)
     {
-        if (state.RecordToolOutcomeAndCheckStuck(failed, MaxIdleRounds))
+        var iteration = ctx?.Iteration ?? state.CurrentRound;
+        var batchSize = ctx?.FunctionCount ?? 1;
+        var evaluation = state.RecordToolOutcome(iteration, batchSize, failed, MaxIdleRounds);
+        if (!evaluation.ShouldTripCircuitBreaker) return;
+
+        if (ctx is not null) ctx.Terminate = true;
+        if (state.TryTripCircuitBreaker())
         {
-            if (ctx is not null) ctx.Terminate = true;
             await writer.WriteAsync(
-                ChatStreamEvents.Error("tool_stuck", $"连续 {MaxIdleRounds} 次工具调用失败，本轮已中止"),
+                ChatStreamEvents.Error("tool_stuck", $"连续 {MaxIdleRounds} 轮工具调用全部失败，本轮已中止"),
                 cancellationToken);
         }
     }
@@ -89,7 +94,7 @@ internal static class AgentToolAdapters
 
                 if (outcome.Attachments is { Count: > 0 })
                 {
-                    state.ToolImagesByCallId[callId] = AgentMessageFactory.BuildSyntheticToolImageMessage(Name, outcome.Attachments);
+                    state.RecordToolImage(callId, AgentMessageFactory.BuildSyntheticToolImageMessage(Name, outcome.Attachments));
                 }
 
                 await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, outcome.Failed), cancellationToken);
@@ -138,7 +143,7 @@ internal static class AgentToolAdapters
                 var (text, isError, images) = ExtractServerToolOutput(raw);
                 if (images.Count > 0)
                 {
-                    state.ToolImagesByCallId[callId] = AgentMessageFactory.BuildSyntheticDataImagesMessage(Name, images);
+                    state.RecordToolImage(callId, AgentMessageFactory.BuildSyntheticDataImagesMessage(Name, images));
                 }
 
                 var clipped = Clip(text);

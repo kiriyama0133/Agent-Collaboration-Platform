@@ -84,7 +84,7 @@ internal static class DesignPlanWorkflow
                 var cancelNote = string.IsNullOrWhiteSpace(decision.CustomInput)
                     ? "已根据你的选择取消本次设计计划，画布保持原状未做修改。"
                     : $"已取消本次设计计划（备注：{decision.CustomInput.Trim()}），画布保持原状未做修改。";
-                state.Answer.Append(cancelNote);
+                state.AppendAnswer(cancelNote);
                 await writer.WriteAsync(ChatStreamEvents.MessageDelta(cancelNote), ct);
                 return cancelNote;
             }
@@ -96,19 +96,19 @@ internal static class DesignPlanWorkflow
                 new(ChatRole.User, approvalContext)
             };
 
-            state.ResetRoundCountersForNextPhase();
+            state.ResetForNextPhase();
             var executorAgent = agentFactory("MafDesignExecutorAgent", ExecutorSystemInstructions, allTools, state.MaxRounds);
 
             await foreach (var update in executorAgent.RunStreamingAsync(execMessages, cancellationToken: ct))
             {
                 if (!string.IsNullOrEmpty(update.Text))
                 {
-                    state.Answer.Append(update.Text);
+                    state.AppendAnswer(update.Text);
                     await writer.WriteAsync(ChatStreamEvents.MessageDelta(update.Text), ct);
                 }
             }
 
-            return state.Answer.ToString();
+            return state.GetAnswer();
         };
 
         var plannerNode = planPhase.BindAsExecutor("DesignPlannerExecutor");
