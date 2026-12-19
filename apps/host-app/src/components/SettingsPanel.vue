@@ -3,9 +3,8 @@ import { computed, type Component } from 'vue'
 import { ArkDialog, Tabs, type TabItem } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import type { RemoteHostContext } from '@kiriyama-agent/remote-sdk'
-import { Puzzle, SlidersHorizontal, Wrench, X } from 'lucide-vue-next'
+import { Puzzle, SlidersHorizontal, X } from 'lucide-vue-next'
 import PreferencesSection from './settings/PreferencesSection.vue'
-import AdvancedSection from './settings/AdvancedSection.vue'
 import RemoteBoundary from './RemoteBoundary.vue'
 import RemoteHostProvider from './RemoteHostProvider.vue'
 
@@ -32,10 +31,9 @@ const { t } = useI18n()
 
 const activeTab = defineModel<string>('tab', { default: 'preferences' })
 
-/** 基座仅保留偏好与高级设置；模型、搜索、服务地址等业务配置由各微应用动态注册 */
+/** 基座仅保留偏好设置；模型、搜索、运行约束等业务配置由各微应用动态注册 */
 const tabItems = computed<TabItem[]>(() => [
   { value: 'preferences', label: t('settings.tabs.preferences'), icon: SlidersHorizontal },
-  { value: 'advanced', label: t('settings.tabs.advanced'), icon: Wrench },
   ...props.extensions.map((ext) => ({
     value: ext.tabId,
     label: ext.label,
@@ -72,9 +70,6 @@ const tabItems = computed<TabItem[]>(() => [
         >
           <template #preferences>
             <PreferencesSection />
-          </template>
-          <template #advanced>
-            <AdvancedSection />
           </template>
           <template v-for="ext in props.extensions" :key="ext.tabId" #[ext.tabId]>
             <RemoteHostProvider :context="ext.hostContext">

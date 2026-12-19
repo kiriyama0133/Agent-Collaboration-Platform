@@ -4,7 +4,6 @@ export type {
   AgentTool,
   AgentToolDefinition,
   AgentToolOutcome,
-  BuiltinMicroAppId,
   StaticToolProviderOptions,
   ToolAppId,
   ToolAppScope,
@@ -14,7 +13,6 @@ export type {
 } from './contract'
 export {
   ALL_MICRO_APPS,
-  MICRO_APP_IDS,
   createStaticToolProvider,
   detectCurrentToolPlatform,
   isToolAllowed,

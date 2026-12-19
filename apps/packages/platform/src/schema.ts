@@ -29,7 +29,6 @@ export const SETTINGS_SCHEMAS = {
     apiKey: z.string().optional().default(''),
     encryptedApiKey: z.string().optional(),
   }),
-  server: z.object({ serverUrl: z.string() }),
 } satisfies Record<SettingsGroup, z.ZodType>
 
 export function parseSettingsGroup<K extends SettingsGroup>(group: K, raw: unknown): AppSettings[K] | undefined {

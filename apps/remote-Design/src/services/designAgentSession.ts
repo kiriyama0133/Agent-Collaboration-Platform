@@ -19,7 +19,6 @@ import type {
   DesignPlanProposalDto as MafPlanProposalDto,
 } from '../contracts/maf'
 import {
-  MICRO_APP_IDS,
   syncInstalledPluginsToRegistry,
   toOutcome,
   toolRegistry,
@@ -28,6 +27,7 @@ import {
 import { formatMentionsContextBlock, type MentionedLayerRef } from './designMentions'
 import { getMafClient } from './mafRuntime'
 
+const DESIGN_APP_ID = 'remote-design'
 const OPENPENCIL_PLUGIN_ID = 'com.kiriyama.openpencil-studio'
 const OPENPENCIL_SKILL_NAME = 'openpencil-design'
 const STYLE_SESSION_KEY = Symbol.for('@agent/openpencil/style-session')
@@ -45,7 +45,7 @@ toolRegistry.onChange(() => {
   void client
     .registerClientTools(
       designAgentIdOf(activeCanvasIdForSync),
-      toolRegistry.getDefinitions(MICRO_APP_IDS.design)
+      toolRegistry.getDefinitions(DESIGN_APP_ID)
     )
     .catch(() => undefined)
 })
@@ -103,7 +103,7 @@ export function designAgentIdOf(canvasId: string): string {
 
 async function syncCanvasTools(canvasId: string): Promise<void> {
   activeCanvasIdForSync = canvasId
-  if (toolRegistry.getDefinitions(MICRO_APP_IDS.design).length === 0) {
+  if (toolRegistry.getDefinitions(DESIGN_APP_ID).length === 0) {
     await syncInstalledPluginsToRegistry()
   }
   const client = getMafClient()
@@ -111,7 +111,7 @@ async function syncCanvasTools(canvasId: string): Promise<void> {
 
   await client.registerClientTools(
     designAgentIdOf(canvasId),
-    toolRegistry.getDefinitions(MICRO_APP_IDS.design)
+    toolRegistry.getDefinitions(DESIGN_APP_ID)
   )
 }
 
@@ -234,7 +234,7 @@ async function executeToolCall(
   const name = event.toolName ?? ''
   const args = (event.args ?? {}) as Record<string, unknown>
 
-  const tool = toolRegistry.get(name, MICRO_APP_IDS.design)
+  const tool = toolRegistry.get(name, DESIGN_APP_ID)
   // C# 原生内置工具与 Native MCP 工具在原生层执行并自行推送 tool_result，前端仅登记步骤
   if (!tool) {
     handlers.toolStart(callId, name, args)

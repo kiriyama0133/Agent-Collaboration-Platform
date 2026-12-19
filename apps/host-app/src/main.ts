@@ -6,7 +6,6 @@ import { ensurePluginUiRuntime } from '@kiriyama-agent/remote-sdk/ui'
 import { bindHostPluginExecutor, syncInstalledPluginsToRegistry } from '@agent/tools'
 import './style.css'
 import App from './App.vue'
-import { useAppSettings } from './composables/useAppSettings'
 import { initPreferences } from './composables/usePreferences'
 
 // 必须在任何动态联邦微应用加载前一次性认领宿主特权桥，切断微应用直接访问全局特权通道的可能
@@ -17,7 +16,6 @@ if (hostPrivileged) {
 
 initPreferences()
 ensurePluginUiRuntime()
-void useAppSettings().load()
 void syncInstalledPluginsToRegistry()
 
 const app = createApp(App)

@@ -2,13 +2,12 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { app } from 'electron'
-import { AGENT_MODULE_ID, CHAT_MODULE_ID, DESIGN_MODULE_ID } from '@agent/platform'
 
 /** 开发态工作区回退路径：当微应用通过 Vite dev server 运行而尚未打包安装时加载本地编译产物 */
 const DEV_FALLBACK_DLLS: Record<string, string> = {
-  [CHAT_MODULE_ID]: '../remote-Chat/native/dist/Maf.Chat.dll',
-  [AGENT_MODULE_ID]: '../remote-Agent/native/dist/Maf.Agent.dll',
-  [DESIGN_MODULE_ID]: '../remote-Design/native/dist/Maf.Design.dll',
+  'remote-chat': '../remote-Chat/native/dist/Maf.Chat.dll',
+  'remote-agent': '../remote-Agent/native/dist/Maf.Agent.dll',
+  'remote-design': '../remote-Design/native/dist/Maf.Design.dll',
 }
 
 /** 仅允许渲染进程调用的业务命名空间，Host.* 生命周期方法仅供主进程调用 */

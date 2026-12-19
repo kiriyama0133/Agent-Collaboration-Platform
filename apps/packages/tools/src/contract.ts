@@ -1,22 +1,9 @@
 /**
- * 平台内置微前端应用 ID 常量。
- * 未来新增微前端（如 workflow / knowledge / 自定义扩展）可直接使用任意字符串 ID。
- *
  * 工具或 Provider 通过 `appIds` 声明允许注入的目标微前端集合：
  * - `undefined` / 空数组 / 包含 `'*'`：全局工具（所有微前端可用，如用户安装的通用第三方插件）
- * - 指定应用列表（如 `[MICRO_APP_IDS.agent]`）：仅注入到指定微前端，避免跨应用泄漏
+ * - 指定应用列表（如 `['remote-agent']`）：仅注入到指定微前端，避免跨应用泄漏
  */
-export const MICRO_APP_IDS = {
-  chat: 'remote-chat',
-  agent: 'remote-agent',
-  design: 'remote-design',
-  tools: 'remote-tools',
-  workflow: 'remote-workflow',
-  knowledge: 'remote-knowledge',
-} as const
-
-export type BuiltinMicroAppId = (typeof MICRO_APP_IDS)[keyof typeof MICRO_APP_IDS]
-export type ToolAppId = BuiltinMicroAppId | (string & {})
+export type ToolAppId = string
 export const ALL_MICRO_APPS = '*' as const
 export type ToolAppScope = ToolAppId | typeof ALL_MICRO_APPS
 export type ToolPlatform = 'desktop' | 'browser'

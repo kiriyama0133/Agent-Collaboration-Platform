@@ -9,7 +9,6 @@ import {
 } from '@agent/platform'
 import type { ConversationDto, ConversationMessageDto } from '@kiriyama-agent/remote-sdk'
 import {
-  MICRO_APP_IDS,
   registerSdkPlugin,
   syncInstalledPluginsToRegistry,
   toolRegistry,
@@ -19,6 +18,7 @@ import { useAgentTerminalStore } from '../stores/agentTerminalStore'
 import { getMafClient, onMafRuntimeBound } from './mafRuntime'
 import { createShellPlugin, type TerminalRecorder } from './shellTools'
 
+const AGENT_APP_ID = 'remote-agent'
 const TITLE_MAX = 30
 const SHELL_PROVIDER_ID = 'com.kiriyama.desktop-shell'
 const SESSION_STATE_KEY = Symbol.for('@agent/remote-agent/session-state')
@@ -113,7 +113,7 @@ export async function resolveAgentLimits(): Promise<AgentLimits> {
 }
 
 export function getTool(name: string): AgentTool | undefined {
-  return toolRegistry.get(name, MICRO_APP_IDS.agent)
+  return toolRegistry.get(name, AGENT_APP_ID)
 }
 
 export function setProject(id: string | undefined): void {
@@ -132,10 +132,10 @@ export async function syncTools(): Promise<void> {
   if (!client.bridge.isAvailable) return
 
   await refreshSettings()
-  if (toolRegistry.getDefinitions(MICRO_APP_IDS.agent).length <= 2) {
+  if (toolRegistry.getDefinitions(AGENT_APP_ID).length <= 2) {
     await syncInstalledPluginsToRegistry()
   }
-  await client.registerClientTools(activeId, toolRegistry.getDefinitions(MICRO_APP_IDS.agent))
+  await client.registerClientTools(activeId, toolRegistry.getDefinitions(AGENT_APP_ID))
 }
 
 export async function listConversations(): Promise<ConversationDto[]> {

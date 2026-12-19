@@ -248,11 +248,6 @@ export const NATIVE_CHANNELS = {
   invoke: 'agent:native:invoke',
 } as const
 
-export const CHAT_MODULE_ID = 'remote-chat'
-export const AGENT_MODULE_ID = 'remote-agent'
-export const DESIGN_MODULE_ID = 'remote-design'
-export const MAF_MODULE_ID = CHAT_MODULE_ID
-
 /**
  * 渲染进程可用的 maf 通道。
  *

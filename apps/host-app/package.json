@@ -12,7 +12,6 @@
     "lint": "oxlint -c ../../.oxlintrc.json --deny-warnings src"
   },
   "dependencies": {
-    "@agent/api-client": "workspace:*",
     "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
     "@agent/locales": "workspace:*",
