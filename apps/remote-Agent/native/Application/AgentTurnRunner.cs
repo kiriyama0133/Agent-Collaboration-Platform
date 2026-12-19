@@ -85,7 +85,7 @@ public sealed class AgentTurnRunner(
         try
         {
             var (rawClient, model, state) = InitializeTurn(requestedMaxRounds, requestedMaxContextTokens);
-            var activeTools = await _agentFactory.ResolveToolsAsync(connectionId, turn.ProjectId, cancellationToken);
+            var capabilities = await _agentFactory.ResolveCapabilitiesAsync(connectionId, turn.ProjectId, cancellationToken);
             var trimmed = AgentContextWindow.Trim(AgentMessageFactory.BuildMessages(turn.Messages), state.InputTokenBudget);
 
             await writer.WriteAsync(
@@ -99,11 +99,11 @@ public sealed class AgentTurnRunner(
             if (isPlanMode)
             {
                 await AgentPlanWorkflow.ExecuteAsync(
-                    BuildAgent, trimmed.Messages, activeTools, state, registerPlanWaiter, writer, cancellationToken);
+                    BuildAgent, trimmed.Messages, capabilities.Tools, state, registerPlanWaiter, writer, cancellationToken, capabilities.McpServerInstructions);
             }
             else
             {
-                await StreamDirectTurnAsync(BuildAgent, trimmed.Messages, activeTools, state, writer, cancellationToken);
+                await StreamDirectTurnAsync(BuildAgent, trimmed.Messages, capabilities, state, writer, cancellationToken);
             }
             stopwatch.Stop();
 
@@ -143,13 +143,12 @@ public sealed class AgentTurnRunner(
     private static async Task StreamDirectTurnAsync(
         Func<string, string?, IReadOnlyList<IAgentTool>, int, ChatClientAgent> buildAgent,
         List<ChatMessage> messages,
-        IReadOnlyList<IAgentTool> activeTools,
+        ResolvedAgentCapabilities capabilities,
         AgentTurnState state,
         ChannelWriter<ChatStreamEvent> writer,
         CancellationToken cancellationToken)
     {
-        var instructions = AgentAgentFactory.BuildWorkspaceInstructions(activeTools);
-        var agent = buildAgent("MafWorkspaceAgent", instructions, activeTools, state.MaxRounds);
+        var agent = buildAgent("MafWorkspaceAgent", capabilities.McpServerInstructions, capabilities.Tools, state.MaxRounds);
         await foreach (var update in agent.RunStreamingAsync(messages, cancellationToken: cancellationToken))
         {
             if (!string.IsNullOrEmpty(update.Text))

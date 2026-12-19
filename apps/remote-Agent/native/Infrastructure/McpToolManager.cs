@@ -34,9 +34,12 @@ namespace Maf.Agent.Application
         IReadOnlyList<string> ToolNames,
         string? LastError);
 
+    public sealed record McpServerGuidance(string ServerName, string Instructions);
+
     public interface IMcpToolProvider
     {
         Task<IReadOnlyList<AIFunction>> ResolveToolsAsync(CancellationToken cancellationToken = default);
+        IReadOnlyList<McpServerGuidance> GetActiveServerInstructions() => [];
     }
 }
 
@@ -206,6 +209,29 @@ namespace Maf.Agent.Infrastructure
                 }
 
                 return result;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        public IReadOnlyList<McpServerGuidance> GetActiveServerInstructions()
+        {
+            _gate.Wait();
+            try
+            {
+                var list = new List<McpServerGuidance>();
+                foreach (var config in _configs)
+                {
+                    if (!config.Enabled) continue;
+                    if (_sessions.TryGetValue(config.Id, out var session)
+                        && !string.IsNullOrWhiteSpace(session.Client.ServerInstructions))
+                    {
+                        list.Add(new McpServerGuidance(config.Name, session.Client.ServerInstructions!));
+                    }
+                }
+                return list;
             }
             finally
             {

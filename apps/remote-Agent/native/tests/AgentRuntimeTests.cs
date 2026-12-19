@@ -561,7 +561,8 @@ public sealed class AgentRuntimeTests
                 events.Add(evt);
             }
 
-            Assert.Contains("list_webmcp_tools", inspectProvider.ReceivedInstructions);
+            Assert.Contains("[MCP: StubMCP]", inspectProvider.ReceivedInstructions);
+            Assert.Contains("Prefer structured server tools", inspectProvider.ReceivedInstructions);
             Assert.Contains(events, e => e.Event == "tool_call" && e.ToolName == "list_webmcp_tools");
             Assert.Contains(events, e => e.Event == "tool_result" && e.ToolName == "take_screenshot" && e.Result!.Contains("[image: image/png"));
             Assert.True(inspectProvider.SawMcpScreenshotBytes);
@@ -577,6 +578,9 @@ public sealed class AgentRuntimeTests
     {
         private const string OnePxPngBase64 =
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+        public IReadOnlyList<McpServerGuidance> GetActiveServerInstructions()
+            => [new McpServerGuidance("StubMCP", "Prefer structured server tools declared via MCP handshake.")];
 
         public Task<IReadOnlyList<AIFunction>> ResolveToolsAsync(CancellationToken cancellationToken = default)
         {

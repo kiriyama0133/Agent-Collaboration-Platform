@@ -46,7 +46,8 @@ internal static class AgentPlanWorkflow
         AgentTurnState state,
         Func<string, TaskCompletionSource<PlanDecisionDto>>? registerPlanWaiter,
         ChannelWriter<ChatStreamEvent> writer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? mcpServerInstructions = null)
     {
         var readOnlyTools = allTools.Where(t => IsReadOnlyToolName(t.Definition.Name)).ToList();
         PlanProposalDto? currentProposal = null;
@@ -98,10 +99,9 @@ internal static class AgentPlanWorkflow
             };
 
             state.ResetForNextPhase();
-            var webGuidance = AgentAgentFactory.BuildWorkspaceInstructions(allTools);
-            var executorInstructions = string.IsNullOrEmpty(webGuidance)
+            var executorInstructions = string.IsNullOrWhiteSpace(mcpServerInstructions)
                 ? ExecutorSystemInstructions
-                : $"{ExecutorSystemInstructions}\n\n{webGuidance}";
+                : $"{ExecutorSystemInstructions}\n\n{mcpServerInstructions}";
             var executorAgent = agentFactory("MafExecutorAgent", executorInstructions, allTools, state.MaxRounds);
 
             await foreach (var update in executorAgent.RunStreamingAsync(execMessages, cancellationToken: ct))

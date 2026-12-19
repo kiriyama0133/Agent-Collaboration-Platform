@@ -60,7 +60,7 @@ internal sealed class AgentTurnState(
 
     public void AddStep(ChatTraceStep step)
     {
-        lock (_stepsGate) _steps.Add(step);
+        lock (_stepsGate) _steps.Add(step); // lock (_stepGate) { _step.Add(step)}
     }
 
     public IReadOnlyList<ChatTraceStep> SnapshotSteps()

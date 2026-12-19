@@ -55,7 +55,7 @@
        - `ContextPreparationMiddleware`: short-circuits on `AbortedWithError`, trims text history **first**, injects at most the newest `2` deduplicated tool screenshots within remaining token budget, and trips `context_budget_exceeded` before hitting upstream (`0` upstream calls/retries).
        - `StreamTelemetryMiddleware`: pure streaming observer for `TextReasoningContent` (`thought_start`/`thought_delta`) and `UsageContent`.
     5. `*ToolAdapters.cs`: Parallel tool adapters (`AllowConcurrentInvocation = true`), explicit circuit breaker tripping on consecutive all-failed rounds, and MCP `CallToolResult` image block extraction into multimodal `DataContent`.
-    6. `*AgentFactory.cs` & `*TurnPersister.cs`: Dedicated agent/pipeline assembly (+ WebMCP instructions in `AgentAgentFactory`) and SQLite persistence + tail event emission.
+    6. `*AgentFactory.cs` & `*TurnPersister.cs`: Dedicated agent/pipeline assembly (forwarding protocol-native MCP `ServerInstructions` without hardcoding any specific MCP server) and SQLite persistence + tail event emission.
     7. `AgentPlanWorkflow.cs` / `DesignPlanWorkflow.cs`: MAF `WorkflowBuilder` + `RequestPort<PlanProposalDto, PlanDecisionDto>` Human-in-the-Loop workflow with physical read-only tool isolation in the Planner node.
   - **[CN]** `Maf.Agent`、`Maf.Design` 与 `Maf.Chat` 的回合执行统一按单一职责拆分为小型可审查文件（严禁巨型 Runner 与状态/中间件副作用混杂）：
     1. `*TurnRunner.cs`（~100 行）：仅负责顶层生命周期编排（初始化、发送起止事件、分派直跑或 Plan 工作流、委托落库）。
@@ -63,7 +63,7 @@
     3. `*MessageFactory.cs`：无状态消息与多模态 `DataContent` 组装器。
     4. `*ChatMiddlewares.cs` / `ChatMiddlewares.cs`：按 `ChatClientBuilder` 外→内顺序拆成两层独立中间件：`ContextPreparationMiddleware`（已熔断短路、先裁剪纯文本再有界/去重注入最新 2 张工具截图、超预算零上游调用直接短路）与 `StreamTelemetryMiddleware`（纯粹观测思维链与 Token 用量）。
     5. `*ToolAdapters.cs`：支持并发工具调用，仅当连续多轮整批工具全败时由调用方显式触发熔断，并自动提取 MCP `CallToolResult` 图像块直传视觉上下文。
-    6. `*AgentFactory.cs` 与 `*TurnPersister.cs`：独立负责 `ChatClientAgent` 管道装配（含 WebMCP 提示词）与 SQLite 事务落库通知。
+    6. `*AgentFactory.cs` 与 `*TurnPersister.cs`：独立负责 `ChatClientAgent` 管道装配（仅透传 MCP 协议原生 `ServerInstructions`，不硬编码任何特定 MCP 提示词）与 SQLite 事务落库通知。
     7. `*PlanWorkflow.cs`：基于 MAF `WorkflowBuilder` + `RequestPort` 的 Plan 审批工作流（规划期物理屏蔽副作用工具，支持自定义补充指令 `CustomInput`）。
 - **No Hardcoded Context Cap or Model Guessing / 无硬编码上下文上限与无保底模型猜测**:
   - **[EN]** Context token budgets default to **unlimited (`null` / `0`)**, deferring to the upstream model's native window unless the user explicitly enables a token cap in Settings. Saving model settings (`Settings.configureAi`) immediately updates the active runtime configuration and triggers session refresh; never guess multimodal capability by model name strings or degrade user/tool images into placeholder text.
