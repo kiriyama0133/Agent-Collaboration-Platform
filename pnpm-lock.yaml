@@ -93,9 +93,6 @@ importers:
 
   apps/host-app:
     dependencies:
-      '@agent/api-client':
-        specifier: workspace:*
-        version: link:../packages/api-client
       '@agent/app-state':
         specifier: workspace:*
         version: link:../packages/app-state
@@ -201,6 +198,18 @@ importers:
       '@vueuse/core':
         specifier: ^15.1.0
         version: 15.1.0(vue@3.5.46(typescript@5.7.3))
+      '@zag-js/anatomy':
+        specifier: ^1.49.5
+        version: 1.49.5
+      '@zag-js/core':
+        specifier: ^1.49.4
+        version: 1.49.4
+      '@zag-js/types':
+        specifier: ^1.49.5
+        version: 1.49.5
+      '@zag-js/vue':
+        specifier: ^1.49.4
+        version: 1.49.4(vue@3.5.46(typescript@5.7.3))
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -2759,6 +2768,9 @@ packages:
   '@zag-js/anatomy@1.49.0':
     resolution: {integrity: sha512-rPx7ejfUsrwmLUSZAA+6YECD03CsL/S4iO/DU9Gy9Q9cY2aw9AQ/4dOjRrkWflfkr/PT++52dwHZQ9nRQUfyVw==}
 
+  '@zag-js/anatomy@1.49.5':
+    resolution: {integrity: sha512-Felga+VaSFbFgLaKNYB68p18ySAgjSW9EGD+r5EDWiUrmaEqnDsGKgG7Zsatg0y7l9p7RBO+wLl9NiE5J70pFA==}
+
   '@zag-js/angle-slider@1.49.0':
     resolution: {integrity: sha512-ScKYw2aLggMK+6xyz3SSfNePGucf4i3n8rW9AvR/DARznmrE92660kfbB487TizHLzGkwTmSfKxg0E3i7WFYog==}
 
@@ -2804,6 +2816,9 @@ packages:
   '@zag-js/core@1.49.0':
     resolution: {integrity: sha512-jMGGN9w8578d0q8axWVwHNqxMXXDrSAHOdyHBaxzioFThmCZtumUjqAN4sEeD/6mZgMQ/H2BFgQgHmAqtsPhHg==}
 
+  '@zag-js/core@1.49.4':
+    resolution: {integrity: sha512-qPWMZwdKvESGdvPS1iK5fJT23PVwrf1jV80dqW+PmIfkQR5mPfS8LLSwaH26G33HZoO8pVApKp/fBWp5XlMiDw==}
+
   '@zag-js/date-input@1.49.0':
     resolution: {integrity: sha512-58F3WAkF40PAaDkA5iAsVEDMdlb8B6WrHxFIQq/0aBTIc9WoxF3DMp/A19Bi+Izec4jjS5PFmpKZ4ayZLvJqHg==}
     peerDependencies:
@@ -2827,6 +2842,9 @@ packages:
 
   '@zag-js/dom-query@1.49.0':
     resolution: {integrity: sha512-2Rm9GfwAIzhjZnwfwls0mXiCZdxaRjExb1aYMMo7pmexCxFlE1bIthokpfG6ZtxlG0HKrYqob41pmGQL/S8nBQ==}
+
+  '@zag-js/dom-query@1.49.4':
+    resolution: {integrity: sha512-Yl5AATtMCzssgw2LYvUSxXHqZNOLp6qfTox0URQX/9RhVZkQ6rb2JQGmmUJBkzLCBIKB26lFzFC7idfSMQI38A==}
 
   '@zag-js/drawer@1.49.0':
     resolution: {integrity: sha512-tQd69THJ7tXiUQgoTIekiXtT5wigjwO2osbS9h+q03eR3YgJUEfHAhMcIDaPDy6AaaPyptj2Nu9man2HIkiUxQ==}
@@ -2948,6 +2966,9 @@ packages:
   '@zag-js/store@1.49.0':
     resolution: {integrity: sha512-tGMvebdVC/S/xL1dVN30cPYBeeWnlen+WIBc/DhZIOHmhdEUZFLDlhZff/c2CL/9k8BybLcyRtUPSZQSQPZbMA==}
 
+  '@zag-js/store@1.49.4':
+    resolution: {integrity: sha512-aghMPru3Ps6DeKgFb5RSdD3ecT2XNcvoUmu3AUbZeNhN4teCl58svb4jGRU9y0BymSCMBdIjf3TZFEYzyvb9MA==}
+
   '@zag-js/switch@1.49.0':
     resolution: {integrity: sha512-B6IocYNLsDxSsMdrm+hRxwvr0aYgLAxamXFJbVnqnW66gl93ZOKUipKNwsLL6uuD77etpF+R/WcNvF42U/Ev8A==}
 
@@ -2984,11 +3005,25 @@ packages:
   '@zag-js/types@1.49.0':
     resolution: {integrity: sha512-u8L8Y71dUbOpWiFJj2nIpt5AQqHERioOSK574nOX35YaLSVMwg77za2DmdNso0CHIAcCq91+4gGLlQRzz9TeLg==}
 
+  '@zag-js/types@1.49.4':
+    resolution: {integrity: sha512-bq9cDPEzzfr8IOdh3mt/j+3qZ6xgT8uW5v6vHvbvbqNJTw7+oROeI177E+wbXlaJ3Aq6q4dAuqo2P96Qn2E7GA==}
+
+  '@zag-js/types@1.49.5':
+    resolution: {integrity: sha512-YpF340wQWJACPO+PoXLLW2QRIPf3jAakFsD+axz2kAeBUO5YdrTVozm0fZhXuqAXyJwpBqLeTktHR797UQhy5A==}
+
   '@zag-js/utils@1.49.0':
     resolution: {integrity: sha512-3iW5RiJ1GdlYuMdrPy41BYIh7tOj/WNcYECeUd8HtAv+wy8d24v/zk65o3TAjcvXwhYseZszQ+nwVwFxWbcQQQ==}
 
+  '@zag-js/utils@1.49.4':
+    resolution: {integrity: sha512-GdBB2oVxmcMSBb6k+BSI6ua5xtg7IGII9z18aMUCL4M3CghrdXHmerntcB/MN4VmZHrwsBO2WVmWkRHd8mnXnQ==}
+
   '@zag-js/vue@1.49.0':
     resolution: {integrity: sha512-I1T0tEjhnm717yyR7oL30FdxfW0OSRkkwK6cjWgOONlXA4l3wEe7KsxxEQ+crWCSHWPlnXPcSSV8sdN0MyXmdA==}
+    peerDependencies:
+      vue: '>=3.0.0'
+
+  '@zag-js/vue@1.49.4':
+    resolution: {integrity: sha512-057RHqeBNPKKJzZUCIQ2o5BKe7YkdHlAp7ewWcLGSVHGkU3nR1mXW9LLPnK4cld+XQBsg46q4MphFM8axDDg8Q==}
     peerDependencies:
       vue: '>=3.0.0'
 
@@ -8049,6 +8084,8 @@ snapshots:
 
   '@zag-js/anatomy@1.49.0': {}
 
+  '@zag-js/anatomy@1.49.5': {}
+
   '@zag-js/angle-slider@1.49.0':
     dependencies:
       '@zag-js/anatomy': 1.49.0
@@ -8163,6 +8200,11 @@ snapshots:
       '@zag-js/dom-query': 1.49.0
       '@zag-js/utils': 1.49.0
 
+  '@zag-js/core@1.49.4':
+    dependencies:
+      '@zag-js/dom-query': 1.49.4
+      '@zag-js/utils': 1.49.4
+
   '@zag-js/date-input@1.49.0(@internationalized/date@3.12.4)':
     dependencies:
       '@internationalized/date': 3.12.4
@@ -8212,6 +8254,10 @@ snapshots:
   '@zag-js/dom-query@1.49.0':
     dependencies:
       '@zag-js/types': 1.49.0
+
+  '@zag-js/dom-query@1.49.4':
+    dependencies:
+      '@zag-js/types': 1.49.4
 
   '@zag-js/drawer@1.49.0':
     dependencies:
@@ -8501,6 +8547,10 @@ snapshots:
     dependencies:
       proxy-compare: 3.0.1
 
+  '@zag-js/store@1.49.4':
+    dependencies:
+      proxy-compare: 3.0.1
+
   '@zag-js/switch@1.49.0':
     dependencies:
       '@zag-js/anatomy': 1.49.0
@@ -8605,7 +8655,17 @@ snapshots:
     dependencies:
       csstype: 3.2.3
 
+  '@zag-js/types@1.49.4':
+    dependencies:
+      csstype: 3.2.4
+
+  '@zag-js/types@1.49.5':
+    dependencies:
+      csstype: 3.2.4
+
   '@zag-js/utils@1.49.0': {}
+
+  '@zag-js/utils@1.49.4': {}
 
   '@zag-js/vue@1.49.0(vue@3.5.46(typescript@5.7.3))':
     dependencies:
@@ -8613,6 +8673,14 @@ snapshots:
       '@zag-js/store': 1.49.0
       '@zag-js/types': 1.49.0
       '@zag-js/utils': 1.49.0
+      vue: 3.5.46(typescript@5.7.3)
+
+  '@zag-js/vue@1.49.4(vue@3.5.46(typescript@5.7.3))':
+    dependencies:
+      '@zag-js/core': 1.49.4
+      '@zag-js/store': 1.49.4
+      '@zag-js/types': 1.49.4
+      '@zag-js/utils': 1.49.4
       vue: 3.5.46(typescript@5.7.3)
 
   '@zumer/snapdom@3.9.0': {}
