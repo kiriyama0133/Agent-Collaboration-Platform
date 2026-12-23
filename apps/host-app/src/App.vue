@@ -46,6 +46,7 @@ import { useDynamicRemotes } from './composables/useDynamicRemotes'
 import { useShellSlotRegistry } from './composables/useShellSlotRegistry'
 import { hostConfig } from './config'
 import SettingsPanel, { type HostSettingsExtensionTab } from './components/SettingsPanel.vue'
+import DatabaseStatusIndicator from './components/DatabaseStatusIndicator.vue'
 import SidebarOutlet from './components/SidebarOutlet.vue'
 import RemoteBoundary from './components/RemoteBoundary.vue'
 import RemoteHostProvider from './components/RemoteHostProvider.vue'
@@ -794,11 +795,22 @@ const activeNavLabel = computed(
       </main>
     </div>
 
-    <!-- 底部固定高度状态栏（h-7 / 28px，显示当前微应用、已就绪微应用数量及微应用常驻组件） -->
+    <!-- 底部固定高度状态栏（h-7 / 28px，最左侧为数据库连接仪表，右侧展示当前微应用与常驻组件） -->
     <footer
       class="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-border bg-card px-3 text-[11px] text-muted-foreground select-none"
     >
       <div class="flex min-w-0 items-center gap-2.5 overflow-hidden">
+        <DatabaseStatusIndicator
+          @open-settings="
+            () => {
+              settingsTab = 'database'
+              settingsOpen = true
+            }
+          "
+        />
+
+        <span class="h-3 w-px shrink-0 bg-border" aria-hidden="true" />
+
         <span class="inline-flex shrink-0 items-baseline gap-1.5">
           <span class="truncate font-medium text-foreground/85">{{ activeNavLabel }}</span>
           <span v-if="activeDynamicApp" class="font-mono text-[10px] text-muted-foreground">

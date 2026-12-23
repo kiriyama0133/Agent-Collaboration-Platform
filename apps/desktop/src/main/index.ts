@@ -1,6 +1,7 @@
 import { app, BrowserWindow } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { openDatabase } from './db'
+import { createDatabaseHost, type DatabaseHost } from './database'
 import { createDesignStorage } from './design'
 import { createFileSystemBackend, createShellBackend } from './file-system'
 import { registerIpcHandlers, trackWindowState } from './ipc'
@@ -20,6 +21,7 @@ import {
 let mainWindow: BrowserWindow | null = null
 let storeHost: ReturnType<typeof createAppStoreHost> | null = null
 let pluginManager: PluginManager | null = null
+let databaseHost: DatabaseHost | null = null
 
 async function openMainWindow(): Promise<void> {
   mainWindow = await createMainWindow()
@@ -49,6 +51,10 @@ async function bootstrap(): Promise<void> {
   storeHost = store
 
   const native = createNativeModuleHost(userData, remoteApps.resolveNativeModule)
+  const database = createDatabaseHost(settings, (status) => {
+    mainWindow?.webContents.send('agent:database:status-changed', status)
+  })
+  databaseHost = database
 
   await ensureStaticServer({ resolveRemoteDir: remoteApps.resolveRemoteDir })
 
@@ -61,7 +67,8 @@ async function bootstrap(): Promise<void> {
     design,
     remoteApps,
     native,
-    store
+    store,
+    database
   )
 
   app.on('browser-window-created', (_, window) => {
@@ -90,6 +97,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  databaseHost?.dispose()
   pluginManager?.disposeAll()
   storeHost?.closeAll()
   void closeStaticServer()

@@ -8,6 +8,17 @@ import type { RemoteAppsPrivateBridge } from './remoteApps'
 import type { BoundStoreTransport } from './store'
 
 export {
+  clampDatabaseConfig,
+  DATABASE_DEFAULT_PORTS,
+  DATABASE_ENGINES,
+  DEFAULT_DATABASE_CONFIG,
+  type DatabaseBridge,
+  type DatabaseConfig,
+  type DatabaseConnectionState,
+  type DatabaseConnectionStatus,
+  type DatabaseEngine,
+} from './database'
+export {
   clampShellLimits,
   DEFAULT_SHELL_LIMITS,
   SHELL_LIMITS_BOUNDS,

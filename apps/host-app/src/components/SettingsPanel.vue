@@ -3,8 +3,9 @@ import { computed, type Component } from 'vue'
 import { ArkDialog, Tabs, type TabItem } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
 import type { RemoteHostContext } from '@kiriyama-agent/remote-sdk'
-import { Puzzle, SlidersHorizontal, X } from 'lucide-vue-next'
+import { Database, Puzzle, SlidersHorizontal, X } from 'lucide-vue-next'
 import PreferencesSection from './settings/PreferencesSection.vue'
+import DatabaseSection from './settings/DatabaseSection.vue'
 import RemoteBoundary from './RemoteBoundary.vue'
 import RemoteHostProvider from './RemoteHostProvider.vue'
 
@@ -31,9 +32,10 @@ const { t } = useI18n()
 
 const activeTab = defineModel<string>('tab', { default: 'preferences' })
 
-/** 基座仅保留偏好设置；模型、搜索、运行约束等业务配置由各微应用动态注册 */
+/** 基座保留偏好与外部数据库设置；模型、搜索、运行约束等业务配置由各微应用动态注册 */
 const tabItems = computed<TabItem[]>(() => [
   { value: 'preferences', label: t('settings.tabs.preferences'), icon: SlidersHorizontal },
+  { value: 'database', label: t('settings.tabs.database'), icon: Database },
   ...props.extensions.map((ext) => ({
     value: ext.tabId,
     label: ext.label,
@@ -70,6 +72,9 @@ const tabItems = computed<TabItem[]>(() => [
         >
           <template #preferences>
             <PreferencesSection />
+          </template>
+          <template #database>
+            <DatabaseSection />
           </template>
           <template v-for="ext in props.extensions" :key="ext.tabId" #[ext.tabId]>
             <RemoteHostProvider :context="ext.hostContext">

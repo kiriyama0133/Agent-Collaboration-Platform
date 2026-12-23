@@ -5,6 +5,9 @@ import {
   NATIVE_CHANNELS,
   STORE_CHANNELS,
   type AppSettings,
+  type DatabaseBridge,
+  type DatabaseConfig,
+  type DatabaseConnectionStatus,
   type DesignCanvasManifest,
   type DesignStorageBridge,
   type DesktopPlatform,
@@ -79,6 +82,21 @@ const remoteApps: RemoteAppsBridge = {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
 }
 
+const database: DatabaseBridge = {
+  getStatus: (): Promise<DatabaseConnectionStatus> => ipcRenderer.invoke('agent:database:status'),
+  test: (override?: Partial<DatabaseConfig>): Promise<DatabaseConnectionStatus> =>
+    ipcRenderer.invoke('agent:database:test', override),
+  reconnect: (): Promise<DatabaseConnectionStatus> =>
+    ipcRenderer.invoke('agent:database:reconnect'),
+  onStatusChange: (listener: (status: DatabaseConnectionStatus) => void) => {
+    const handler = (_event: IpcRendererEvent, status: DatabaseConnectionStatus) => listener(status)
+    ipcRenderer.on('agent:database:status-changed', handler)
+    return () => {
+      ipcRenderer.off('agent:database:status-changed', handler)
+    }
+  },
+}
+
 const agentBridge = {
   fs: (request: FsRequest) => ipcRenderer.invoke('agent:fs', request),
   shell,
@@ -86,6 +104,7 @@ const agentBridge = {
   plugins,
   remoteApps,
   design,
+  database,
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('agent:settings:get'),
     update: (patch: Partial<AppSettings>): Promise<AppSettings> =>
