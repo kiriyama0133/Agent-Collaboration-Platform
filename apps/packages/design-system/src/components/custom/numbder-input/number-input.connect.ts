@@ -33,8 +33,12 @@ export function connect<T extends PropTypes>(
     getRootProps() {
       return normalize.element({
         id: props.id,
+        // 这两个属性是arkui /zag.js体系里重要的标识约定，属于HTML的自定义数据属性
+        // 它们主要用于组件的身份识别；组件内部部件识别；CSS样式选择；自动化测试和DOM查询
         'data-scope': 'number-input',
+        // 这个是表示当前DOM元素属于哪个组件
         'data-part': 'root',
+        // 表示这个组件在内部承担什么角色
       })
     },
 
