@@ -18,10 +18,84 @@ internal static class ChatToolAdapters
 
     public static List<AITool> WrapAll(
         IEnumerable<AIFunction> functions,
+        IReadOnlyList<IClientChatTool> clientTools,
         ChatTurnState state,
         ChannelWriter<ChatStreamEvent> writer,
         ILogger logger)
-        => functions.Select(fn => (AITool)new TracingServerAIFunction(fn, state, writer, logger)).ToList();
+    {
+        var wrapped = functions
+            .Select(fn => (AITool)new TracingServerAIFunction(fn, state, writer, logger))
+            .ToList();
+        foreach (var clientTool in clientTools)
+        {
+            wrapped.Add(new InvocableClientAIFunction(clientTool, state, writer, logger));
+        }
+        return wrapped;
+    }
+
+    private sealed class InvocableClientAIFunction(
+        IClientChatTool clientTool,
+        ChatTurnState state,
+        ChannelWriter<ChatStreamEvent> writer,
+        ILogger logger) : AIFunction
+    {
+        public override string Name => clientTool.Name;
+        public override string Description => clientTool.Description;
+        public override JsonElement JsonSchema => clientTool.Parameters;
+
+        protected override async ValueTask<object?> InvokeCoreAsync(
+            AIFunctionArguments arguments,
+            CancellationToken cancellationToken)
+        {
+            var callId = FunctionInvokingChatClient.CurrentContext?.CallContent.CallId ?? Guid.NewGuid().ToString("N");
+            var argsJson = arguments.Count > 0
+                ? JsonSerializer.SerializeToElement(arguments, WireOptions)
+                : (JsonElement?)null;
+
+            await writer.WriteAsync(ChatStreamEvents.ToolCall(callId, Name, argsJson), cancellationToken);
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var dict = arguments.Count > 0
+                    ? arguments.ToDictionary(kv => kv.Key, kv => kv.Value)
+                    : (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>();
+
+                var outcome = await clientTool.ExecuteAsync(callId, dict, cancellationToken);
+                if (outcome.Attachments is { Count: > 0 })
+                {
+                    var images = new List<DataContent>();
+                    foreach (var att in outcome.Attachments)
+                    {
+                        if (att.TryDecode() is { Length: > 0 } bytes)
+                        {
+                            images.Add(new DataContent(bytes, att.MediaType));
+                        }
+                    }
+                    if (images.Count > 0)
+                    {
+                        state.RecordToolImage(callId, ChatMessageFactory.BuildSyntheticDataImagesMessage(Name, images));
+                    }
+                }
+
+                var clipped = Clip(outcome.Result);
+                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, outcome.Failed), cancellationToken);
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, outcome.Failed));
+                return clipped;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Client tool {ToolName} failed", Name);
+                var clipped = Clip(ex.Message);
+                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, true), cancellationToken);
+                state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, true));
+                return clipped;
+            }
+        }
+    }
 
     public static string Clip(string text)
         => text.Length <= MaxToolResultChars ? text : $"{text[..MaxToolResultChars]}\n…[truncated {text.Length - MaxToolResultChars} chars]";

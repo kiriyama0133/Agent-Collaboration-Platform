@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "module": "ESNext",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "preserve",
+    "strict": true,
+    "baseUrl": ".",
+    "paths": {
+      "vue": ["../../apps/packages/plugin-tool/node_modules/vue"],
+      "zod": ["../../apps/packages/plugin-tool/node_modules/zod"],
+      "@agent/design-system": ["../../apps/packages/design-system/src/index.ts"],
+      "@kiriyama-agent/plugin-tool": ["../../apps/packages/plugin-tool/src/index.ts"],
+      "@kiriyama-agent/plugin-tool/ui": ["../../apps/packages/plugin-tool/src/ui.ts"]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.vue",
+    "env.d.ts"
+  ]
+}

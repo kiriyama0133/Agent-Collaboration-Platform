@@ -157,9 +157,10 @@ internal static class RuntimeHost
             IServerTool[] tools = [new GetCurrentTimeTool(), new WebSearchTool(searchClient, searchSettings)];
 
             var conversations = new ConversationService(store, aiSettings);
+            var toolBroker = new ChatClientToolBroker();
             var runner = new ChatTurnRunner(clientProvider, aiSettings, store, tools, RingLog.CreateLogger<ChatTurnRunner>(), mcp);
 
-            _current = new RuntimeServices(store, aiSettings, searchSettings, mcp, conversations, runner);
+            _current = new RuntimeServices(store, aiSettings, searchSettings, mcp, conversations, runner, toolBroker);
             return _current;
         }
     }
@@ -201,4 +202,5 @@ internal sealed record RuntimeServices(
     SearchSettings SearchSettings,
     McpToolManager Mcp,
     ConversationService Conversations,
-    ChatTurnRunner Runner);
+    ChatTurnRunner Runner,
+    ChatClientToolBroker ToolBroker);

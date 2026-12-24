@@ -29,20 +29,6 @@ export const SETTINGS_SCHEMAS = {
     apiKey: z.string().optional().default(''),
     encryptedApiKey: z.string().optional(),
   }),
-  database: z.object({
-    enabled: z.boolean().optional().default(false),
-    engine: z.string().optional().default('postgresql'),
-    host: z.string().optional().default('127.0.0.1'),
-    port: z.number().int().optional().default(5432),
-    database: z.string().optional().default('postgres'),
-    username: z.string().optional().default('postgres'),
-    password: z.string().optional().default(''),
-    encryptedPassword: z.string().optional(),
-    ssl: z.boolean().optional().default(false),
-    pgvectorEnabled: z.boolean().optional().default(true),
-    heartbeatIntervalSeconds: z.number().int().optional().default(15),
-    maxConnections: z.number().int().optional().default(10),
-  }),
 } satisfies Record<SettingsGroup, z.ZodType>
 
 export function parseSettingsGroup<K extends SettingsGroup>(group: K, raw: unknown): AppSettings[K] | undefined {

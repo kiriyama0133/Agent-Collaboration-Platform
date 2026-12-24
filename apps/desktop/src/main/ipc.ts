@@ -6,13 +6,11 @@ import {
   NATIVE_CHANNELS,
   STORE_CHANNELS,
   type AppSettings,
-  type DatabaseConfig,
   type DesignCanvasManifest,
   type DesignStorageBridge,
   type ShellRequest,
   type StoreQueryRequest,
 } from '@agent/platform'
-import type { DatabaseHost } from './database'
 import type { NativeModuleHost } from './nativeModules'
 import type { PluginManager } from './plugins'
 import type { RemoteAppManager } from './remoteApps'
@@ -39,8 +37,7 @@ export function registerIpcHandlers(
   design: DesignStorageBridge,
   remoteApps: RemoteAppManager,
   native: NativeModuleHost,
-  store: AppStoreHost,
-  database: DatabaseHost
+  store: AppStoreHost
 ): void {
   ipcMain.handle('agent:fs', (_event, request: FsRequest) => handleFsRequest(backend, request))
   ipcMain.handle('agent:shell', (_event, request: ShellRequest) => handleShellRequest(shell, request))
@@ -49,13 +46,6 @@ export function registerIpcHandlers(
   // 主进程里那份缓存就是权威，这里读到的永远是夹好范围的值
   ipcMain.handle('agent:settings:get', () => settings.current())
   ipcMain.handle('agent:settings:update', (_event, patch: Partial<AppSettings>) => settings.update(patch))
-
-  // 外部数据库连接状态与连通性探测（支持 PostgreSQL + pgvector）
-  ipcMain.handle('agent:database:status', () => database.getStatus())
-  ipcMain.handle('agent:database:test', (_event, override?: Partial<DatabaseConfig>) =>
-    database.test(override)
-  )
-  ipcMain.handle('agent:database:reconnect', () => database.reconnect())
 
   // 自有工具插件安装 / 卸载 / 启停 / 配置持久化（SQLite + Drizzle ORM）
   ipcMain.handle('agent:plugins:list', () => plugins.list())

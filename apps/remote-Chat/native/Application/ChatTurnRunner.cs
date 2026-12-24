@@ -41,7 +41,8 @@ public sealed class ChatTurnRunner(
     public async IAsyncEnumerable<ChatStreamEvent> RunAsync(
         PreparedChatTurn turn,
         [EnumeratorCancellation] CancellationToken cancellationToken = default,
-        int? requestedMaxContextTokens = null)
+        int? requestedMaxContextTokens = null,
+        IReadOnlyList<IClientChatTool>? clientTools = null)
     {
         var channel = Channel.CreateUnbounded<ChatStreamEvent>(new UnboundedChannelOptions
         {
@@ -49,7 +50,7 @@ public sealed class ChatTurnRunner(
             SingleWriter = false
         });
 
-        var producer = ProduceAsync(turn, requestedMaxContextTokens, channel.Writer, cancellationToken);
+        var producer = ProduceAsync(turn, requestedMaxContextTokens, clientTools ?? [], channel.Writer, cancellationToken);
 
         await foreach (var evt in channel.Reader.ReadAllAsync(cancellationToken))
         {
@@ -62,6 +63,7 @@ public sealed class ChatTurnRunner(
     private async Task ProduceAsync(
         PreparedChatTurn turn,
         int? requestedMaxContextTokens,
+        IReadOnlyList<IClientChatTool> clientTools,
         ChannelWriter<ChatStreamEvent> writer,
         CancellationToken cancellationToken)
     {
@@ -74,7 +76,7 @@ public sealed class ChatTurnRunner(
                 ChatStreamEvents.TurnStarted(model, trimmed.EstimatedTokens, state.InputTokenBudget, trimmed.DroppedMessages),
                 cancellationToken);
 
-            var agent = await _agentFactory.CreateAgentAsync(rawClient, state, writer, cancellationToken);
+            var agent = await _agentFactory.CreateAgentAsync(rawClient, clientTools, state, writer, cancellationToken);
 
             var stopwatch = Stopwatch.StartNew();
             await foreach (var update in agent.RunStreamingAsync(trimmed.Messages, cancellationToken: cancellationToken))

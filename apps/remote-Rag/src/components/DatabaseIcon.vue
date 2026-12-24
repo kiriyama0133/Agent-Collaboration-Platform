@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { DatabaseEngine } from '@agent/platform'
 import { Database } from 'lucide-vue-next'
-import { getDatabaseEngineMeta } from '../composables/useDatabaseConnection'
+import { getDatabaseEngineMeta, type DatabaseEngine } from '../services/ragDatabase'
 
 const props = withDefaults(
   defineProps<{

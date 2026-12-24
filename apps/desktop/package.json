@@ -29,15 +29,13 @@
     "@kiriyama-agent/remote-sdk": "workspace:*",
     "drizzle-orm": "1.0.0-rc.6",
     "electron-updater": "^6.8.9",
-    "node-api-dotnet": "0.9.47",
-    "pg": "^8.23.1"
+    "node-api-dotnet": "0.9.47"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "3.0.1",
     "@electron-toolkit/eslint-config-ts": "^4.0.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@types/node": "^24.19.2",
-    "@types/pg": "^8.23.1",
     "@vitejs/plugin-vue": "^6.0.10",
     "electron": "^44.7.2",
     "electron-builder": "^26.15.3",

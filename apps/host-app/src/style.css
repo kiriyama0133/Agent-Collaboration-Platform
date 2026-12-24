@@ -5,4 +5,13 @@
 @source "../../remote-Agent/src/**/*.vue";
 @source "../../remote-Tools/src/**/*.vue";
 @source "../../remote-Design/src/**/*.vue";
+@source "../../remote-Rag/src/**/*.vue";
 @source "../../packages/openpencil-ui/src/**/*.vue";
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}

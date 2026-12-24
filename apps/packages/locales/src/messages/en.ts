@@ -20,7 +20,6 @@ export const en: LocaleMessageSchema = {
     title: 'Settings',
     tabs: {
       preferences: 'Preferences',
-      database: 'Database',
       model: 'Model',
       search: 'Search',
     },

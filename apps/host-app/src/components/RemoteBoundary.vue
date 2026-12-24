@@ -30,7 +30,7 @@ function retry() {
 </script>
 
 <template>
-  <div class="h-full w-full">
+  <div class="h-full min-h-0 w-full overflow-hidden">
     <div
       v-if="failure"
       class="flex h-full w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-destructive/40 bg-destructive/5 p-6 text-center"

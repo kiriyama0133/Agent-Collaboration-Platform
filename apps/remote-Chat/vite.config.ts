@@ -51,6 +51,9 @@ export default defineConfig(({ mode }) => {
           '@agent/design-system': {
             singleton: true,
           },
+          '@agent/tools': {
+            singleton: true,
+          },
           '@kiriyama-agent/remote-sdk': {
             singleton: true,
           },

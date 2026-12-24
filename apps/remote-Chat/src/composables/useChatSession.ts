@@ -15,7 +15,16 @@ import {
 import { useI18n } from '@agent/locales'
 import { toAgentSteps, useChatStore, type ChatMessage } from '../stores/chatStore'
 import { bindMafRuntime, getMafClient } from '../services/mafRuntime'
+import { executeChatClientToolIfRegistered, syncChatPluginTools } from '../services/chatTools'
 import { describeServerError, notifyError } from '../services/notify'
+
+export interface ChatPluginContribution {
+  id: string
+  pluginId: string
+  label: string
+  tooltip?: string
+  promptNote: string
+}
 
 const MIN_LOADING_MS = 200
 let loadToken = 0
@@ -159,19 +168,30 @@ export function useChatSession() {
     }
   }
 
-  async function sendMessage(payload?: { text?: string; attachments?: ChatAttachmentDto[] }) {
+  async function sendMessage(payload?: {
+    text?: string
+    attachments?: ChatAttachmentDto[]
+    pluginContributions?: ChatPluginContribution[]
+  }) {
     const text = (payload?.text ?? inputPrompt.value).trim()
     const attachments = payload?.attachments ?? []
-    if ((!text && attachments.length === 0) || chatStore.isSending) return
+    const contributions = payload?.pluginContributions ?? []
+    if ((!text && attachments.length === 0 && contributions.length === 0) || chatStore.isSending) return
+
+    const promptForModel =
+      contributions.length > 0
+        ? `${text || '（请基于以下引用的知识库文档回答）'}\n\n[引用扩展上下文]\n${contributions.map((c) => `- ${c.promptNote}`).join('\n')}`
+        : text
 
     inputPrompt.value = ''
-    chatStore.appendUserMessage(text, attachments)
+    chatStore.appendUserMessage(text || contributions.map((c) => `@${c.label}`).join(' '), attachments)
     const assistantId = chatStore.beginAssistantMessage()
     const controller = new AbortController()
     activeAbort = controller
     chatStore.isSending = true
     chatStore.getTaskReporter()?.reportThinking()
     let endedWithError = false
+    const inflightTools = new Set<Promise<void>>()
 
     try {
       const conversationId = chatStore.activeConversationId ?? (await createConversation(false))
@@ -180,6 +200,12 @@ export function useChatSession() {
         chatStore.getTaskReporter()?.clear()
         return
       }
+      if (controller.signal.aborted) {
+        chatStore.getTaskReporter()?.clear()
+        return
+      }
+
+      await syncChatPluginTools()
       if (controller.signal.aborted) {
         chatStore.getTaskReporter()?.clear()
         return
@@ -194,7 +220,7 @@ export function useChatSession() {
       for await (const event of getMafClient().streamChat(
         {
           conversationId,
-          prompt: text,
+          prompt: promptForModel,
           maxContextTokens: maxContextTokens > 0 ? maxContextTokens : null,
           attachments,
         },
@@ -212,12 +238,20 @@ export function useChatSession() {
           chatStore.getTaskReporter()?.reportThinking()
         } else if (event.event === 'tool_call') {
           chatStore.getTaskReporter()?.reportToolCall(event.toolName ?? 'tool')
+          const task = executeChatClientToolIfRegistered(event, controller.signal).finally(() => {
+            inflightTools.delete(task)
+          })
+          inflightTools.add(task)
         } else if (event.event === 'tool_result') {
           chatStore.getTaskReporter()?.reportThinking()
         } else if (event.event === 'message_delta') {
           chatStore.getTaskReporter()?.reportGenerating()
         }
         chatStore.applyChatEvent(assistantId, event)
+      }
+
+      if (inflightTools.size > 0) {
+        await Promise.allSettled(inflightTools)
       }
 
       if (controller.signal.aborted) {

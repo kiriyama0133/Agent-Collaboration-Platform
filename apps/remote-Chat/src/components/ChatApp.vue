@@ -18,6 +18,7 @@ import { useConversationSync } from '../composables/useConversationSync'
 import { useDraftPersistence } from '../composables/useDraftPersistence'
 import AttachmentPreview from './chat/AttachmentPreview.vue'
 import ChatComposer, { type ChatSubmitPayload } from './chat/ChatComposer.vue'
+import ChatQuestionToc from './chat/ChatQuestionToc.vue'
 import UsageBar from './trace/UsageBar.vue'
 
 const { t } = useI18n()
@@ -37,7 +38,14 @@ useConversationSync()
 useDraftPersistence(inputPrompt)
 
 const composerRef = ref<InstanceType<typeof ChatComposer>>()
+const virtualListRef = ref<{ scrollToIndex(index: number): void } | null>(null)
+const activeTocMessageId = ref<string | null>(null)
 const isDark = computed(() => globalStore.theme === 'dark')
+
+function handleTocJump(messageIndex: number, messageId: string) {
+  activeTocMessageId.value = messageId
+  virtualListRef.value?.scrollToIndex(messageIndex)
+}
 
 const codeBlockProps = { theme: { light: 'vitesse-light', dark: 'vitesse-dark' } }
 
@@ -135,89 +143,97 @@ function handleSubmit(payload: ChatSubmitPayload) {
       </div>
     </div>
 
-    <!-- 消息流 -->
-    <VirtualList
-      v-else
-      :items="messages"
-      :item-key="keyOfMessage"
-      :estimate-size="200"
-      follow-latest
-      class="min-h-0 flex-1"
-    >
-      <template #default="{ item: message, index }">
-        <div class="mx-auto w-full max-w-3xl px-4 pb-5" :class="index === 0 ? 'pt-5' : ''">
-          <!-- 用户消息：图片缩略图 + 右下微收角气泡 -->
-          <div v-if="message.role === 'user'" class="flex flex-col items-end gap-1.5">
-            <div v-if="message.attachments?.length" class="flex max-w-[82%] flex-wrap justify-end gap-1.5">
-              <AttachmentPreview
-                v-for="(attachment, attIdx) in message.attachments"
-                :key="`${attachment.name}-${attIdx}`"
-                :attachment="attachment"
-                size="md"
-              />
-            </div>
-
-            <div
-              v-if="message.content"
-              class="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-[13.5px] leading-relaxed text-primary-foreground shadow-xs"
-            >
-              {{ message.content }}
-            </div>
-          </div>
-
-          <!-- 助手消息：左侧头像徽章 + AgentTrace + Markdown + 用量条 -->
-          <div v-else class="flex gap-2.5">
-            <div
-              class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground"
-            >
-              <Sparkles class="size-3.5" />
-            </div>
-
-            <div class="min-w-0 flex-1 text-[13.5px] leading-relaxed">
-              <AgentTrace
-                :steps="message.steps"
-                :phase="message.phase"
-                :started-at="message.startedAt"
-                :duration-ms="message.durationMs"
-                :theme="isDark ? 'dark' : 'light'"
-              />
-
-              <MarkdownRender
-                v-if="message.content"
-                mode="chat"
-                :content="message.content"
-                :final="message.status === 'done' || message.status === 'failed'"
-                :is-dark="isDark"
-                :typewriter="false"
-                :smooth-streaming="false"
-                :parse-coalesce-ms="32"
-                :code-block-props="codeBlockProps"
-                node-virtual="auto"
-                :max-live-nodes="120"
-                :live-node-buffer="24"
-                :viewport-priority="true"
-                :defer-nodes-until-visible="true"
-                :batch-rendering="true"
-                :render-batch-size="24"
-                :render-batch-delay="16"
-                :render-batch-budget-ms="4"
-                :fade="false"
-              />
-
-              <div
-                v-if="message.status === 'failed'"
-                class="mt-2 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-              >
-                <AlertCircle class="mt-0.5 size-4 shrink-0" />
-                <span class="min-w-0 break-words">{{ message.error }}</span>
+    <!-- 消息流 + 右侧最近 10 条提问目录（Ark TOC） -->
+    <div v-else class="flex min-h-0 flex-1 overflow-hidden">
+      <VirtualList
+        ref="virtualListRef"
+        :items="messages"
+        :item-key="keyOfMessage"
+        :estimate-size="200"
+        follow-latest
+        class="min-h-0 flex-1"
+      >
+        <template #default="{ item: message, index }">
+          <div class="mx-auto w-full max-w-3xl px-4 pb-5" :class="index === 0 ? 'pt-5' : ''">
+            <!-- 用户消息：图片缩略图 + 右下微收角气泡 -->
+            <div v-if="message.role === 'user'" class="flex flex-col items-end gap-1.5">
+              <div v-if="message.attachments?.length" class="flex max-w-[82%] flex-wrap justify-end gap-1.5">
+                <AttachmentPreview
+                  v-for="(attachment, attIdx) in message.attachments"
+                  :key="`${attachment.name}-${attIdx}`"
+                  :attachment="attachment"
+                  size="md"
+                />
               </div>
 
-              <UsageBar :usage="message.usage" :context="message.context" />
+              <div
+                v-if="message.content"
+                class="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-[13.5px] leading-relaxed text-primary-foreground shadow-xs"
+              >
+                {{ message.content }}
+              </div>
+            </div>
+
+            <!-- 助手消息：左侧头像徽章 + AgentTrace + Markdown + 用量条 -->
+            <div v-else class="flex gap-2.5">
+              <div
+                class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground"
+              >
+                <Sparkles class="size-3.5" />
+              </div>
+
+              <div class="min-w-0 flex-1 text-[13.5px] leading-relaxed">
+                <AgentTrace
+                  :steps="message.steps"
+                  :phase="message.phase"
+                  :started-at="message.startedAt"
+                  :duration-ms="message.durationMs"
+                  :theme="isDark ? 'dark' : 'light'"
+                />
+
+                <MarkdownRender
+                  v-if="message.content"
+                  mode="chat"
+                  :content="message.content"
+                  :final="message.status === 'done' || message.status === 'failed'"
+                  :is-dark="isDark"
+                  :typewriter="false"
+                  :smooth-streaming="false"
+                  :parse-coalesce-ms="32"
+                  :code-block-props="codeBlockProps"
+                  node-virtual="auto"
+                  :max-live-nodes="120"
+                  :live-node-buffer="24"
+                  :viewport-priority="true"
+                  :defer-nodes-until-visible="true"
+                  :batch-rendering="true"
+                  :render-batch-size="24"
+                  :render-batch-delay="16"
+                  :render-batch-budget-ms="4"
+                  :fade="false"
+                />
+
+                <div
+                  v-if="message.status === 'failed'"
+                  class="mt-2 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                >
+                  <AlertCircle class="mt-0.5 size-4 shrink-0" />
+                  <span class="min-w-0 break-words">{{ message.error }}</span>
+                </div>
+
+                <UsageBar :usage="message.usage" :context="message.context" />
+              </div>
             </div>
           </div>
-        </div>
-      </template>
-    </VirtualList>
+        </template>
+      </VirtualList>
+
+      <ChatQuestionToc
+        :messages="messages"
+        :active-message-id="activeTocMessageId"
+        @jump="handleTocJump"
+      />
+    </div>
 
     <ChatComposer
       ref="composerRef"

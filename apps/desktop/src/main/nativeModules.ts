@@ -8,10 +8,21 @@ const DEV_FALLBACK_DLLS: Record<string, string> = {
   'remote-chat': '../remote-Chat/native/dist/Maf.Chat.dll',
   'remote-agent': '../remote-Agent/native/dist/Maf.Agent.dll',
   'remote-design': '../remote-Design/native/dist/Maf.Design.dll',
+  'remote-rag': '../remote-Rag/native/dist/Maf.Rag.dll',
 }
 
 /** 仅允许渲染进程调用的业务命名空间，Host.* 生命周期方法仅供主进程调用 */
-const ALLOWED_NAMESPACES = new Set(['Settings', 'Conversations', 'Chat', 'Mcp', 'Diagnostics'])
+const ALLOWED_NAMESPACES = new Set([
+  'Settings',
+  'Conversations',
+  'Chat',
+  'Mcp',
+  'Database',
+  'Ollama',
+  'Document',
+  'Search',
+  'Diagnostics',
+])
 const METHOD_PATTERN = /^([A-Za-z]\w*)\.([A-Za-z]\w*)$/
 
 interface ModuleFacade {

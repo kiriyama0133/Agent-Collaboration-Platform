@@ -18,6 +18,7 @@
     "@agent/design-system": "workspace:*",
     "@agent/locales": "workspace:*",
     "@agent/platform": "workspace:*",
+    "@agent/tools": "workspace:*",
     "@ark-ui/vue": "^5.10.0",
     "@kiriyama-agent/remote-sdk": "workspace:*",
     "drizzle-orm": "1.0.0-rc.6",

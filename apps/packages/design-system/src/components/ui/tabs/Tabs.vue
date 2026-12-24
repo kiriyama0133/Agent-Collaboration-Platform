@@ -45,7 +45,12 @@ function onChange(details: TabsValueChangeDetails) {
 </script>
 
 <template>
-  <ArkTabs.Root :value="active" @value-change="onChange" :class="cn('flex flex-col', props.class)">
+  <ArkTabs.Root
+    :model-value="active"
+    :default-value="props.defaultValue ?? props.items[0]?.value"
+    @value-change="onChange"
+    :class="cn('flex flex-col', props.class)"
+  >
     <ArkTabs.List :class="cn(listClass, props.listClass)">
       <ArkTabs.Trigger
         v-for="item in props.items"

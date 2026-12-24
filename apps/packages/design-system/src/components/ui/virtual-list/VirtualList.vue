@@ -10,6 +10,7 @@ import {
   type HTMLAttributes,
 } from 'vue'
 import { useEventListener, useVirtualList } from '@vueuse/core'
+import { ArrowDown } from 'lucide-vue-next'
 import { cn } from '../../../lib/utils'
 import VirtualListItem from './VirtualListItem.vue'
 
@@ -23,6 +24,8 @@ interface Props {
   overscan?: number
   /** 贴底跟随：内容变长自动滚到底部，用户上翻后停手，回到底部自动恢复 */
   followLatest?: boolean
+  /** 是否在远离底部时显示右下角浮动「回到底部」按钮（默认跟随 followLatest） */
+  showScrollToBottom?: boolean
   class?: HTMLAttributes['class']
 }
 
@@ -30,6 +33,7 @@ const props = withDefaults(defineProps<Props>(), {
   estimateSize: 120,
   overscan: 5,
   followLatest: false,
+  showScrollToBottom: undefined,
 })
 
 defineSlots<{ default(scope: { item: T; index: number }): unknown }>()
@@ -52,6 +56,10 @@ const { list, containerProps, wrapperProps, scrollTo } = useVirtualList(computed
 })
 
 const following = ref(props.followLatest)
+const isOverflowing = ref(false)
+/** 切换会话/首次挂载后的贴底稳定窗口：防止异步高度测量被误判为用户上翻 */
+let pinToBottomUntil = 0
+
 watch(
   () => props.followLatest,
   (value) => {
@@ -61,6 +69,21 @@ watch(
 
 let frame = 0
 
+function armInitialPin(durationMs = 450) {
+  if (!props.followLatest) return
+  following.value = true
+  pinToBottomUntil = performance.now() + durationMs
+}
+
+function updateOverflowState() {
+  const element = containerProps.ref.value
+  if (!element) {
+    isOverflowing.value = false
+    return
+  }
+  isOverflowing.value = element.scrollHeight - element.clientHeight > 64
+}
+
 /** rAF 合帧：流式期间每次测量都会调用，逐帧滚一条就够 */
 function scrollToBottom(behavior: ScrollBehavior = 'auto') {
   cancelAnimationFrame(frame)
@@ -69,17 +92,42 @@ function scrollToBottom(behavior: ScrollBehavior = 'auto') {
     if (!element) return
     following.value = true
     element.scrollTo({ top: element.scrollHeight, behavior })
+    updateOverflowState()
   })
 }
+
+// 用户主动向上滚轮或触摸拖动时，立即解除贴底保护窗口
+useEventListener(
+  containerProps.ref,
+  'wheel',
+  (event: WheelEvent) => {
+    if (event.deltaY < 0) pinToBottomUntil = 0
+  },
+  { passive: true }
+)
+
+useEventListener(
+  containerProps.ref,
+  'touchstart',
+  () => {
+    pinToBottomUntil = 0
+  },
+  { passive: true }
+)
 
 useEventListener(
   containerProps.ref,
   'scroll',
   () => {
     const element = containerProps.ref.value
-    if (!element || !props.followLatest) return
-    // 留 32px 容差：底部亚像素误差不该被判成「用户上翻了」
-    following.value = element.scrollHeight - element.scrollTop - element.clientHeight < 32
+    if (!element) return
+    updateOverflowState()
+    if (!props.followLatest) return
+    if (performance.now() < pinToBottomUntil) {
+      return
+    }
+    // 留 48px 容差：底部亚像素误差不该被判成「用户上翻了」
+    following.value = element.scrollHeight - element.scrollTop - element.clientHeight < 48
   },
   { passive: true }
 )
@@ -107,6 +155,7 @@ function flushPendingMeasures() {
   }
 
   heights.value = next
+  updateOverflowState()
   if (props.followLatest && following.value) scrollToBottom()
 }
 
@@ -128,9 +177,13 @@ watch(
       if (live.has(key)) kept[key] = height
     }
     heights.value = kept
+    if (props.followLatest) armInitialPin(450)
     // 整体替换时总高度可能没变，vueuse 不会自己重算可见区间
-    void nextTick(() => containerProps.onScroll())
-    if (props.followLatest) scrollToBottom()
+    void nextTick(() => {
+      containerProps.onScroll()
+      updateOverflowState()
+      if (props.followLatest) scrollToBottom()
+    })
   }
 )
 
@@ -143,7 +196,10 @@ watch(
 )
 
 onMounted(() => {
-  if (props.followLatest) scrollToBottom()
+  if (props.followLatest) {
+    armInitialPin(450)
+    scrollToBottom()
+  }
 })
 
 onBeforeUnmount(() => {
@@ -151,27 +207,60 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(measureFrame)
 })
 
+function scrollToIndex(index: number) {
+  pinToBottomUntil = 0
+  following.value = false
+  scrollTo(index, { block: 'start' })
+}
+
+const showFloatingButton = computed(() => {
+  const enabled = props.showScrollToBottom ?? props.followLatest
+  return enabled && !following.value && isOverflowing.value && props.items.length > 0
+})
+
 defineExpose({
   scrollToBottom,
-  scrollToIndex: (index: number) => scrollTo(index, { block: 'start' }),
+  scrollToIndex,
   following,
+  containerRef: containerProps.ref,
 })
 </script>
 
 <template>
-  <div
-    v-bind="containerProps"
-    data-virtual-list
-    :class="cn('min-h-0 [overflow-anchor:none]', props.class)"
-  >
-    <div v-bind="wrapperProps">
-      <VirtualListItem
-        v-for="entry in list"
-        :key="props.itemKey(entry.data, entry.index)"
-        @measure="onMeasure(props.itemKey(entry.data, entry.index), $event)"
-      >
-        <slot :item="entry.data" :index="entry.index" />
-      </VirtualListItem>
+  <div :class="cn('relative flex min-h-0 flex-col overflow-hidden', props.class)">
+    <div
+      v-bind="containerProps"
+      data-virtual-list
+      class="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+    >
+      <div v-bind="wrapperProps">
+        <VirtualListItem
+          v-for="entry in list"
+          :key="props.itemKey(entry.data, entry.index)"
+          @measure="onMeasure(props.itemKey(entry.data, entry.index), $event)"
+        >
+          <slot :item="entry.data" :index="entry.index" />
+        </VirtualListItem>
+      </div>
     </div>
+
+    <Transition
+      enter-active-class="transition duration-150 ease-out"
+      enter-from-class="translate-y-2 opacity-0 scale-95"
+      enter-to-class="translate-y-0 opacity-100 scale-100"
+      leave-active-class="transition duration-100 ease-in"
+      leave-from-class="translate-y-0 opacity-100 scale-100"
+      leave-to-class="translate-y-2 opacity-0 scale-95"
+    >
+      <button
+        v-if="showFloatingButton"
+        type="button"
+        aria-label="Scroll to bottom"
+        class="absolute right-4 bottom-4 z-20 flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-card/95 text-foreground shadow-md backdrop-blur-xs transition-colors hover:border-primary/40 hover:bg-accent hover:text-primary"
+        @click="scrollToBottom('smooth')"
+      >
+        <ArrowDown class="size-4" />
+      </button>
+    </Transition>
   </div>
 </template>

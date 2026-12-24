@@ -18,7 +18,6 @@ export const zhCN = {
     title: '设置',
     tabs: {
       preferences: '偏好',
-      database: '数据库',
       model: '模型',
       search: '搜索',
     },

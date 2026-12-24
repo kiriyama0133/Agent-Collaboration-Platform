@@ -1,8 +1,3 @@
-import {
-  DEFAULT_DATABASE_CONFIG,
-  clampDatabaseConfig,
-  type DatabaseConfig,
-} from './database'
 import { DEFAULT_SHELL_LIMITS, clampShellLimits, type ShellLimits } from './shell'
 
 /**
@@ -72,11 +67,10 @@ export interface AppSettings {
   design: AgentLimits
   shell: ShellLimits
   provider: ProviderConfig
-  database: DatabaseConfig
 }
 
 /** 分组的唯一清单：磁盘上的行、IPC 的 patch、zod 的表都按它对齐 */
-export const SETTINGS_GROUPS = ['chat', 'agent', 'design', 'shell', 'provider', 'database'] as const
+export const SETTINGS_GROUPS = ['chat', 'agent', 'design', 'shell', 'provider'] as const
 
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 
@@ -86,7 +80,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   design: DEFAULT_AGENT_LIMITS,
   shell: DEFAULT_SHELL_LIMITS,
   provider: DEFAULT_PROVIDER_CONFIG,
-  database: DEFAULT_DATABASE_CONFIG,
 } satisfies AppSettings
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -140,7 +133,6 @@ export function mergeAppSettings(current: AppSettings, patch?: Partial<AppSettin
     design: clampAgentLimits({ ...current.design, ...patch?.design }),
     shell: clampShellLimits({ ...current.shell, ...patch?.shell }),
     provider: clampProviderConfig({ ...current.provider, ...patch?.provider }),
-    database: clampDatabaseConfig({ ...current.database, ...patch?.database }),
   }
 }
 
@@ -152,7 +144,6 @@ export function clampAppSettings(input?: Partial<AppSettings> | null): AppSettin
     design: clampAgentLimits(input?.design),
     shell: clampShellLimits(input?.shell),
     provider: clampProviderConfig(input?.provider),
-    database: clampDatabaseConfig(input?.database),
   }
 }
 

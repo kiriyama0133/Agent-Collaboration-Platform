@@ -5,7 +5,6 @@ import {
   mergeAppSettings,
   SETTINGS_GROUPS,
   type AppSettings,
-  type DatabaseConfig,
   type ProviderConfig,
   type SettingsGroup,
   type ShellLimits,
@@ -21,14 +20,11 @@ export interface ProviderSecret {
 }
 
 export interface SettingsStore {
-  /** 返回给渲染进程的脱敏配置（provider.apiKey 与 database.password 恒为空串） */
+  /** 返回给渲染进程的脱敏配置（provider.apiKey 恒为空串，仅保留 hasApiKey） */
   current(): AppSettings
   /** 仅主进程内部读取真实解密后的模型配置，用于直灌原生模块 */
   providerSecret(): ProviderSecret
   onProviderChange(listener: (secret: ProviderSecret) => void): () => void
-  /** 仅主进程内部读取真实解密后的数据库配置（含明文 password） */
-  databaseSecret(): DatabaseConfig
-  onDatabaseChange(listener: (config: DatabaseConfig) => void): () => void
   update(patch: Partial<AppSettings>): Promise<AppSettings>
 }
 
@@ -39,10 +35,6 @@ interface StoredProviderPayload {
   encryptedApiKey?: string
 }
 
-interface StoredDatabasePayload extends Partial<DatabaseConfig> {
-  encryptedPassword?: string
-}
-
 export async function openSettings(db: AppDatabase): Promise<SettingsStore> {
   const rows = await db.select().from(settings).all()
   const stored = new Map(rows.map((row) => [row.key, readJson(row.value)]))
@@ -50,52 +42,29 @@ export async function openSettings(db: AppDatabase): Promise<SettingsStore> {
   const rawProvider = (stored.get('provider') ?? {}) as StoredProviderPayload
   let secretApiKey = restoreSecretString(rawProvider.encryptedApiKey, rawProvider.apiKey)
 
-  const rawDatabase = (stored.get('database') ?? {}) as StoredDatabasePayload
-  let secretDbPassword = restoreSecretString(rawDatabase.encryptedPassword, rawDatabase.password)
-
-  let cached = redactSettings(
-    parseAppSettings(Object.fromEntries(stored)),
-    secretApiKey,
-    secretDbPassword
-  )
+  let cached = redactSettings(parseAppSettings(Object.fromEntries(stored)), secretApiKey)
 
   // 若旧库里存的是明文凭据且本机支持 safeStorage，首次启动即升级为加密落盘
   if (rawProvider.apiKey && !rawProvider.encryptedApiKey && safeStorage.isEncryptionAvailable()) {
     await writeProviderRow(db, cached.provider.endpoint, cached.provider.modelId, secretApiKey)
   }
-  if (rawDatabase.password && !rawDatabase.encryptedPassword && safeStorage.isEncryptionAvailable()) {
-    await writeDatabaseRow(db, cached.database, secretDbPassword)
-  }
 
   if (!stored.has('shell')) {
     const legacy = await readLegacyShellLimits()
     if (legacy) {
-      cached = redactSettings(
-        mergeAppSettings(cached, { shell: legacy }),
-        secretApiKey,
-        secretDbPassword
-      )
+      cached = redactSettings(mergeAppSettings(cached, { shell: legacy }), secretApiKey)
       await writeGroup(db, 'shell', cached.shell)
       await rm(legacyFile(), { force: true })
     }
   }
 
   const providerListeners = new Set<(secret: ProviderSecret) => void>()
-  const databaseListeners = new Set<(config: DatabaseConfig) => void>()
 
   function currentSecret(): ProviderSecret {
     return {
       endpoint: cached.provider.endpoint,
       modelId: cached.provider.modelId,
       apiKey: secretApiKey,
-    }
-  }
-
-  function currentDatabaseSecret(): DatabaseConfig {
-    return {
-      ...cached.database,
-      password: secretDbPassword,
-      hasPassword: secretDbPassword.length > 0,
     }
   }
 
@@ -106,13 +75,6 @@ export async function openSettings(db: AppDatabase): Promise<SettingsStore> {
       providerListeners.add(listener)
       return () => {
         providerListeners.delete(listener)
-      }
-    },
-    databaseSecret: currentDatabaseSecret,
-    onDatabaseChange(listener) {
-      databaseListeners.add(listener)
-      return () => {
-        databaseListeners.delete(listener)
       }
     },
     async update(patch) {
@@ -137,36 +99,10 @@ export async function openSettings(db: AppDatabase): Promise<SettingsStore> {
         }
       }
 
-      let nextDbPassword = secretDbPassword
-      let databaseDirty = false
-
-      if (patch.database) {
-        const incomingPass =
-          typeof patch.database.password === 'string' ? patch.database.password.trim() : ''
-        const hostOrEngineChanged =
-          merged.database.host !== cached.database.host ||
-          merged.database.engine !== cached.database.engine
-        const dbMetaChanged =
-          JSON.stringify({ ...merged.database, password: '', hasPassword: false }) !==
-          JSON.stringify({ ...cached.database, password: '', hasPassword: false })
-
-        if (incomingPass.length > 0) {
-          nextDbPassword = incomingPass
-          databaseDirty = true
-        } else if (hostOrEngineChanged) {
-          nextDbPassword = ''
-          databaseDirty = true
-        } else if (dbMetaChanged) {
-          databaseDirty = true
-        }
-      }
-
-      const next = redactSettings(merged, nextSecretKey, nextDbPassword)
+      const next = redactSettings(merged, nextSecretKey)
       const plainChanged = SETTINGS_GROUPS.filter(
-        (group): group is Exclude<SettingsGroup, 'provider' | 'database'> =>
-          group !== 'provider' &&
-          group !== 'database' &&
-          JSON.stringify(next[group]) !== JSON.stringify(cached[group])
+        (group): group is Exclude<SettingsGroup, 'provider'> =>
+          group !== 'provider' && JSON.stringify(next[group]) !== JSON.stringify(cached[group])
       )
 
       await Promise.all([
@@ -174,20 +110,14 @@ export async function openSettings(db: AppDatabase): Promise<SettingsStore> {
         ...(providerDirty
           ? [writeProviderRow(db, next.provider.endpoint, next.provider.modelId, nextSecretKey)]
           : []),
-        ...(databaseDirty ? [writeDatabaseRow(db, next.database, nextDbPassword)] : []),
       ])
 
       secretApiKey = nextSecretKey
-      secretDbPassword = nextDbPassword
       cached = next
 
       if (providerDirty) {
         const secret = currentSecret()
         for (const listener of providerListeners) listener(secret)
-      }
-      if (databaseDirty) {
-        const dbSecret = currentDatabaseSecret()
-        for (const listener of databaseListeners) listener(dbSecret)
       }
 
       return next
@@ -195,23 +125,14 @@ export async function openSettings(db: AppDatabase): Promise<SettingsStore> {
   }
 }
 
-function redactSettings(
-  base: AppSettings,
-  secretApiKey: string,
-  secretDbPassword: string
-): AppSettings {
+function redactSettings(base: AppSettings, secretApiKey: string): AppSettings {
   const provider: ProviderConfig = {
     endpoint: base.provider.endpoint,
     modelId: base.provider.modelId,
     apiKey: '',
     hasApiKey: secretApiKey.length > 0,
   }
-  const database: DatabaseConfig = {
-    ...base.database,
-    password: '',
-    hasPassword: secretDbPassword.length > 0,
-  }
-  return { ...base, provider, database }
+  return { ...base, provider }
 }
 
 function restoreSecretString(encrypted?: string, plain?: string): string {
@@ -225,33 +146,6 @@ function restoreSecretString(encrypted?: string, plain?: string): string {
     }
   }
   return typeof plain === 'string' ? plain.trim() : ''
-}
-
-async function writeDatabaseRow(
-  db: AppDatabase,
-  config: DatabaseConfig,
-  secretPassword: string
-): Promise<void> {
-  const canEncrypt = secretPassword.length > 0 && safeStorage.isEncryptionAvailable()
-  const record: StoredDatabasePayload = canEncrypt
-    ? {
-        ...config,
-        password: '',
-        hasPassword: true,
-        encryptedPassword: safeStorage.encryptString(secretPassword).toString('base64'),
-      }
-    : {
-        ...config,
-        password: secretPassword,
-        hasPassword: secretPassword.length > 0,
-      }
-
-  const now = new Date()
-  const value = JSON.stringify(record)
-  await db
-    .insert(settings)
-    .values({ key: 'database', value, updatedAt: now })
-    .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now } })
 }
 
 async function writeProviderRow(
@@ -282,7 +176,7 @@ async function writeProviderRow(
     .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now } })
 }
 
-async function writeGroup<K extends Exclude<SettingsGroup, 'provider' | 'database'>>(
+async function writeGroup<K extends Exclude<SettingsGroup, 'provider'>>(
   db: AppDatabase,
   group: K,
   value: AppSettings[K]

@@ -68,6 +68,20 @@ internal sealed record MessageWireDto(
     DateTime CreatedAt,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Attachments);
 
+internal sealed record ClientToolDeclarationWire(string Name, string Description, JsonElement Parameters);
+
+internal sealed record RegisterToolsRequest(
+    string AgentId,
+    List<ClientToolDeclarationWire?>? Declarations,
+    [property: JsonPropertyName("__context")] HostContext? Context);
+
+internal sealed record SubmitToolResultRequest(
+    string CallId,
+    string? Result,
+    bool Failed,
+    List<AttachmentDto?>? Attachments,
+    [property: JsonPropertyName("__context")] HostContext? Context);
+
 [JSExport]
 public static class MafChatModule
 {
@@ -89,6 +103,8 @@ public static class MafChatModule
         "Chat.start" => ChatImpl.Start(payloadJson),
         "Chat.next" => ChatImpl.Next(payloadJson),
         "Chat.cancel" => Task.FromResult(ChatImpl.Cancel(payloadJson)),
+        "Chat.registerTools" => Task.FromResult(ChatImpl.RegisterTools(payloadJson)),
+        "Chat.submitToolResult" => Task.FromResult(ChatImpl.SubmitToolResult(payloadJson)),
         "Mcp.list" => Task.FromResult(McpImpl.List()),
         "Mcp.upsert" => McpImpl.Upsert(payloadJson),
         "Mcp.setEnabled" => McpImpl.SetEnabled(payloadJson),
@@ -373,6 +389,7 @@ internal static class ChatImpl
             var streamId = Guid.NewGuid().ToString("N");
             var session = new StreamSession(connectionId);
             var maxContextTokens = req.MaxContextTokens;
+            var clientTools = RuntimeHost.Current.ToolBroker.ResolveTools(connectionId, Conversation.DefaultAgentId);
             Streams[streamId] = session;
 
             _ = Task.Run(async () =>
@@ -380,7 +397,7 @@ internal static class ChatImpl
                 var token = session.Token;
                 try
                 {
-                    await foreach (var evt in RuntimeHost.Current.Runner.RunAsync(prepared, token, maxContextTokens))
+                    await foreach (var evt in RuntimeHost.Current.Runner.RunAsync(prepared, token, maxContextTokens, clientTools))
                     {
                         await session.Events.Writer.WriteAsync(evt, token);
                     }
@@ -453,8 +470,60 @@ internal static class ChatImpl
         return Json.Ok(new { cancelled });
     }
 
+    public static string RegisterTools(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+
+        try
+        {
+            var req = Json.Deserialize<RegisterToolsRequest>(requestJson)
+                ?? throw new InputValidationException("registerTools 缺少请求体");
+            var declarations = (req.Declarations ?? [])
+                .Where(d => d is not null)
+                .Select(d => new ClientToolDeclaration(d!.Name, d.Description, d.Parameters))
+                .ToList();
+            var connId = string.IsNullOrWhiteSpace(req.Context?.ConnectionId) ? DefaultConnectionId : req.Context.ConnectionId;
+            var agentId = string.IsNullOrWhiteSpace(req.AgentId) ? Conversation.DefaultAgentId : req.AgentId;
+            RuntimeHost.Current.ToolBroker.Register(connId, agentId, declarations);
+            return Json.Ok(new { count = declarations.Count });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static string SubmitToolResult(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+
+        try
+        {
+            var req = Json.Deserialize<SubmitToolResultRequest>(requestJson)
+                ?? throw new InputValidationException("submitToolResult 需要 callId");
+            if (string.IsNullOrWhiteSpace(req.CallId))
+                throw new InputValidationException("callId 不能为空");
+
+            var validatedAttachments = ChatAttachment.ValidateList(
+                req.Attachments?.Select(a => a is null ? null : new ChatAttachment(a.Name, a.MediaType, a.DataUrl, a.Size)).ToList(),
+                "toolAttachments");
+
+            var connId = string.IsNullOrWhiteSpace(req.Context?.ConnectionId) ? DefaultConnectionId : req.Context.ConnectionId;
+            var accepted = RuntimeHost.Current.ToolBroker.TryComplete(
+                connId, req.CallId, req.Result ?? string.Empty, req.Failed, validatedAttachments);
+            return Json.Ok(new { accepted });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
     internal static int ReleaseConnection(string connectionId)
     {
+        if (RuntimeHost.IsInitialized)
+            RuntimeHost.Current.ToolBroker.ReleaseConnection(connectionId);
+
         var released = 0;
         foreach (var (streamId, session) in Streams)
         {

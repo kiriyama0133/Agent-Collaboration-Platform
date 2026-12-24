@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatAttachmentDto } from '@kiriyama-agent/remote-sdk'
+import { PluginSlot } from '@kiriyama-agent/remote-sdk/ui'
 import { toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { ImagePlus, SendHorizontal, Square } from 'lucide-vue-next'
+import { Blocks, ImagePlus, SendHorizontal, Square, X } from 'lucide-vue-next'
+import type { ChatPluginContribution } from '../../composables/useChatSession'
 import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import AttachmentPreview from './AttachmentPreview.vue'
 
 export interface ChatSubmitPayload {
   text: string
   attachments: ChatAttachmentDto[]
+  pluginContributions?: ChatPluginContribution[]
 }
 
 const props = withDefaults(defineProps<{ disabled?: boolean; placeholder?: string }>(), {
@@ -22,12 +25,40 @@ const emit = defineEmits<{ submit: [payload: ChatSubmitPayload]; stop: [] }>()
 const { t } = useI18n()
 
 const attachments = ref<ChatAttachmentDto[]>([])
+const pluginContributions = ref<ChatPluginContribution[]>([])
 const textarea = ref<HTMLTextAreaElement>()
 const fileInput = ref<HTMLInputElement>()
 const isDragOver = ref(false)
 
+const toolbarSlotContext = computed(() => ({
+  disabled: props.disabled,
+  contributions: pluginContributions.value,
+  upsertContribution(item: ChatPluginContribution) {
+    const idx = pluginContributions.value.findIndex((c) => c.id === item.id)
+    if (idx >= 0) pluginContributions.value[idx] = item
+    else pluginContributions.value.push(item)
+  },
+  removeContribution(id: string) {
+    pluginContributions.value = pluginContributions.value.filter((c) => c.id !== id)
+  },
+  toggleContribution(item: ChatPluginContribution) {
+    if (pluginContributions.value.some((c) => c.id === item.id)) {
+      pluginContributions.value = pluginContributions.value.filter((c) => c.id !== item.id)
+    } else {
+      pluginContributions.value.push(item)
+    }
+  },
+  hasContribution(id: string) {
+    return pluginContributions.value.some((c) => c.id === id)
+  },
+}))
+
 const canSend = computed(
-  () => !props.disabled && (draft.value.trim().length > 0 || attachments.value.length > 0)
+  () =>
+    !props.disabled &&
+    (draft.value.trim().length > 0 ||
+      attachments.value.length > 0 ||
+      pluginContributions.value.length > 0)
 )
 
 function autoGrow() {
@@ -136,13 +167,16 @@ function onDrop(event: DragEvent) {
 function submit() {
   if (props.disabled) return
   const text = draft.value.trim()
-  if (!text && attachments.value.length === 0) return
+  if (!text && attachments.value.length === 0 && pluginContributions.value.length === 0) return
 
   const currentAttachments = [...attachments.value]
+  const currentContributions = [...pluginContributions.value]
   attachments.value = []
+  pluginContributions.value = []
   emit('submit', {
     text,
     attachments: currentAttachments,
+    pluginContributions: currentContributions,
   })
 }
 
@@ -198,6 +232,25 @@ onMounted(autoGrow)
         />
       </div>
 
+      <div v-if="pluginContributions.length > 0" class="flex flex-wrap gap-1.5 px-3 pt-2">
+        <span
+          v-for="item in pluginContributions"
+          :key="item.id"
+          :title="item.tooltip ?? item.label"
+          class="inline-flex max-w-52 items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] text-primary"
+        >
+          <Blocks class="size-3 shrink-0" />
+          <span class="truncate">{{ item.label }}</span>
+          <button
+            type="button"
+            class="cursor-pointer rounded hover:bg-primary/20"
+            @click="toolbarSlotContext.removeContribution(item.id)"
+          >
+            <X class="size-3" />
+          </button>
+        </span>
+      </div>
+
       <textarea
         ref="textarea"
         v-model="draft"
@@ -222,6 +275,13 @@ onMounted(autoGrow)
             {{ attachments.length }}/{{ MAX_ATTACHMENTS }}
           </span>
         </button>
+
+        <PluginSlot
+          slot="composer:toolbar"
+          app-id="remote-chat"
+          :context="toolbarSlotContext"
+          class="inline-flex items-center gap-1"
+        />
 
         <span class="hidden truncate text-[11px] text-muted-foreground/60 sm:inline">
           {{ t('chat.composerHint') }}

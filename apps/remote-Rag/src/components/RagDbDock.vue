@@ -1,17 +1,29 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
-import {
-  getDatabaseEngineMeta,
-  useDatabaseConnection,
-} from '../composables/useDatabaseConnection'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { useRemoteHost } from '@kiriyama-agent/remote-sdk'
+import { useRagI18n } from '../locales'
+import { registerRagSearchCapability } from '../services/ragCapability'
+import { getDatabaseEngineMeta, useRagDatabase } from '../services/ragDatabase'
 import DatabaseIcon from './DatabaseIcon.vue'
 
-const emit = defineEmits<{ openSettings: [] }>()
+const { t } = useRagI18n()
+const host = useRemoteHost()
+const { status, available, loadAll, subscribeStatusPolling } = useRagDatabase(host?.ipc.maf)
 
-const { status, available, init } = useDatabaseConnection()
+let stopPolling: (() => void) | null = null
+let disposeCapability: (() => void) | null = null
 
 onMounted(() => {
-  void init()
+  void loadAll()
+  stopPolling = subscribeStatusPolling()
+  disposeCapability = registerRagSearchCapability(host)
+})
+
+onBeforeUnmount(() => {
+  stopPolling?.()
+  stopPolling = null
+  disposeCapability?.()
+  disposeCapability = null
 })
 
 const engineMeta = computed(() => getDatabaseEngineMeta(status.value.engine))
@@ -30,7 +42,7 @@ const dotClass = computed(() => {
 })
 
 const labelText = computed(() => {
-  if (!available.value) return 'DB 仅桌面端'
+  if (!available.value) return t('dock.dbDesktopOnly')
   const s = status.value
   switch (s.state) {
     case 'connected':
@@ -38,34 +50,39 @@ const labelText = computed(() => {
         ? `${engineMeta.value.shortLabel} · ${s.latencyMs}ms`
         : engineMeta.value.shortLabel
     case 'connecting':
-      return `${engineMeta.value.shortLabel} 连接中…`
+      return t('dock.dbConnecting', { engine: engineMeta.value.shortLabel })
     case 'error':
-      return `${engineMeta.value.shortLabel} 未连接`
+      return t('dock.dbError', { engine: engineMeta.value.shortLabel })
     case 'disconnected':
-      return `${engineMeta.value.shortLabel} 已断开`
+      return t('dock.dbDisconnected', { engine: engineMeta.value.shortLabel })
     default:
-      return 'DB 未配置'
+      return t('dock.dbUnconfigured')
   }
 })
 
 const tooltipText = computed(() => {
   const s = status.value
-  if (!available.value) return '外部数据库连接仅在桌面端可用'
-  if (s.state === 'unconfigured') return '外部数据库未启用（点击前往设置配置）'
+  if (!available.value) return t('dock.dbTooltipDesktopOnly')
+  if (s.state === 'unconfigured') return t('dock.dbTooltipUnconfigured')
   const target =
-    s.engine === 'sqlite'
-      ? s.database || 'SQLite'
+    s.engine === 'sqlite_vec'
+      ? s.database || 'SQLite-vec'
       : `${s.host ?? '127.0.0.1'}:${s.port ?? engineMeta.value.defaultPort}/${s.database ?? ''}`
-  const parts = [
+  return [
     `${engineMeta.value.label} (${target})`,
-    s.serverVersion ? `版本: ${s.serverVersion}` : null,
+    s.serverVersion ? t('dock.dbTooltipVersion', { version: s.serverVersion }) : null,
     s.pgvectorVersion ? `pgvector: v${s.pgvectorVersion}` : null,
-    typeof s.latencyMs === 'number' ? `延迟: ${s.latencyMs}ms` : null,
-    s.error ? `提示: ${s.error}` : null,
-    '点击打开数据库设置',
-  ].filter(Boolean)
-  return parts.join('\n')
+    typeof s.latencyMs === 'number' ? t('dock.dbTooltipLatency', { ms: s.latencyMs }) : null,
+    s.error ? t('dock.dbTooltipHint', { error: s.error }) : null,
+    t('dock.dbTooltipAction'),
+  ]
+    .filter(Boolean)
+    .join('\n')
 })
+
+function openDbSettings() {
+  host?.openSettings('remote:remote-rag:rag-database')
+}
 </script>
 
 <template>
@@ -80,7 +97,7 @@ const tooltipText = computed(() => {
           ? 'text-destructive'
           : 'text-muted-foreground'
     "
-    @click="emit('openSettings')"
+    @click="openDbSettings"
   >
     <span class="size-1.5 shrink-0 rounded-full" :class="dotClass" />
     <DatabaseIcon :engine="status.engine" size-class="size-3" />

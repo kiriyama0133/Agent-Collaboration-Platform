@@ -17,6 +17,7 @@ internal sealed class ChatAgentFactory(
 
     public async Task<ChatClientAgent> CreateAgentAsync(
         IChatClient rawClient,
+        IReadOnlyList<IClientChatTool> clientTools,
         ChatTurnState state,
         ChannelWriter<ChatStreamEvent> writer,
         CancellationToken cancellationToken)
@@ -30,7 +31,7 @@ internal sealed class ChatAgentFactory(
             .OfType<AIFunction>()
             .Concat(mcpFunctions);
 
-        var wrappedTools = ChatToolAdapters.WrapAll(functions, state, writer, logger);
+        var wrappedTools = ChatToolAdapters.WrapAll(functions, clientTools, state, writer, logger);
         // ChatClientBuilder 按“外 → 内”顺序注册：FunctionInvocation → ContextPreparation → StreamTelemetry → RawClient
         var pipelineClient = new ChatClientBuilder(rawClient)
             .UseFunctionInvocation(loggerFactory: null, configure: fic =>
