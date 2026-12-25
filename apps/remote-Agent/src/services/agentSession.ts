@@ -16,11 +16,13 @@ import {
 } from '@agent/tools'
 import { useAgentTerminalStore } from '../stores/agentTerminalStore'
 import { getMafClient, onMafRuntimeBound } from './mafRuntime'
+import { createEditorPlugin } from './editorTools'
 import { createShellPlugin, type TerminalRecorder } from './shellTools'
 
 const AGENT_APP_ID = 'remote-agent'
 const TITLE_MAX = 30
 const SHELL_PROVIDER_ID = 'com.kiriyama.desktop-shell'
+const EDITOR_PROVIDER_ID = 'com.kiriyama.agent-editor'
 const SESSION_STATE_KEY = Symbol.for('@agent/remote-agent/session-state')
 
 interface SharedAgentSessionState {
@@ -81,6 +83,13 @@ function registerShellPluginProvider(limits: ShellLimits = shellLimits): void {
 }
 
 registerShellPluginProvider()
+
+suppressRegistrySync = true
+try {
+  registerSdkPlugin(createEditorPlugin(() => resolveProjectId()), { providerId: EDITOR_PROVIDER_ID })
+} finally {
+  suppressRegistrySync = false
+}
 
 toolRegistry.onChange(() => {
   if (suppressRegistrySync || !resolveProjectId()) return

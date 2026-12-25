@@ -47,6 +47,16 @@ internal sealed record SubmitStudyDecisionRequest(
 
 internal sealed record GetStudyStateRequest(Guid ConversationId);
 
+internal sealed record SubmitInterviewSetupRequest(
+    [property: JsonPropertyName("__context")] HostContext? Context,
+    string RequestId,
+    bool Approved,
+    int QuestionCount,
+    string? MixMode,
+    string? CustomInput);
+
+internal sealed record GetInterviewStateRequest(Guid ConversationId);
+
 internal sealed record StreamRequest(string? StreamId);
 
 internal sealed record ClientToolDeclarationDto(string Name, string Description, JsonElement Parameters);
@@ -117,6 +127,7 @@ public static class MafAgentModule
         "Conversations.list" => ConversationsImpl.List(payloadJson),
         "Conversations.getMessages" => ConversationsImpl.GetMessages(payloadJson),
         "Conversations.getStudyState" => ConversationsImpl.GetStudyState(payloadJson),
+        "Conversations.getInterviewState" => ConversationsImpl.GetInterviewState(payloadJson),
         "Conversations.create" => ConversationsImpl.Create(payloadJson),
         "Conversations.rename" => ConversationsImpl.Rename(payloadJson),
         "Conversations.setPinned" => ConversationsImpl.SetPinned(payloadJson),
@@ -128,6 +139,7 @@ public static class MafAgentModule
         "Chat.submitToolResult" => Task.FromResult(ChatImpl.SubmitToolResult(payloadJson)),
         "Chat.submitPlanDecision" => Task.FromResult(ChatImpl.SubmitPlanDecision(payloadJson)),
         "Chat.submitStudyDecision" => Task.FromResult(ChatImpl.SubmitStudyDecision(payloadJson)),
+        "Chat.submitInterviewSetup" => Task.FromResult(ChatImpl.SubmitInterviewSetup(payloadJson)),
         "Mcp.list" => Task.FromResult(McpImpl.List()),
         "Mcp.upsert" => McpImpl.Upsert(payloadJson),
         "Mcp.setEnabled" => McpImpl.SetEnabled(payloadJson),
@@ -321,6 +333,23 @@ internal static class ConversationsImpl
         }
     }
 
+    public static async Task<string> GetInterviewState(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+
+        try
+        {
+            var req = Json.Deserialize<GetInterviewStateRequest>(requestJson)
+                ?? throw new InputValidationException("getInterviewState 需要 conversationId");
+            var state = await InterviewStateRepository.LoadAsync(RuntimeHost.Current.Store, req.ConversationId, CancellationToken.None);
+            return Json.Ok(state);
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
     public static async Task<string> Create(string requestJson)
     {
         if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
@@ -454,7 +483,8 @@ internal static class ChatImpl
                         session.RegisterPlanWaiter,
                         token,
                         maxContextTokens,
-                        session.RegisterStudyWaiter))
+                        session.RegisterStudyWaiter,
+                        session.RegisterInterviewWaiter))
                     {
                         await session.Events.Writer.WriteAsync(evt, token);
                     }
@@ -659,6 +689,42 @@ internal static class ChatImpl
         }
     }
 
+    public static string SubmitInterviewSetup(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+
+        try
+        {
+            var req = Json.Deserialize<SubmitInterviewSetupRequest>(requestJson)
+                ?? throw new InputValidationException("submitInterviewSetup 缺少请求体");
+            if (string.IsNullOrWhiteSpace(req.RequestId))
+                throw new InputValidationException("requestId 不能为空");
+
+            var connId = string.IsNullOrWhiteSpace(req.Context?.ConnectionId) ? DefaultConnectionId : req.Context.ConnectionId;
+            var decision = new InterviewSetupDecisionDto(
+                req.Approved,
+                InterviewStateRepository.NormalizeCount(req.QuestionCount),
+                InterviewStateRepository.NormalizeMixMode(req.MixMode),
+                req.CustomInput);
+
+            var accepted = false;
+            foreach (var (_, session) in Streams)
+            {
+                if (session.ConnectionId == connId && session.TryCompleteInterview(req.RequestId, decision))
+                {
+                    accepted = true;
+                    break;
+                }
+            }
+
+            return Json.Ok(new { accepted });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
     internal static int ReleaseConnection(string connectionId)
     {
         var released = 0;
@@ -690,6 +756,7 @@ internal static class ChatImpl
         public CancellationToken Token { get; }
         private readonly ConcurrentDictionary<string, TaskCompletionSource<PlanDecisionDto>> _pendingPlans = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, TaskCompletionSource<StudyPlanDecisionDto>> _pendingStudies = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<InterviewSetupDecisionDto>> _pendingInterviews = new(StringComparer.Ordinal);
 
         public Channel<ChatStreamEvent> Events { get; } = Channel.CreateBounded<ChatStreamEvent>(
             new BoundedChannelOptions(256)
@@ -725,6 +792,16 @@ internal static class ChatImpl
         public bool TryCompleteStudy(string requestId, StudyPlanDecisionDto decision)
             => _pendingStudies.TryRemove(requestId, out var tcs) && tcs.TrySetResult(decision);
 
+        public TaskCompletionSource<InterviewSetupDecisionDto> RegisterInterviewWaiter(string requestId)
+        {
+            var tcs = new TaskCompletionSource<InterviewSetupDecisionDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingInterviews[requestId] = tcs;
+            return tcs;
+        }
+
+        public bool TryCompleteInterview(string requestId, InterviewSetupDecisionDto decision)
+            => _pendingInterviews.TryRemove(requestId, out var tcs) && tcs.TrySetResult(decision);
+
         public void Cancel()
         {
             lock (_gate)
@@ -735,10 +812,15 @@ internal static class ChatImpl
 
             foreach (var key in _pendingPlans.Keys)
             {
-                if (_pendingPlans.TryRemove(key, out var tcs))
-                {
-                    tcs.TrySetCanceled();
-                }
+                if (_pendingPlans.TryRemove(key, out var tcs)) tcs.TrySetCanceled();
+            }
+            foreach (var key in _pendingStudies.Keys)
+            {
+                if (_pendingStudies.TryRemove(key, out var tcs)) tcs.TrySetCanceled();
+            }
+            foreach (var key in _pendingInterviews.Keys)
+            {
+                if (_pendingInterviews.TryRemove(key, out var tcs)) tcs.TrySetCanceled();
             }
         }
 

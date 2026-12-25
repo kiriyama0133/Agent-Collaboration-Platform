@@ -18,7 +18,7 @@ import {
 import { createRemoteTaskReporter, useRemoteHost } from '@kiriyama-agent/remote-sdk'
 import { activateProject } from '@agent/fs'
 import { detectRuntime } from '@agent/platform'
-import { setActiveWorkspaceDir } from '@agent/tools'
+import { setActiveWorkspaceDir, type AgentFileChange } from '@agent/tools'
 import {
   CircleAlert,
   ClipboardPaste,
@@ -127,6 +127,8 @@ const {
   reset,
   reload,
   openFile,
+  revealAndOpenFile,
+  revealRequest,
   closeFile,
   togglePin,
   saveFile,
@@ -192,6 +194,23 @@ async function onSelect(node: FileTreeNode) {
 async function selectTab(path: string) {
   selectedPath.value = path
   await openFile(path)
+}
+
+function normalizeWorkspacePath(rawPath: string): string {
+  const cleaned = rawPath.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  return cleaned.startsWith('/') ? cleaned : `/${cleaned}`
+}
+
+async function openFileFromChat(rawPath: string) {
+  const normalized = normalizeWorkspacePath(rawPath)
+  await revealAndOpenFile(normalized)
+}
+
+async function onAgentFileChanged(change: AgentFileChange) {
+  await applyExternalChange(change)
+  if (change.after !== '' && /(^|\/)interview\/[^/]+\.ts$/i.test(change.path)) {
+    await revealAndOpenFile(normalizeWorkspacePath(change.path))
+  }
 }
 
 /** 只问有未保存改动的那一个标签，磁盘还是没动 */
@@ -568,6 +587,7 @@ watch(
                 :model-value="content"
                 :language="language"
                 :theme="theme"
+                :reveal-request="revealRequest"
                 class="absolute inset-0"
                 @update:model-value="setContent"
                 @save="save"
@@ -586,8 +606,9 @@ watch(
               :file-path="activePath"
               :file-name="activeName"
               :theme="theme"
-              @file-changed="applyExternalChange"
+              @file-changed="onAgentFileChanged"
               @workspace-changed="reload"
+              @open-file="openFileFromChat"
             />
           </template>
         </SplitPane>

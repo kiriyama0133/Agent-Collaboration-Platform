@@ -46,7 +46,8 @@ public sealed class AgentTurnRunner(
         Func<string, TaskCompletionSource<PlanDecisionDto>>? registerPlanWaiter = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default,
         int? requestedMaxContextTokens = null,
-        Func<string, TaskCompletionSource<StudyPlanDecisionDto>>? registerStudyWaiter = null)
+        Func<string, TaskCompletionSource<StudyPlanDecisionDto>>? registerStudyWaiter = null,
+        Func<string, TaskCompletionSource<InterviewSetupDecisionDto>>? registerInterviewWaiter = null)
     {
         var channel = Channel.CreateUnbounded<ChatStreamEvent>(new UnboundedChannelOptions
         {
@@ -63,6 +64,7 @@ public sealed class AgentTurnRunner(
             normalizedMode,
             registerPlanWaiter,
             registerStudyWaiter,
+            registerInterviewWaiter,
             channel.Writer,
             cancellationToken);
 
@@ -82,6 +84,7 @@ public sealed class AgentTurnRunner(
         string normalizedMode,
         Func<string, TaskCompletionSource<PlanDecisionDto>>? registerPlanWaiter,
         Func<string, TaskCompletionSource<StudyPlanDecisionDto>>? registerStudyWaiter,
+        Func<string, TaskCompletionSource<InterviewSetupDecisionDto>>? registerInterviewWaiter,
         ChannelWriter<ChatStreamEvent> writer,
         CancellationToken cancellationToken)
     {
@@ -108,6 +111,11 @@ public sealed class AgentTurnRunner(
             {
                 await AgentStudyWorkflow.ExecuteAsync(
                     BuildAgent, store, turn.ConversationId, trimmed.Messages, capabilities.Tools, state, registerStudyWaiter, writer, cancellationToken, capabilities.McpServerInstructions);
+            }
+            else if (normalizedMode == "interview")
+            {
+                await AgentInterviewWorkflow.ExecuteAsync(
+                    BuildAgent, store, turn.ConversationId, trimmed.Messages, capabilities.Tools, state, registerInterviewWaiter, writer, cancellationToken, capabilities.McpServerInstructions);
             }
             else
             {

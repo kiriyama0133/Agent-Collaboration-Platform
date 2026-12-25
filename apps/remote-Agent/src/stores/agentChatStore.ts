@@ -9,6 +9,10 @@ import {
 } from '@kiriyama-agent/remote-sdk'
 import type {
   MafAgentMode,
+  MafInterviewSetupDecisionDto,
+  MafInterviewSetupDecisionInput,
+  MafInterviewSetupProposalDto,
+  MafInterviewStateDto,
   MafPlanDecisionDto,
   MafPlanProposalDto,
   MafStudyPlanDecisionDto,
@@ -19,8 +23,10 @@ import type {
 import type { PluginPromptContribution } from '../contracts/slots'
 import type { AgentFileChange, AgentImage } from '@agent/tools'
 import {
+  loadAgentInterviewState,
   loadAgentStudyState,
   streamAgentTurn,
+  submitAgentInterviewSetup,
   submitAgentPlanDecision,
   submitAgentStudyDecision,
   type AgentPrompt,
@@ -78,6 +84,10 @@ export interface AgentMessage {
   studyPlan?: MafStudyPlanProposalDto
   studyPlanDecision?: MafStudyPlanDecisionDto
   submittingStudyPlan?: boolean
+  /** Interview 模式开场配置提案与确认状态 */
+  interviewSetup?: MafInterviewSetupProposalDto
+  interviewSetupDecision?: MafInterviewSetupDecisionDto
+  submittingInterviewSetup?: boolean
 }
 
 const MAX_UI_STEP_RESULT_CHARS = 12_000
@@ -146,6 +156,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
   const isRunning = ref(false)
   const mode = ref<MafAgentMode>('agent')
   const studyState = ref<MafStudyStateDto | null>(null)
+  const interviewState = ref<MafInterviewStateDto | null>(null)
   let currentAbort: AbortController | null = null
   let taskReporter: RemoteTaskReporter | null = null
   const activeBlobUrls: string[] = []
@@ -236,6 +247,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     conversations.value = []
     activeId.value = undefined
     studyState.value = null
+    interviewState.value = null
     historyError.value = undefined
     session.resetConversation()
   }
@@ -246,6 +258,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     messages.value = []
     activeId.value = undefined
     studyState.value = null
+    interviewState.value = null
     historyError.value = undefined
     session.resetConversation()
   }
@@ -258,15 +271,19 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     historyError.value = undefined
 
     try {
-      const [history, persistedStudy] = await Promise.all([
+      const [history, persistedStudy, persistedInterview] = await Promise.all([
         session.openConversation(id),
         loadAgentStudyState(id),
+        loadAgentInterviewState(id),
       ])
       clearBlobUrls()
       activeId.value = id
       messages.value = history.map(toMessage)
       studyState.value = persistedStudy ? markRaw(persistedStudy) : null
-      if (persistedStudy && persistedStudy.phase === 'learning') {
+      interviewState.value = persistedInterview ? markRaw(persistedInterview) : null
+      if (persistedInterview && persistedInterview.phase === 'interviewing') {
+        mode.value = 'interview'
+      } else if (persistedStudy && persistedStudy.phase === 'learning') {
         mode.value = 'study'
       }
     } catch (error) {
@@ -293,17 +310,20 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
         activeId.value = undefined
         messages.value = []
         studyState.value = null
+        interviewState.value = null
         return
       }
 
-      const [history, persistedStudy] = await Promise.all([
+      const [history, persistedStudy, persistedInterview] = await Promise.all([
         session.openConversation(targetId),
         loadAgentStudyState(targetId),
+        loadAgentInterviewState(targetId),
       ])
       clearBlobUrls()
       activeId.value = targetId
       messages.value = history.map(toMessage)
       studyState.value = persistedStudy ? markRaw(persistedStudy) : null
+      interviewState.value = persistedInterview ? markRaw(persistedInterview) : null
     } catch (error) {
       historyError.value = error instanceof Error ? error.message : String(error)
     } finally {
@@ -474,6 +494,23 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
       studyStateUpdated(nextState) {
         studyState.value = markRaw(nextState)
       },
+      interviewSetupRequested(setup) {
+        closeRunningSteps(reply)
+        reply.interviewSetup = markRaw(setup)
+        reply.interviewSetupDecision = undefined
+        reply.submittingInterviewSetup = false
+        taskReporter?.reportPlanWaiting(setup.title)
+      },
+      interviewSetupResolved(decision) {
+        reply.interviewSetupDecision = markRaw(decision)
+        reply.submittingInterviewSetup = false
+        if (decision.approved) {
+          taskReporter?.reportThinking()
+        }
+      },
+      interviewStateUpdated(nextState) {
+        interviewState.value = markRaw(nextState)
+      },
       delta(delta) {
         closeRunningSteps(reply, 'thought')
         reply.content += delta
@@ -579,11 +616,36 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     }
   }
 
+  async function decideInterviewSetup(messageId: string, input: MafInterviewSetupDecisionInput) {
+    const target = messages.value.find((item) => item.id === messageId)
+    if (!target?.interviewSetup || target.submittingInterviewSetup) return
+    target.submittingInterviewSetup = true
+    try {
+      const accepted = await submitAgentInterviewSetup(input)
+      if (accepted) {
+        target.interviewSetupDecision = markRaw({
+          approved: input.approved,
+          questionCount: input.questionCount,
+          mixMode: input.mixMode,
+          customInput: input.customInput ?? null,
+        })
+        if (input.approved) {
+          taskReporter?.reportThinking()
+        } else {
+          taskReporter?.clear()
+        }
+      }
+    } finally {
+      target.submittingInterviewSetup = false
+    }
+  }
+
   return {
     messages,
     isRunning,
     mode,
     studyState,
+    interviewState,
     conversations,
     activeId,
     loadingHistory,
@@ -592,6 +654,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     send,
     decidePlan,
     decideStudyPlan,
+    decideInterviewSetup,
     stop,
     open,
     restore,

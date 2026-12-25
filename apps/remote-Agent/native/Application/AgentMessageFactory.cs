@@ -88,7 +88,7 @@ internal static class AgentMessageFactory
         @"</?[\s｜|]*DSML[\s｜|]*[^>]*>",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    /// <summary>剥离部分模型（如 DeepSeek）在工具轮次耗尽或回退时泄漏到正文的原始 DSML 工具调用标记。</summary>
+    /// <summary>剥离部分模型（如 DeepSeek）在工具轮次耗尽或回退时泄漏到正文的原始 DSML 工具调用标记（用于整段文本）。</summary>
     public static string StripLeakedToolMarkup(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
@@ -96,5 +96,18 @@ internal static class AgentMessageFactory
         cleaned = DsmlTrailingRegex.Replace(cleaned, string.Empty);
         cleaned = DsmlTagRegex.Replace(cleaned, string.Empty);
         return cleaned.Trim();
+    }
+
+    /// <summary>
+    /// 流式分片专用 DSML 清洗：严禁 Trim 或丢弃纯空白/换行分片（否则会吃掉 Markdown 标题空格、换行与代码块围栏）。
+    /// </summary>
+    public static string StripLeakedToolMarkupChunk(string? chunk)
+    {
+        if (string.IsNullOrEmpty(chunk)) return string.Empty;
+        if (!chunk.Contains("DSML", StringComparison.OrdinalIgnoreCase)) return chunk;
+        var cleaned = DsmlBlockRegex.Replace(chunk, string.Empty);
+        cleaned = DsmlTrailingRegex.Replace(cleaned, string.Empty);
+        cleaned = DsmlTagRegex.Replace(cleaned, string.Empty);
+        return cleaned;
     }
 }

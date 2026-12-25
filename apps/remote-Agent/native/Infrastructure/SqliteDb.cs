@@ -122,6 +122,34 @@ public sealed class SqliteSessionStore : ISessionStore
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    public async Task<string?> GetInterviewStateJsonAsync(Guid conversationId, CancellationToken cancellationToken = default)
+    {
+        if (!_initialized || conversationId == Guid.Empty) return null;
+        await using var conn = await OpenConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT state_json FROM interview_states WHERE conversation_id = @cid LIMIT 1";
+        cmd.Parameters.AddWithValue("@cid", conversationId.ToString("D"));
+        return await cmd.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    public async Task SaveInterviewStateJsonAsync(Guid conversationId, string stateJson, CancellationToken cancellationToken = default)
+    {
+        if (!_initialized || conversationId == Guid.Empty) return;
+        await using var conn = await OpenConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO interview_states (conversation_id, state_json, updated_at)
+            VALUES (@cid, @state, @now)
+            ON CONFLICT(conversation_id) DO UPDATE SET
+              state_json = excluded.state_json,
+              updated_at = excluded.updated_at
+            """;
+        cmd.Parameters.AddWithValue("@cid", conversationId.ToString("D"));
+        cmd.Parameters.AddWithValue("@state", stateJson);
+        cmd.Parameters.AddWithValue("@now", ToUnixMs(DateTime.UtcNow));
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task<AgentSession?> GetAsync(Guid id, CancellationToken cancellationToken = default)
     {
         await using var conn = await OpenConnectionAsync(cancellationToken);
@@ -519,6 +547,13 @@ public sealed class SqliteSessionStore : ISessionStore
         """,
         """
         CREATE TABLE IF NOT EXISTS study_states (
+          conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          state_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS interview_states (
           conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
           state_json TEXT NOT NULL,
           updated_at INTEGER NOT NULL

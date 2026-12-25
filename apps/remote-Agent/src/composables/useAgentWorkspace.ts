@@ -641,11 +641,26 @@ function createAgentWorkspaceState() {
     if (!hadLocalEdits) tab.content = change.after
   }
 
-  /** 展开文件全部祖先目录、高亮文件树节点并在编辑器中打开（供顶部搜索框与面包屑跳转使用） */
-  async function revealAndOpenFile(path: string) {
-    await ensureAncestorsLoaded(path)
-    selectedPath.value = path
-    await openFile(path)
+  /** 展开文件全部祖先目录、高亮文件树节点并在编辑器中打开（供顶部搜索框、面包屑跳转与 open_file 工具使用） */
+  const revealRequest = ref<{ path: string; line: number; seq: number } | null>(null)
+  let revealSeq = 0
+
+  async function revealAndOpenFile(path: string, line?: number): Promise<boolean> {
+    const cleaned = path.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+    const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`
+    await ensureAncestorsLoaded(normalized)
+    selectedPath.value = normalized
+    await openFile(normalized)
+    const opened = activePath.value === normalized && !errorKey.value
+    if (opened) {
+      revealSeq += 1
+      revealRequest.value = {
+        path: normalized,
+        line: typeof line === 'number' && Number.isFinite(line) && line >= 1 ? Math.floor(line) : 1,
+        seq: revealSeq,
+      }
+    }
+    return opened
   }
 
   /** 在文件树中展开并定位某个目录节点（供顶部面包屑点击目录段使用） */
@@ -678,6 +693,7 @@ function createAgentWorkspaceState() {
     openFile,
     revealAndOpenFile,
     revealDirectory,
+    revealRequest,
     closeFile,
     togglePin,
     saveFile,

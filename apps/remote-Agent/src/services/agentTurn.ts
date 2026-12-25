@@ -3,6 +3,10 @@ import { toOutcome, type AgentFileChange, type AgentImage } from '@agent/tools'
 import type {
   AgentChatStreamEvent,
   MafAgentMode,
+  MafInterviewSetupDecisionDto,
+  MafInterviewSetupDecisionInput,
+  MafInterviewSetupProposalDto,
+  MafInterviewStateDto,
   MafPlanDecisionDto,
   MafPlanDecisionInput,
   MafPlanProposalDto,
@@ -36,6 +40,9 @@ export interface AgentTurnHandlers {
   studyPlanRequested?(plan: MafStudyPlanProposalDto): void
   studyPlanResolved?(decision: MafStudyPlanDecisionDto): void
   studyStateUpdated?(state: MafStudyStateDto): void
+  interviewSetupRequested?(setup: MafInterviewSetupProposalDto): void
+  interviewSetupResolved?(decision: MafInterviewSetupDecisionDto): void
+  interviewStateUpdated?(state: MafInterviewStateDto): void
   delta(text: string): void
   fileChanged(change: AgentFileChange): void
 }
@@ -75,6 +82,25 @@ export async function loadAgentStudyState(conversationId: string): Promise<MafSt
   if (!client.bridge.isAvailable) return null
   return client
     .invoke<MafStudyStateDto | null>('Conversations.getStudyState', { conversationId })
+    .catch(() => null)
+}
+
+export async function submitAgentInterviewSetup(input: MafInterviewSetupDecisionInput): Promise<boolean> {
+  const res = await getMafClient().invoke<{ accepted: boolean }>('Chat.submitInterviewSetup', {
+    requestId: input.requestId,
+    approved: input.approved,
+    questionCount: input.questionCount,
+    mixMode: input.mixMode,
+    customInput: input.customInput ?? null,
+  })
+  return res.accepted
+}
+
+export async function loadAgentInterviewState(conversationId: string): Promise<MafInterviewStateDto | null> {
+  const client = getMafClient()
+  if (!client.bridge.isAvailable) return null
+  return client
+    .invoke<MafInterviewStateDto | null>('Conversations.getInterviewState', { conversationId })
     .catch(() => null)
 }
 
@@ -177,6 +203,15 @@ function handleEvent(
       return
     case 'study_state_updated':
       if (event.studyState) handlers.studyStateUpdated?.(event.studyState)
+      return
+    case 'interview_setup_requested':
+      if (event.interviewSetup) handlers.interviewSetupRequested?.(event.interviewSetup)
+      return
+    case 'interview_setup_resolved':
+      if (event.interviewSetupDecision) handlers.interviewSetupResolved?.(event.interviewSetupDecision)
+      return
+    case 'interview_state_updated':
+      if (event.interviewState) handlers.interviewStateUpdated?.(event.interviewState)
       return
     case 'error':
       throw new Error(event.message ?? 'Agent 执行失败')

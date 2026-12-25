@@ -6,7 +6,7 @@ import type { MafAgentMode } from '../../contracts/maf'
 import type { ComposerToolbarSlotContext, PluginPromptContribution } from '../../contracts/slots'
 import { ArkPopover, toaster } from '@agent/design-system'
 import { useI18n } from '@agent/locales'
-import { AtSign, Blocks, FileText, GraduationCap, ListChecks, SendHorizontal, Sparkles, Square, X } from 'lucide-vue-next'
+import { AtSign, Blocks, ClipboardCheck, FileText, GraduationCap, ListChecks, SendHorizontal, Sparkles, Square, X } from 'lucide-vue-next'
 import { matchMentions, useFileMentions, type MentionFile } from '../../composables/useFileMentions'
 import { fileToAttachment, MAX_ATTACHMENTS } from '../../services/images'
 import type { AgentPrompt } from '../../services/agentTurn'
@@ -391,7 +391,9 @@ onMounted(autoGrow)
               props.placeholder ??
               (mode === 'plan'
                 ? '描述需求，AI 将先只读探查项目并生成可审批计划...'
-                : t('agent.chat.placeholder'))
+                : mode === 'interview'
+                  ? '输入面试主题（如：前端综合面试 / React 与浏览器原理），或直接开始...'
+                  : t('agent.chat.placeholder'))
             "
             class="block max-h-28 w-full resize-none bg-transparent px-3 pt-2 pb-1 text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
             @input="autoGrow(); syncMention()"
@@ -447,6 +449,21 @@ onMounted(autoGrow)
               >
                 <GraduationCap class="size-2.5" />
                 <span>Study</span>
+              </button>
+              <button
+                type="button"
+                :disabled="props.disabled"
+                class="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium transition-colors disabled:opacity-45"
+                :class="
+                  mode === 'interview'
+                    ? 'bg-card text-primary shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                title="Interview 模式：从知识库抽题，支持创建 TypeScript 手写题并在工作区实时编写与评审"
+                @click="mode = 'interview'"
+              >
+                <ClipboardCheck class="size-2.5" />
+                <span>Interview</span>
               </button>
             </div>
 

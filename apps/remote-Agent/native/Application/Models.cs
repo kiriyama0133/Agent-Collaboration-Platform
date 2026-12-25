@@ -227,6 +227,18 @@ public sealed record ChatStreamEvent
     [JsonPropertyName("studyState")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StudyStateDto? StudyState { get; init; }
+
+    [JsonPropertyName("interviewSetup")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InterviewSetupProposalDto? InterviewSetup { get; init; }
+
+    [JsonPropertyName("interviewSetupDecision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InterviewSetupDecisionDto? InterviewSetupDecision { get; init; }
+
+    [JsonPropertyName("interviewState")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InterviewStateDto? InterviewState { get; init; }
 }
 
 public static class ChatStreamEvents
@@ -280,7 +292,50 @@ public static class ChatStreamEvents
     public static ChatStreamEvent StudyPlanRequested(StudyPlanProposalDto plan) => new() { Event = "study_plan_requested", StudyPlan = plan };
     public static ChatStreamEvent StudyPlanResolved(StudyPlanDecisionDto decision) => new() { Event = "study_plan_resolved", StudyPlanDecision = decision };
     public static ChatStreamEvent StudyStateUpdated(StudyStateDto state) => new() { Event = "study_state_updated", StudyState = state };
+    public static ChatStreamEvent InterviewSetupRequested(InterviewSetupProposalDto setup) => new() { Event = "interview_setup_requested", InterviewSetup = setup };
+    public static ChatStreamEvent InterviewSetupResolved(InterviewSetupDecisionDto decision) => new() { Event = "interview_setup_resolved", InterviewSetupDecision = decision };
+    public static ChatStreamEvent InterviewStateUpdated(InterviewStateDto state) => new() { Event = "interview_state_updated", InterviewState = state };
 }
+
+public sealed record InterviewQuestionDto(
+    string Id,
+    int Index,
+    string Type,
+    string Title,
+    string Topic,
+    string? SourceRef = null,
+    string? FilePath = null,
+    string Status = "pending",
+    int? Score = null,
+    string? Feedback = null);
+
+public sealed record InterviewStateDto(
+    string Title,
+    string Phase,
+    int QuestionCount,
+    string MixMode,
+    string? TopicFocus,
+    IReadOnlyList<InterviewQuestionDto> Questions,
+    int CurrentIndex,
+    bool FollowUpUsed = false,
+    string? UserPreference = null,
+    IReadOnlyList<string>? PreviousAskedTitles = null);
+
+public sealed record InterviewSetupProposalDto(
+    string RequestId,
+    string Title,
+    string Summary,
+    int RecommendedCount,
+    string RecommendedMixMode,
+    IReadOnlyList<string> SuggestedTopics,
+    bool RagAvailable,
+    string Question);
+
+public sealed record InterviewSetupDecisionDto(
+    bool Approved,
+    int QuestionCount,
+    string MixMode,
+    string? CustomInput = null);
 
 public static class SessionContent
 {

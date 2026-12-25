@@ -1,6 +1,6 @@
 import type { ChatStreamEvent } from '@kiriyama-agent/remote-sdk'
 
-export type MafAgentMode = 'agent' | 'plan' | 'study'
+export type MafAgentMode = 'agent' | 'plan' | 'study' | 'interview'
 
 export interface MafPlanStepDto {
   id: string
@@ -104,10 +104,66 @@ export interface MafStudyPlanDecisionInput {
   customInput?: string | null
 }
 
+export type MafInterviewMixMode = 'mixed' | 'coding' | 'theory'
+
+export interface MafInterviewQuestionDto {
+  id: string
+  index: number
+  type: 'theory' | 'coding'
+  title: string
+  topic: string
+  sourceRef?: string | null
+  filePath?: string | null
+  status: 'pending' | 'in_progress' | 'answered' | 'skipped'
+  score?: number | null
+  feedback?: string | null
+}
+
+export interface MafInterviewStateDto {
+  title: string
+  phase: 'setup' | 'interviewing' | 'completed'
+  questionCount: number
+  mixMode: MafInterviewMixMode
+  topicFocus?: string | null
+  questions: MafInterviewQuestionDto[]
+  currentIndex: number
+  followUpUsed: boolean
+  userPreference?: string | null
+}
+
+export interface MafInterviewSetupProposalDto {
+  requestId: string
+  title: string
+  summary: string
+  recommendedCount: number
+  recommendedMixMode: MafInterviewMixMode
+  suggestedTopics: string[]
+  ragAvailable: boolean
+  question: string
+}
+
+export interface MafInterviewSetupDecisionDto {
+  approved: boolean
+  questionCount: number
+  mixMode: MafInterviewMixMode
+  customInput?: string | null
+}
+
+export interface MafInterviewSetupDecisionInput {
+  requestId: string
+  approved: boolean
+  questionCount: number
+  mixMode: MafInterviewMixMode
+  customInput?: string | null
+}
+
 export interface AgentChatStreamEvent extends ChatStreamEvent {
   plan?: MafPlanProposalDto
   planDecision?: MafPlanDecisionDto
   studyPlan?: MafStudyPlanProposalDto
   studyPlanDecision?: MafStudyPlanDecisionDto
   studyState?: MafStudyStateDto
+  interviewSetup?: MafInterviewSetupProposalDto
+  interviewSetupDecision?: MafInterviewSetupDecisionDto
+  interviewState?: MafInterviewStateDto
 }

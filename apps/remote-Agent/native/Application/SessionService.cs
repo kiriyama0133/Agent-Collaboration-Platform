@@ -14,6 +14,8 @@ public interface ISessionStore
     Task PersistTurnAsync(AgentTurnPersistRecord turn, CancellationToken cancellationToken = default);
     Task<string?> GetStudyStateJsonAsync(Guid conversationId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
     Task SaveStudyStateJsonAsync(Guid conversationId, string stateJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    Task<string?> GetInterviewStateJsonAsync(Guid conversationId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+    Task SaveInterviewStateJsonAsync(Guid conversationId, string stateJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
     string? ReadSetting(string key) => null;
     void WriteSetting(string key, string valueJson) { }
 }

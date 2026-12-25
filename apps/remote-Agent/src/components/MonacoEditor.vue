@@ -101,6 +101,7 @@ const props = defineProps<{
   modelValue: string
   language: string
   theme: 'light' | 'dark'
+  revealRequest?: { path: string; line: number; seq: number } | null
 }>()
 
 const emit = defineEmits<{
@@ -212,6 +213,21 @@ async function attachModelForPath(targetPath: string, value: string, language: s
   currentModelPath = targetPath
   touchLru(targetPath)
   evictOverflowModels(targetPath)
+  applyRevealIfNeeded()
+}
+
+let lastAppliedRevealSeq = 0
+
+function applyRevealIfNeeded() {
+  const req = props.revealRequest
+  if (!req || !editor || req.seq === lastAppliedRevealSeq || req.path !== currentModelPath) return
+  const model = editor.getModel()
+  if (!model || model.isDisposed()) return
+  lastAppliedRevealSeq = req.seq
+  const lineNumber = Math.max(1, Math.min(req.line, model.getLineCount()))
+  editor.revealLineInCenter(lineNumber)
+  editor.setPosition({ lineNumber, column: 1 })
+  editor.focus()
 }
 
 onMounted(() => {
@@ -287,6 +303,11 @@ watch(
 watch(
   () => props.theme,
   () => monaco.editor.setTheme(themeName())
+)
+
+watch(
+  () => props.revealRequest?.seq,
+  () => applyRevealIfNeeded()
 )
 
 // 关闭标签时立即销毁对应的 ITextModel，防止内存堆积

@@ -39,16 +39,31 @@ import type { AgentMessage } from '../stores/agentChatStore'
 import { useAgentChatStore } from '../stores/agentChatStore'
 import ChatComposer from './chat/ChatComposer.vue'
 import AttachmentPreview from './chat/AttachmentPreview.vue'
+import InterviewProgressBar from './interview/InterviewProgressBar.vue'
+import InterviewSetupCard from './interview/InterviewSetupCard.vue'
 import StudyCurriculumCard from './study/StudyCurriculumCard.vue'
 import StudyKnowledgeMap from './study/StudyKnowledgeMap.vue'
 
 const props = defineProps<{ filePath?: string; fileName?: string; theme?: 'light' | 'dark' }>()
 
-const emit = defineEmits<{ fileChanged: [change: AgentFileChange]; workspaceChanged: [] }>()
+const emit = defineEmits<{
+  fileChanged: [change: AgentFileChange]
+  workspaceChanged: []
+  openFile: [filePath: string]
+}>()
 
 const { t } = useI18n()
 const store = useAgentChatStore()
-const { messages, isRunning, conversations, activeId, loadingHistory, historyError, studyState } = storeToRefs(store)
+const {
+  messages,
+  isRunning,
+  conversations,
+  activeId,
+  loadingHistory,
+  historyError,
+  studyState,
+  interviewState,
+} = storeToRefs(store)
 
 const composer = ref<InstanceType<typeof ChatComposer>>()
 const studyMapExpanded = ref(true)
@@ -71,6 +86,16 @@ function sendStudyAction(actionTag: string, displayPrompt?: string) {
   onSubmit({
     text,
     mode: 'study',
+    references: [],
+    attachments: [],
+  })
+}
+
+function sendInterviewAction(actionTag: 'submit_code' | 'hint' | 'skip' | 'finish', displayPrompt: string) {
+  if (isRunning.value) return
+  onSubmit({
+    text: `[INTERVIEW_ACTION:${actionTag}] ${displayPrompt}`,
+    mode: 'interview',
     references: [],
     attachments: [],
   })
@@ -340,6 +365,14 @@ function nameOf(path: string) {
                 @decide="(decision) => store.decideStudyPlan(message.id, decision)"
               />
 
+              <InterviewSetupCard
+                v-if="message.interviewSetup"
+                :setup="message.interviewSetup"
+                :decision="message.interviewSetupDecision"
+                :submitting="message.submittingInterviewSetup"
+                @decide="(decision) => store.decideInterviewSetup(message.id, decision)"
+              />
+
               <MarkdownRender
                 v-if="message.content"
                 mode="chat"
@@ -423,6 +456,15 @@ function nameOf(path: string) {
         </button>
       </div>
     </div>
+
+    <!-- Interview 模式进度与交互动作条 -->
+    <InterviewProgressBar
+      v-if="store.mode === 'interview' && interviewState && interviewState.phase === 'interviewing'"
+      :state="interviewState"
+      :disabled="isRunning"
+      @action="sendInterviewAction"
+      @open-file="(path) => emit('openFile', path)"
+    />
 
     <ChatComposer
       ref="composer"
