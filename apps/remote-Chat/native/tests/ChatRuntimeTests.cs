@@ -50,10 +50,11 @@ public sealed class ChatRuntimeTests
         var currentUser = new ChatMessage(ChatRole.User, "请看截图修改按钮");
         var toolImage = new ChatMessage(ChatRole.User, "工具截图")
         {
-            AdditionalProperties = new AdditionalPropertiesDictionary { [ChatContextWindow.SyntheticImageFlag] = true }
+            AdditionalProperties = new AdditionalPropertiesDictionary { [ContextMetadataKeys.SyntheticImageFlag] = true }
         };
 
-        var trimmed = ChatContextWindow.Trim([oldUser, oldAssistant, currentUser, toolImage], budgetTokens: 500);
+        var trimmer = new SlidingGroupContextTrimmer(new HeuristicTokenEstimator());
+        var trimmed = trimmer.Trim([oldUser, oldAssistant, currentUser, toolImage], budgetTokens: 500);
 
         Assert.Equal(2, trimmed.Messages.Count);
         Assert.Same(currentUser, trimmed.Messages[0]);
@@ -155,7 +156,17 @@ public sealed class ChatRuntimeTests
                 return "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"我看到了图片内容\"}}]}\n\ndata: [DONE]\n\n";
             });
             var provider = new TransportClientProvider(handler);
-            var runner = new ChatTurnRunner(provider, aiSettings, store, [], NullLogger<ChatTurnRunner>.Instance);
+            var estimator = new HeuristicTokenEstimator();
+            var runner = new ChatTurnRunner(
+                provider,
+                aiSettings,
+                store,
+                [],
+                new SlidingGroupContextTrimmer(estimator),
+                estimator,
+                new MafChatAgentRunner(),
+                writer => new ChannelChatEventPublisher(writer),
+                NullLogger<ChatTurnRunner>.Instance);
 
             // 第 1 轮：配置 deepseek-flash（即使指向 api.deepseek.com）发送附图，必须原样直传 image_url，绝不退化为纯文本提示
             var att = new ChatAttachment("pixel.png", "image/png", SamplePngDataUrl, 68);
@@ -198,7 +209,17 @@ public sealed class ChatRuntimeTests
             var handler = new StubSseHandler(_ =>
                 "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"大上下文通过\"}}]}\n\ndata: [DONE]\n\n");
             var provider = new TransportClientProvider(handler);
-            var runner = new ChatTurnRunner(provider, aiSettings, store, [], NullLogger<ChatTurnRunner>.Instance);
+            var estimator = new HeuristicTokenEstimator();
+            var runner = new ChatTurnRunner(
+                provider,
+                aiSettings,
+                store,
+                [],
+                new SlidingGroupContextTrimmer(estimator),
+                estimator,
+                new MafChatAgentRunner(),
+                writer => new ChannelChatEventPublisher(writer),
+                NullLogger<ChatTurnRunner>.Instance);
 
             // 构造超过 30,000 估算 token 的大文本（宽字符 1 字 = 1 token）
             var largeChinesePrompt = new string('中', 30_000);

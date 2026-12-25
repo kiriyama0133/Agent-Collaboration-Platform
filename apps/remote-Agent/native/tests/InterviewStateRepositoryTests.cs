@@ -2,8 +2,11 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Maf.Agent.Application;
+using Maf.Agent.Application.Abstractions.Workflows;
+using Maf.Agent.Application.Services;
 using Maf.Agent.Domain;
 using Maf.Agent.Infrastructure;
+using Maf.Agent.Infrastructure.Workflows.Maf;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -12,6 +15,45 @@ namespace Maf.Agent.Tests;
 
 public sealed class InterviewStateRepositoryTests
 {
+    private static AgentTurnRunner CreateRunner(
+        IAiClientProvider provider,
+        IAiSettings aiSettings,
+        ISessionStore store,
+        IClientToolBroker broker,
+        IEnumerable<IAgentWorkflowStrategy>? workflows = null)
+    {
+        ITokenEstimator estimator = new HeuristicTokenEstimator();
+        IContextWindowTrimmer defaultTrimmer = new SlidingGroupContextTrimmer(estimator);
+        IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(defaultTrimmer, maxTrailingMessages: 4);
+        ILlmStructuredOutputParser parser = new LlmStructuredOutputParser();
+        IStudyStateRepository studyRepo = new SessionStudyStateRepository(store);
+        IInterviewStateRepository interviewRepo = new SessionInterviewStateRepository(store);
+        ILearningStateTransitionService studyTransitions = new LearningStateTransitionService();
+        var planValidator = new PlanProposalValidator();
+        var validator = new CurriculumValidator();
+        var interviewValidator = new InterviewValidator();
+        IMafExecutorAdapter executorAdapter = new MafExecutorAdapter();
+        var registered = workflows ??
+        [
+            new DirectAgentWorkflowStrategy(),
+            new AgentPlanWorkflow(parser, planValidator, executorAdapter),
+            new AgentStudyWorkflow(studyRepo, parser, studyTransitions, validator, executorAdapter),
+            new AgentInterviewWorkflow(interviewRepo, interviewTrimmer, parser, interviewValidator, executorAdapter)
+        ];
+        return new AgentTurnRunner(
+            provider,
+            aiSettings,
+            store,
+            [],
+            broker,
+            defaultTrimmer,
+            estimator,
+            registered,
+            builder => new MafAgentRunner(builder),
+            writer => new ChannelChatEventPublisher(writer),
+            NullLogger<AgentTurnRunner>.Instance);
+    }
+
     [Theory]
     [InlineData("[INTERVIEW_ACTION:submit_code] 我已写完代码", "submit_code")]
     [InlineData("[INTERVIEW_ACTION:hint]", "hint")]
@@ -83,7 +125,8 @@ public sealed class InterviewStateRepositoryTests
             var session = AgentSession.Create("proj-interview", "前端面试", "gpt-4o");
             await store.InsertAsync(session);
 
-            Assert.Null(await InterviewStateRepository.LoadAsync(store, session.Id, CancellationToken.None));
+            var repo = new SessionInterviewStateRepository(store);
+            Assert.Null(await repo.LoadAsync(session.Id, CancellationToken.None));
 
             var state = new InterviewStateDto(
                 Title: "React 与 TypeScript",
@@ -98,9 +141,9 @@ public sealed class InterviewStateRepositoryTests
                 CurrentIndex: 0,
                 FollowUpUsed: false);
 
-            await InterviewStateRepository.SaveAsync(store, session.Id, state, CancellationToken.None);
+            await repo.SaveAsync(session.Id, state, CancellationToken.None);
 
-            var loaded = await InterviewStateRepository.LoadAsync(store, session.Id, CancellationToken.None);
+            var loaded = await repo.LoadAsync(session.Id, CancellationToken.None);
             Assert.NotNull(loaded);
             Assert.Equal("interviewing", loaded.Phase);
             Assert.Equal("React 与 TypeScript", loaded.Title);
@@ -128,13 +171,7 @@ public sealed class InterviewStateRepositoryTests
             var created = await sessions.CreateAsync("proj-interview-e2e", "前端模拟面试", null);
 
             var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
-            var runner = new AgentTurnRunner(
-                new FakeInterviewProvider(),
-                aiSettings,
-                store,
-                [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+            var runner = CreateRunner(new FakeInterviewProvider(), aiSettings, store, broker);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "开始前端面试", 40, null);
             var waiters = new Dictionary<string, TaskCompletionSource<InterviewSetupDecisionDto>>();
@@ -191,7 +228,7 @@ public sealed class InterviewStateRepositoryTests
             Assert.Equal(2, updatedState.Questions.Count);
             Assert.NotEmpty(reply.ToString());
 
-            var persisted = await InterviewStateRepository.LoadAsync(store, created.Id, CancellationToken.None);
+            var persisted = await new SessionInterviewStateRepository(store).LoadAsync(created.Id, CancellationToken.None);
             Assert.NotNull(persisted);
             Assert.Equal("interviewing", persisted!.Phase);
         }
@@ -225,6 +262,28 @@ public sealed class InterviewStateRepositoryTests
         Assert.Equal(4, followUpSlice.Count);
         Assert.Equal("第 2 题：请解释浏览器重排重绘", followUpSlice[0].Text);
         Assert.DoesNotContain(followUpSlice, m => (m.Text ?? string.Empty).Contains("上一轮最终评估报告"));
+    }
+
+    [Fact]
+    public void InterviewContextTrimmer_OverloadsDefaultTrimmingWithTrailingCap()
+    {
+        ITokenEstimator estimator = new HeuristicTokenEstimator();
+        IContextWindowTrimmer inner = new SlidingGroupContextTrimmer(estimator);
+        IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(inner, maxTrailingMessages: 2);
+
+        var messages = new List<ChatMessage>
+        {
+            new(ChatRole.User, "Round 1 start"),
+            new(ChatRole.Assistant, "Round 1 report"),
+            new(ChatRole.Assistant, "Q1 prompt"),
+            new(ChatRole.User, "Q1 answer")
+        };
+
+        var trimmed = interviewTrimmer.Trim(messages, budgetTokens: null);
+        Assert.Equal(2, trimmed.Messages.Count);
+        Assert.Equal(2, trimmed.DroppedMessages);
+        Assert.Equal("Q1 prompt", trimmed.Messages[0].Text);
+        Assert.Equal("Q1 answer", trimmed.Messages[1].Text);
     }
 
     [Fact]
@@ -263,17 +322,11 @@ public sealed class InterviewStateRepositoryTests
                 ],
                 CurrentIndex: 1,
                 FollowUpUsed: false);
-            await InterviewStateRepository.SaveAsync(store, created.Id, round1Completed, CancellationToken.None);
+            await new SessionInterviewStateRepository(store).SaveAsync(created.Id, round1Completed, CancellationToken.None);
 
             var provider = new SecondRoundInspectProvider();
             var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
-            var runner = new AgentTurnRunner(
-                provider,
-                aiSettings,
-                store,
-                [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+            var runner = CreateRunner(provider, aiSettings, store, broker);
 
             var preparedBase = await sessions.PrepareTurnAsync(created.Id, "再来一轮全新的前端面试", 40, null);
             var prepared = preparedBase with

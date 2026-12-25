@@ -2,8 +2,11 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Maf.Agent.Application;
+using Maf.Agent.Application.Abstractions.Workflows;
+using Maf.Agent.Application.Services;
 using Maf.Agent.Domain;
 using Maf.Agent.Infrastructure;
+using Maf.Agent.Infrastructure.Workflows.Maf;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -12,6 +15,48 @@ namespace Maf.Agent.Tests;
 
 public sealed class AgentRuntimeTests
 {
+    private static AgentTurnRunner CreateRunner(
+        IAiClientProvider provider,
+        IAiSettings aiSettings,
+        ISessionStore store,
+        IEnumerable<IAgentTool> serverTools,
+        IClientToolBroker broker,
+        IMcpToolProvider? mcp = null,
+        IEnumerable<IAgentWorkflowStrategy>? workflows = null)
+    {
+        ITokenEstimator estimator = new HeuristicTokenEstimator();
+        IContextWindowTrimmer trimmer = new SlidingGroupContextTrimmer(estimator);
+        IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(trimmer, maxTrailingMessages: 4);
+        ILlmStructuredOutputParser parser = new LlmStructuredOutputParser();
+        IStudyStateRepository studyRepo = new SessionStudyStateRepository(store);
+        IInterviewStateRepository interviewRepo = new SessionInterviewStateRepository(store);
+        ILearningStateTransitionService studyTransitions = new LearningStateTransitionService();
+        var planValidator = new PlanProposalValidator();
+        var validator = new CurriculumValidator();
+        var interviewValidator = new InterviewValidator();
+        IMafExecutorAdapter executorAdapter = new MafExecutorAdapter();
+        var registered = workflows ??
+        [
+            new DirectAgentWorkflowStrategy(),
+            new AgentPlanWorkflow(parser, planValidator, executorAdapter),
+            new AgentStudyWorkflow(studyRepo, parser, studyTransitions, validator, executorAdapter),
+            new AgentInterviewWorkflow(interviewRepo, interviewTrimmer, parser, interviewValidator, executorAdapter)
+        ];
+        return new AgentTurnRunner(
+            provider,
+            aiSettings,
+            store,
+            serverTools,
+            broker,
+            trimmer,
+            estimator,
+            registered,
+            builder => new MafAgentRunner(builder),
+            writer => new ChannelChatEventPublisher(writer),
+            NullLogger<AgentTurnRunner>.Instance,
+            mcp);
+    }
+
     [Fact]
     public void ClientToolBroker_IsolatesByProjectIdAndValidatesSchema()
     {
@@ -66,10 +111,11 @@ public sealed class AgentRuntimeTests
         var toolRes = new ChatMessage(ChatRole.Tool, [new FunctionResultContent("c1", "ok")]);
         var screenshot = new ChatMessage(ChatRole.User, "capture_screenshot 返回的图片：")
         {
-            AdditionalProperties = new AdditionalPropertiesDictionary { [AgentContextWindow.SyntheticImageFlag] = true }
+            AdditionalProperties = new AdditionalPropertiesDictionary { [ContextMetadataKeys.SyntheticImageFlag] = true }
         };
 
-        var trimmed = AgentContextWindow.Trim([oldTurn, currentQuestion, toolCall, toolRes, screenshot], budgetTokens: 600);
+        var trimmer = new SlidingGroupContextTrimmer(new HeuristicTokenEstimator());
+        var trimmed = trimmer.Trim([oldTurn, currentQuestion, toolCall, toolRes, screenshot], budgetTokens: 600);
 
         Assert.Equal(4, trimmed.Messages.Count);
         Assert.Same(currentQuestion, trimmed.Messages[0]);
@@ -125,13 +171,12 @@ public sealed class AgentRuntimeTests
             broker.Register("wc:test", "proj-web", [Decl("capture_app_view")]);
 
             var fakeProvider = new ScreenshotInspectClientProvider(broker);
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 fakeProvider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             var userImg = new ChatAttachment("upload.png", "image/png", SamplePngDataUrl, 68);
             var prepared = await sessions.PrepareTurnAsync(created.Id, "看看附图并截图核对", 40, [userImg]);
@@ -204,7 +249,7 @@ public sealed class AgentRuntimeTests
             }
 
             SawToolScreenshotBytes = list.Any(m =>
-                m.AdditionalProperties?.ContainsKey(AgentContextWindow.SyntheticImageFlag) == true
+                m.AdditionalProperties?.ContainsKey(ContextMetadataKeys.SyntheticImageFlag) == true
                 && m.Contents.Any(c => c is DataContent));
             _ = broker;
             await Task.Yield();
@@ -233,13 +278,12 @@ public sealed class AgentRuntimeTests
             broker.Register("wc:plan", "proj-plan", [Decl("read_file"), Decl("write_file")]);
 
             var planProvider = new PlanWorkflowInspectProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 planProvider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "帮我重构登录表单", 40, null);
             var pendingWaiters = new Dictionary<string, TaskCompletionSource<PlanDecisionDto>>();
@@ -377,13 +421,12 @@ public sealed class AgentRuntimeTests
             broker.Register("wc:parallel", "proj-parallel", [Decl("read_file_a"), Decl("read_file_b")]);
 
             var parallelProvider = new ParallelToolsInspectProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 parallelProvider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "并行读取两个文件", 40, null);
 
@@ -545,13 +588,12 @@ public sealed class AgentRuntimeTests
 
             var stubMcp = new StubMcpToolProvider();
             var inspectProvider = new NativeMcpCallProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 inspectProvider,
                 aiSettings,
                 store,
                 [],
                 broker,
-                NullLogger<AgentTurnRunner>.Instance,
                 stubMcp);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "检查页面 WebMCP 工具并截图验证", 40, null);
@@ -637,7 +679,7 @@ public sealed class AgentRuntimeTests
             }
 
             SawMcpScreenshotBytes = list.Any(m =>
-                m.AdditionalProperties?.ContainsKey(AgentContextWindow.SyntheticImageFlag) == true
+                m.AdditionalProperties?.ContainsKey(ContextMetadataKeys.SyntheticImageFlag) == true
                 && m.Contents.Any(c => c is DataContent { MediaType: "image/png" }));
             await Task.Yield();
             yield return new ChatResponseUpdate(ChatRole.Assistant, "WebMCP 调用与截图验证成功");
@@ -665,13 +707,12 @@ public sealed class AgentRuntimeTests
             broker.Register("wc:batch", "proj-batch", [Decl("read_a"), Decl("read_b"), Decl("read_c")]);
 
             var provider = new ConcurrentBatchFailureRecoveryProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 provider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "并行试探三个文件", 40, null);
             var events = new List<ChatStreamEvent>();
@@ -723,13 +764,12 @@ public sealed class AgentRuntimeTests
             var broker = new ClientToolBroker(NullLogger<ClientToolBroker>.Instance);
 
             var spyProvider = new CountingUpstreamProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 spyProvider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, new string('超', 200), 40, null);
             var events = new List<ChatStreamEvent>();
@@ -767,13 +807,12 @@ public sealed class AgentRuntimeTests
             broker.Register("wc:shots", "proj-shots", [Decl("capture_app_view")]);
 
             var multiShotProvider = new MultiRoundScreenshotProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 multiShotProvider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "连续截三次图后总结", 40, null);
             var reply = new StringBuilder();
@@ -824,13 +863,12 @@ public sealed class AgentRuntimeTests
             broker.Register("wc:stuck", "proj-stuck", [Decl("read_missing")]);
 
             var provider = new AlwaysFailingRoundsProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 provider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "反复读不存在的文件", 40, null);
             var events = new List<ChatStreamEvent>();
@@ -977,7 +1015,7 @@ public sealed class AgentRuntimeTests
             }
 
             FinalSyntheticImageCount = list.Count(m =>
-                m.AdditionalProperties?.ContainsKey(AgentContextWindow.SyntheticImageFlag) == true);
+                m.AdditionalProperties?.ContainsKey(ContextMetadataKeys.SyntheticImageFlag) == true);
             yield return new ChatResponseUpdate(ChatRole.Assistant, "已完成有界截图检查");
         }
 
@@ -1008,13 +1046,12 @@ public sealed class AgentRuntimeTests
             ]);
 
             var studyProvider = new StudyWorkflowInspectProvider();
-            var runner = new AgentTurnRunner(
+            var runner = CreateRunner(
                 studyProvider,
                 aiSettings,
                 store,
                 [],
-                broker,
-                NullLogger<AgentTurnRunner>.Instance);
+                broker);
 
             // Round 1：开课建图 → RequestPort 暂停 → 跳过 u1、从 u2 开始 → 落盘 StudyState 并讲解 u2
             var prepared1 = await sessions.PrepareTurnAsync(created.Id, "我想系统学习 FunctionInvokingChatClient", 40, null);
@@ -1073,7 +1110,8 @@ public sealed class AgentRuntimeTests
             Assert.Contains("为什么需要包装为 AIFunction", latestState.LastQuestion ?? string.Empty);
 
             // 验证跨回合持久化：从 SQLite 重新读取 StudyState
-            var persisted = await StudyStateRepository.LoadAsync(store, created.Id, CancellationToken.None);
+            var studyRepo = new SessionStudyStateRepository(store);
+            var persisted = await studyRepo.LoadAsync(created.Id, CancellationToken.None);
             Assert.NotNull(persisted);
             Assert.Equal(1, persisted!.CurrentUnitIndex);
 
@@ -1185,7 +1223,11 @@ public sealed class AgentRuntimeTests
         Assert.Equal(string.Empty, AgentMessageFactory.StripLeakedToolMarkup(leakedFullwidth));
         Assert.Equal("保留正文", AgentMessageFactory.StripLeakedToolMarkup("保留正文\n" + leakedFullwidth));
 
-        var proposal = AgentStudyWorkflow.ParseStudyPlanProposal(leakedAscii);
+        var parser = new LlmStructuredOutputParser();
+        var parsed = parser.ParseCurriculum(leakedAscii);
+        var proposal = new CurriculumValidator().ValidateOrFallback(
+            parsed.IsSuccess ? parsed.Value : null,
+            parser.SanitizePlainText(leakedAscii));
         Assert.DoesNotContain("DSML", proposal.Summary, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("已生成三阶段脚手架学习路线。", proposal.Summary);
     }

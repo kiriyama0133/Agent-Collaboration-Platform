@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Maf.Design.Application;
+using Maf.Design.Application.Services;
 using Maf.Design.Domain;
 using Maf.Design.Infrastructure;
 using Microsoft.Extensions.AI;
@@ -78,11 +79,18 @@ public sealed class DesignRuntimeTests
             broker.Register("wc:design-parallel", "openpencil:c-parallel", [Decl("pencil_draw_frame"), Decl("pencil_draw_text")]);
 
             var parallelProvider = new ParallelCanvasToolsInspectProvider();
+            var estimator = new HeuristicTokenEstimator();
+            var trimmer = new SlidingGroupContextTrimmer(estimator);
             var runner = new DesignTurnRunner(
                 parallelProvider,
                 aiSettings,
                 store,
                 broker,
+                trimmer,
+                estimator,
+                [new DirectDesignWorkflowStrategy(), new DesignPlanWorkflow(new LlmDesignPlanParser(), new DesignPlanValidator())],
+                builder => new MafDesignAgentRunner(builder),
+                writer => new ChannelChatEventPublisher(writer),
                 NullLogger<DesignTurnRunner>.Instance);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "并行绘制卡片与标题", 40, null);
@@ -192,11 +200,18 @@ public sealed class DesignRuntimeTests
             broker.Register("wc:design-batch", "openpencil:c-batch", [Decl("pencil_get_nodes"), Decl("pencil_update_nodes"), Decl("pencil_check_layout")]);
 
             var provider = new DesignBatchFailureRecoveryProvider();
+            var estimator = new HeuristicTokenEstimator();
+            var trimmer = new SlidingGroupContextTrimmer(estimator);
             var runner = new DesignTurnRunner(
                 provider,
                 aiSettings,
                 store,
                 broker,
+                trimmer,
+                estimator,
+                [new DirectDesignWorkflowStrategy(), new DesignPlanWorkflow(new LlmDesignPlanParser(), new DesignPlanValidator())],
+                builder => new MafDesignAgentRunner(builder),
+                writer => new ChannelChatEventPublisher(writer),
                 NullLogger<DesignTurnRunner>.Instance);
 
             var prepared = await sessions.PrepareTurnAsync(created.Id, "批量查节点并修复", 40, null);

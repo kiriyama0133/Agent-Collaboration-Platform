@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Maf.Agent.Application;
 using Maf.Agent.Domain;
+using Maf.Agent.Native.Presentation;
 using Microsoft.Extensions.Logging;
 using Microsoft.JavaScript.NodeApi;
 
@@ -324,8 +325,8 @@ internal static class ConversationsImpl
         {
             var req = Json.Deserialize<GetStudyStateRequest>(requestJson)
                 ?? throw new InputValidationException("getStudyState 需要 conversationId");
-            var state = await StudyStateRepository.LoadAsync(RuntimeHost.Current.Store, req.ConversationId, CancellationToken.None);
-            return Json.Ok(state);
+            var state = await RuntimeHost.Current.StudyStates.LoadAsync(req.ConversationId, CancellationToken.None);
+            return Json.Ok(state is null ? null : StreamEventPresenter.ToWire(state));
         }
         catch (Exception ex)
         {
@@ -341,8 +342,8 @@ internal static class ConversationsImpl
         {
             var req = Json.Deserialize<GetInterviewStateRequest>(requestJson)
                 ?? throw new InputValidationException("getInterviewState 需要 conversationId");
-            var state = await InterviewStateRepository.LoadAsync(RuntimeHost.Current.Store, req.ConversationId, CancellationToken.None);
-            return Json.Ok(state);
+            var state = await RuntimeHost.Current.InterviewStates.LoadAsync(req.ConversationId, CancellationToken.None);
+            return Json.Ok(state is null ? null : StreamEventPresenter.ToWire(state));
         }
         catch (Exception ex)
         {
@@ -534,7 +535,7 @@ internal static class ChatImpl
         try
         {
             var evt = await session.Events.Reader.ReadAsync();
-            return Json.Ok(evt);
+            return Json.Ok(StreamEventPresenter.ToWire(evt));
         }
         catch (ChannelClosedException)
         {

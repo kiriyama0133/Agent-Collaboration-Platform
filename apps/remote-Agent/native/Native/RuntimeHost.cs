@@ -8,8 +8,11 @@ using System.Runtime.Loader;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Maf.Agent.Application;
+using Maf.Agent.Application.Abstractions.Workflows;
+using Maf.Agent.Application.Services;
 using Maf.Agent.Domain;
 using Maf.Agent.Infrastructure;
+using Maf.Agent.Infrastructure.Workflows.Maf;
 using Microsoft.Extensions.Logging;
 
 namespace Maf.Agent.Native;
@@ -157,9 +160,39 @@ internal static class RuntimeHost
             IAgentTool[] serverTools = [new GetCurrentTimeTool(), new WebSearchTool(searchClient, searchSettings)];
 
             var sessions = new SessionService(store, aiSettings);
-            var runner = new AgentTurnRunner(clientProvider, aiSettings, store, serverTools, broker, RingLog.CreateLogger<AgentTurnRunner>(), mcp);
+            ITokenEstimator tokenEstimator = new HeuristicTokenEstimator();
+            IContextWindowTrimmer defaultTrimmer = new SlidingGroupContextTrimmer(tokenEstimator);
+            IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(defaultTrimmer, maxTrailingMessages: 4);
+            ILlmStructuredOutputParser outputParser = new LlmStructuredOutputParser();
+            IStudyStateRepository studyStateRepo = new SessionStudyStateRepository(store);
+            IInterviewStateRepository interviewStateRepo = new SessionInterviewStateRepository(store);
+            ILearningStateTransitionService studyTransitions = new LearningStateTransitionService();
+            var planValidator = new PlanProposalValidator();
+            var curriculumValidator = new CurriculumValidator();
+            var interviewValidator = new InterviewValidator();
+            IMafExecutorAdapter executorAdapter = new MafExecutorAdapter();
+            IAgentWorkflowStrategy[] workflows =
+            [
+                new DirectAgentWorkflowStrategy(executorAdapter),
+                new AgentPlanWorkflow(outputParser, planValidator, executorAdapter),
+                new AgentStudyWorkflow(studyStateRepo, outputParser, studyTransitions, curriculumValidator, executorAdapter),
+                new AgentInterviewWorkflow(interviewStateRepo, interviewTrimmer, outputParser, interviewValidator, executorAdapter)
+            ];
+            var runner = new AgentTurnRunner(
+                clientProvider,
+                aiSettings,
+                store,
+                serverTools,
+                broker,
+                defaultTrimmer,
+                tokenEstimator,
+                workflows,
+                builder => new MafAgentRunner(builder),
+                writer => new ChannelChatEventPublisher(writer),
+                RingLog.CreateLogger<AgentTurnRunner>(),
+                mcp);
 
-            _current = new RuntimeServices(store, aiSettings, searchSettings, broker, mcp, sessions, runner);
+            _current = new RuntimeServices(store, aiSettings, searchSettings, broker, mcp, sessions, studyStateRepo, interviewStateRepo, runner);
             return _current;
         }
     }
@@ -201,4 +234,6 @@ internal sealed record RuntimeServices(
     ClientToolBroker ToolBroker,
     McpToolManager Mcp,
     SessionService Sessions,
+    IStudyStateRepository StudyStates,
+    IInterviewStateRepository InterviewStates,
     AgentTurnRunner Runner);

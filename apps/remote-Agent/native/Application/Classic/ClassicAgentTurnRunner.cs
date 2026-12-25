@@ -29,6 +29,8 @@ public sealed class ClassicAgentTurnRunner(
     ISessionStore store,
     IEnumerable<IAgentTool> serverTools,
     IClientToolBroker clientToolBroker,
+    IContextWindowTrimmer contextTrimmer,
+    ITokenEstimator tokenEstimator,
     ILogger<ClassicAgentTurnRunner> logger)
 {
     public const int DefaultMaxRounds = 50;
@@ -65,7 +67,7 @@ public sealed class ClassicAgentTurnRunner(
             Tools = activeTools.Count > 0 ? activeTools.Select(t => t.Definition).ToList() : null
         };
 
-        var trimmed = AgentContextWindow.Trim(BuildMessages(turn.Messages), adapter.InputTokenBudget);
+        var trimmed = contextTrimmer.Trim(BuildMessages(turn.Messages), adapter.InputTokenBudget);
         var messages = trimmed.Messages;
         var steps = new List<ChatTraceStep>();
         var answer = new StringBuilder();
@@ -81,7 +83,7 @@ public sealed class ClassicAgentTurnRunner(
         {
             if (adapter.InputTokenBudget is > 0)
             {
-                var estimated = TokenEstimator.Estimate(messages);
+                var estimated = tokenEstimator.Estimate(messages);
                 if (estimated > adapter.InputTokenBudget.Value)
                 {
                     abortedWithError = true;
@@ -196,7 +198,7 @@ public sealed class ClassicAgentTurnRunner(
                 break;
             }
 
-            messages = AgentContextWindow.Trim(messages, adapter.InputTokenBudget).Messages;
+            messages = contextTrimmer.Trim(messages, adapter.InputTokenBudget).Messages;
         }
 
         stopwatch.Stop();
@@ -245,7 +247,7 @@ public sealed class ClassicAgentTurnRunner(
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [AgentContextWindow.SyntheticImageFlag] = true
+                [ContextMetadataKeys.SyntheticImageFlag] = true
             }
         };
     }

@@ -8,6 +8,7 @@ using System.Runtime.Loader;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Maf.Design.Application;
+using Maf.Design.Application.Services;
 using Maf.Design.Domain;
 using Maf.Design.Infrastructure;
 using Microsoft.Extensions.Logging;
@@ -152,7 +153,27 @@ internal static class RuntimeHost
             var broker = new ClientToolBroker(RingLog.CreateLogger<ClientToolBroker>());
             var mcp = new McpToolManager(store, RingLog.CreateLogger<McpToolManager>());
             var sessions = new SessionService(store, aiSettings);
-            var runner = new DesignTurnRunner(clientProvider, aiSettings, store, broker, RingLog.CreateLogger<DesignTurnRunner>(), mcp);
+            ITokenEstimator tokenEstimator = new HeuristicTokenEstimator();
+            IContextWindowTrimmer defaultTrimmer = new SlidingGroupContextTrimmer(tokenEstimator);
+            ILlmDesignPlanParser planParser = new LlmDesignPlanParser();
+            var planValidator = new DesignPlanValidator();
+            IDesignWorkflowStrategy[] workflows =
+            [
+                new DirectDesignWorkflowStrategy(),
+                new DesignPlanWorkflow(planParser, planValidator)
+            ];
+            var runner = new DesignTurnRunner(
+                clientProvider,
+                aiSettings,
+                store,
+                broker,
+                defaultTrimmer,
+                tokenEstimator,
+                workflows,
+                builder => new MafDesignAgentRunner(builder),
+                writer => new ChannelChatEventPublisher(writer),
+                RingLog.CreateLogger<DesignTurnRunner>(),
+                mcp);
 
             _current = new RuntimeServices(store, aiSettings, broker, mcp, sessions, runner);
             return _current;

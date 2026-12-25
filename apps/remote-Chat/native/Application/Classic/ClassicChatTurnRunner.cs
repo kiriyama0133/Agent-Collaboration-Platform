@@ -28,6 +28,8 @@ public sealed class ClassicChatTurnRunner(
     IAiSettings aiSettings,
     IConversationStore store,
     IEnumerable<IServerTool> serverTools,
+    IContextWindowTrimmer contextTrimmer,
+    ITokenEstimator tokenEstimator,
     ILogger<ClassicChatTurnRunner> logger)
 {
     private const int MaxChatRounds = 4;
@@ -52,7 +54,7 @@ public sealed class ClassicChatTurnRunner(
             Tools = activeTools.Count > 0 ? activeTools.Select(t => t.Definition).ToList() : null
         };
 
-        var trimmed = ChatContextWindow.Trim(BuildMessages(turn.Messages), adapter.InputTokenBudget);
+        var trimmed = contextTrimmer.Trim(BuildMessages(turn.Messages), adapter.InputTokenBudget);
         var messages = trimmed.Messages;
         var steps = new List<ChatTraceStep>();
         var answer = new StringBuilder();
@@ -67,7 +69,7 @@ public sealed class ClassicChatTurnRunner(
         {
             if (adapter.InputTokenBudget is > 0)
             {
-                var estimated = TokenEstimator.Estimate(messages);
+                var estimated = tokenEstimator.Estimate(messages);
                 if (estimated > adapter.InputTokenBudget.Value)
                 {
                     abortedWithError = true;
@@ -155,7 +157,7 @@ public sealed class ClassicChatTurnRunner(
                 messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, resultText)]));
             }
 
-            messages = ChatContextWindow.Trim(messages, adapter.InputTokenBudget).Messages;
+            messages = contextTrimmer.Trim(messages, adapter.InputTokenBudget).Messages;
         }
 
         stopwatch.Stop();

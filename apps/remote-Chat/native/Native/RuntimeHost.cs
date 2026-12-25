@@ -158,7 +158,20 @@ internal static class RuntimeHost
 
             var conversations = new ConversationService(store, aiSettings);
             var toolBroker = new ChatClientToolBroker();
-            var runner = new ChatTurnRunner(clientProvider, aiSettings, store, tools, RingLog.CreateLogger<ChatTurnRunner>(), mcp);
+            ITokenEstimator tokenEstimator = new HeuristicTokenEstimator();
+            IContextWindowTrimmer contextTrimmer = new SlidingGroupContextTrimmer(tokenEstimator);
+            IChatAgentRunner agentRunner = new MafChatAgentRunner();
+            var runner = new ChatTurnRunner(
+                clientProvider,
+                aiSettings,
+                store,
+                tools,
+                contextTrimmer,
+                tokenEstimator,
+                agentRunner,
+                writer => new ChannelChatEventPublisher(writer),
+                RingLog.CreateLogger<ChatTurnRunner>(),
+                mcp);
 
             _current = new RuntimeServices(store, aiSettings, searchSettings, mcp, conversations, runner, toolBroker);
             return _current;

@@ -25,6 +25,8 @@ public sealed class ClassicDesignTurnRunner(
     IAiSettings aiSettings,
     ISessionStore store,
     IClientToolBroker clientToolBroker,
+    IContextWindowTrimmer contextTrimmer,
+    ITokenEstimator tokenEstimator,
     ILogger<ClassicDesignTurnRunner> logger)
 {
     public const int DefaultMaxRounds = 50;
@@ -61,7 +63,7 @@ public sealed class ClassicDesignTurnRunner(
             Tools = activeTools.Count > 0 ? activeTools.Select(t => t.Definition).ToList() : null
         };
 
-        var trimmed = DesignContextWindow.Trim(BuildMessages(turn.Messages), effectiveBudget);
+        var trimmed = contextTrimmer.Trim(BuildMessages(turn.Messages), effectiveBudget);
         var messages = trimmed.Messages;
         var steps = new List<ChatTraceStep>();
         var answer = new StringBuilder();
@@ -77,7 +79,7 @@ public sealed class ClassicDesignTurnRunner(
         {
             if (effectiveBudget is > 0)
             {
-                var estimated = TokenEstimator.Estimate(messages);
+                var estimated = tokenEstimator.Estimate(messages);
                 if (estimated > effectiveBudget.Value)
                 {
                     abortedWithError = true;
@@ -192,7 +194,7 @@ public sealed class ClassicDesignTurnRunner(
                 break;
             }
 
-            messages = DesignContextWindow.Trim(messages, effectiveBudget).Messages;
+            messages = contextTrimmer.Trim(messages, effectiveBudget).Messages;
         }
 
         stopwatch.Stop();
@@ -241,7 +243,7 @@ public sealed class ClassicDesignTurnRunner(
         {
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
-                [DesignContextWindow.SyntheticImageFlag] = true
+                [ContextMetadataKeys.SyntheticImageFlag] = true
             }
         };
     }
