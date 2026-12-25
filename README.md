@@ -1,14 +1,13 @@
 <div align="center">
 
-<img src="./icon/icon.png" width="88" height="88" alt="Agent Workspace Logo" />
+<img src="./icon/icon.png" width="84" height="84" alt="Agent Workspace Logo" />
 
-# Agent Workspace (`AgentWebApplication`)
+# Agent Workspace
 
-**基于 Module Federation 微前端、Electron 桌面壳与 Microsoft Agent Framework (.NET 10) 打造的本地优先 AI Agent 协作工作台**
+**基于微前端、Electron 与 .NET 10 (MAF) 的本地优先 AI 协作工作台**
 
 [![Vue 3](https://img.shields.io/badge/Vue-3.5-42b883?logo=vue.js&logoColor=white)](https://vuejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Module Federation](https://img.shields.io/badge/Module%20Federation-Vite-646cff?logo=vite&logoColor=white)](https://module-federation.io/)
 [![Electron](https://img.shields.io/badge/Electron-44-47848f?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![.NET 10](https://img.shields.io/badge/.NET-10.0%20MAF-512bd4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![SQLite](https://img.shields.io/badge/SQLite-Local--First-003b57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
@@ -17,190 +16,168 @@
 
 ---
 
-## 界面预览
+## 架构设计
 
-### AI 聊天中心（`remote-Chat`）
-通用多轮流式 AI 对话微应用，支持多模态图片粘贴/上传、思考过程与并行工具调用轨迹展示（`AgentTrace`）、节点级虚拟化 Markdown + KaTeX 数学公式渲染、会话置顶与独立 Native MCP 扩展。
+整个应用采用 **「前端微应用 + 进程内 .NET 原生运行时 + 可插拔扩展插件」** 三层设计，无需部署独立后端服务：
 
-### Agent 编程工作区（`remote-Agent`）
-面向工程研发的 AI 协作工作区：集成双端文件树（右键菜单 + 原生拖拽移动）、Monaco 多标签编辑器、顶部面包屑与文件快捷搜索栏、本机实时流式 Shell 终端、**Agent / Plan 双模式**（Human-in-the-Loop 审批 + 自定义补充指令），并**默认预置官方 WebMCP DevTools** 辅助 Web 应用运行态联调与视觉验证。
+```mermaid
+flowchart TB
+  subgraph Host["Electron 桌面壳 + Host 外壳 (host-app)"]
+    Shell["侧栏导航 / KeepAlive 保活 / 底部状态 Dock / Toast 通知"]
+    NativeHost["N-API 宿主 (node-api-dotnet)"]
+    Worker["插件隔离线程 (worker_threads)"]
+  end
 
-### OpenPencil 设计工作台（`remote-Design`）
-基于 Skia / CanvasKit 的矢量画布微应用：支持多页面管理、Auto Layout、组件母版/实例复用、离线内置 `@iconify-json/guidance` 图标检索插入、原生 `.fig` 磁盘持久化，以及右侧可拖拽分栏的 `Design / </> SVG / AI Design Agent`（支持 `@` 引用图层与结构化色板/方案卡片），并通过同进程能力注册表与 `openpencil-plugin` 向 `remote-Agent` 无缝交付设计稿上下文。
+  subgraph Remotes["动态微应用 (Module Federation)"]
+    Chat["Chat 对话"]
+    Agent["Agent 工作区"]
+    Design["OpenPencil 画布"]
+    Rag["知识库 (RAG)"]
+    Tools["工具中心"]
+  end
 
-![Agent 协作工作区](./icon/md-2.png)
+  subgraph Native[".NET 10 原生模块 (Clean Architecture + MAF Workflow)"]
+    MafChat["Maf.Chat"]
+    MafAgent["Maf.Agent<br/>Agent / Plan / Study / Interview"]
+    MafDesign["Maf.Design<br/>Stitch 分阶段设计流"]
+    MafRag["Maf.Rag<br/>切片 / Ollama / 向量库"]
+  end
+
+  subgraph Plugins["跨应用插件生态"]
+    P1["openpencil-plugin<br/>画布工具 + 选图 UI 插槽"]
+    P2["rag-plugin<br/>知识库检索工具 + 开关插槽"]
+    P3["snapdom-screenshot-plugin<br/>页面按需截图"]
+  end
+
+  Shell --> Remotes
+  Remotes --> NativeHost
+  NativeHost --> Native
+  Plugins -. "工具 + Vue UI 插槽注入" .-> Remotes
+  Plugins --> Worker
+```
+
+核心设计要点：
+- **微应用热插拔**：每个功能模块都是独立微应用，可打包成 `.zip` 拖入「工具中心」直接安装、升级或回滚，彼此通过 `CapabilityRegistry` 解耦通信。
+- **独立原生运行时**：每个微应用自带一个 `.NET 10` N-API 程序集和独立 SQLite 库，进程内直接调用，无常驻后端与端口冲突。
+- **无状态 Workflow 执行器**：Native 层基于 Microsoft Agent Framework（MAF）按 `Abstractions → Application (Executors / Workflows / Services) → Infrastructure → Native` 分层，支持 Human-in-the-Loop 审批、按模式自定义上下文裁切与跨工作流复用执行器。
+- **工具 + UI 一体化插件**：插件既可以给 AI 注册工具，也可以直接把 `.vue` 组件挂载到其他微应用的工具栏或底部状态栏。
 
 ---
 
-## 核心特性
+## 微应用与功能
 
-- **动态可插拔微前端 + 桌面端同源架构**
-  - 基于 `@module-federation/vite` 与 `@kiriyama-agent/remote-sdk`，将 `remote-Chat`、`remote-Agent`、`remote-Design`、`remote-Tools` 解耦为独立微应用，由 `host-app` 统一提供合并式顶部菜单栏/Dock 插槽、`<KeepAlive>` 跨页保活、导航栏实时任务状态徽章与后台完成 Toast 提醒。
-  - 支持将 `.zip` 微应用包拖入工作台**动态安装、OTA 升级与一键回滚**，并具备受控的 `HostPrivilegedBridge` 一次性认领隔离机制。
-- **按微应用隔离的 Microsoft Agent Framework (.NET 10 N-API) 原生运行时**
-  - 彻底无后端集群：`Maf.Chat`、`Maf.Agent`、`Maf.Design` 分别编译为独立 .NET 10 程序集，通过 `Microsoft.JavaScript.NodeApi`（`node-api-dotnet`）按需加载进 Electron 主进程，各自拥有独立 SQLite 数据库（`<userData>/Maf.<App>/maf.db`）。
-  - 基于 `Microsoft.Agents.AI`（`ChatClientAgent`）与 `Microsoft.Agents.AI.Workflows`（`WorkflowBuilder` + `RequestPort`）实现**并行工具调用回传**、**Plan 模式只读探索与人工审批工作流**、以及**多模态图片字节直传**（用户附图、客户端截图、MCP 截图统一解码为 `DataContent`）。
-- **工具 + UI 插槽一体化插件体系（`@kiriyama-agent/plugin-tool`）**
-  - 插件同时具备 **LLM 工具/Skill 注入能力** 与 **跨微应用 UI 插槽扩展能力**（`uiExtensions`），`kiriyama-pack-plugin` 内置 `@vue/compiler-sfc` 支持直接编写 `.vue` 单文件组件（如向 `remote-Agent` 输入框底部注入 OpenPencil 画布选择器）。
-  - `runtime: 'node'` 插件工具在桌面主进程独立 `worker_threads`（`pluginWorker.ts`）中隔离执行；跨微应用同进程能力交互通过标准化的 `registerRemoteCapability` / `useCapability` 响应式消费并随生命周期自动回收。
-- **微应用专属 Native MCP 与开箱即用的 WebMCP**
-  - 每个微应用的 C# Native 模块独立持久化并管理各自的 Stdio / Streamable HTTP / SSE MCP 连接池（Windows 下自动兼容 `npx` 等 `.cmd` 启动脚本）。
-  - `remote-Agent` 默认预置启用 **`WebMCP DevTools`**（`chrome-devtools-mcp@latest` + WebMCP 特性开关），开箱提供 42 个浏览器导航、DOM/CSS/控制台/网络诊断、实时截图与页面内 `navigator.modelContext` WebMCP 工具调用能力；`host-app` 开发态亦内置 `/__webmcp/mcp` 宿主诊断端点。
-- **双端文件系统与高性能渲染优化**
-  - 业务代码仅依赖 `@agent/fs` 端口：浏览器端落入 OPFS 沙箱，桌面端无缝切换至本机目录（`@agent/fs-node`）。
-  - 对话流采用零强制重排 `VirtualList`（`borderBoxSize` + 单帧高度合并 + CSS `contain`）、节点虚拟化 `MarkdownRender` 与 `blob:` LRU 图片管理，长会话持续输出依旧流畅低内存。
+### 1. Chat 聊天（`remote-Chat`）
+通用多轮流式 AI 对话，支持图片粘贴、联网搜索、思考与工具调用轨迹展示、右侧「提问目录」快速跳转、会话置顶以及独立 MCP 扩展，并可通过 `rag-plugin` 直接检索本地知识库。
+
+![Chat 聊天](./icon/md-7.png)
+
+### 2. Agent 工作区（`remote-Agent`）
+面向工程研发的 AI 编程工作台，内置按需加载的文件树、Monaco 多标签编辑器、`Ctrl+K` 全局文件搜索与实时终端，并预置 **WebMCP DevTools** 辅助 Web 调试。支持 4 种工作流模式：
+- **Agent**：直接执行任务，检测到代码写操作后自动触发收尾结构审视。
+- **Plan**：先只读探索并生成方案，经用户确认后再动手修改，完成后同样自动审视收尾。
+- **Study**：先规划渐进式学习路线与知识图谱，再逐单元交互式讲解、验收与复盘。
+- **Interview**：结合本地知识库按题目数量与题型开展模拟面试，支持打开编辑器现场编码与逐题评分报告。
+
+![Agent 工作区](./icon/md-6.png)
+
+### 3. OpenPencil 画布（`remote-Design`）
+基于 Skia 的矢量 UI 设计工具，支持多页面、Auto Layout、组件复用、内置离线图标库以及 `.fig / .svg / .png` 导入导出。Plan 模式采用类 Stitch 的分阶段绘制流：**先建立色卡、排版与基础组件库 → 再复用组件绘制主页面与其余页面 → 最后做布局审计**。
+
+![OpenPencil 画布](./icon/md-3.png)
+
+### 4. 知识库（`remote-Rag`）
+本地文档向量化与检索中心：支持拖拽导入 Markdown/文本或关联本地文件夹，后台队列自动切片并调用 **Ollama** 生成向量、写入向量数据库（默认 **PostgreSQL + pgvector**，支持适配器扩展）；提供分段预览、检索开关、多选批量操作，并在底部 Dock 实时展示数据库与 Ollama 连接状态。
+
+![知识库](./icon/md-4.png)
+
+### 5. 工具中心（`remote-Tools`）
+统一管理扩展插件与动态微应用：支持通过 URL（OTA）或直接拖入 `.zip` / `.dist` 完成安装与更新，提供启停、查看文档、版本回滚与卸载能力。
+
+![工具中心](./icon/md-5.png)
 
 ---
 
-## 快速开始
+## 部署与运行
 
 ### 环境要求
-- **Node.js** `>= 20`（推荐 Node 22+）& **pnpm** `10.x`
-- **.NET SDK** `10.0`（用于编译各微应用的 `native/Maf.*.csproj` N-API 模块与运行 xUnit 测试）
+- **Node.js** `>= 20`（推荐 22+）与 **pnpm** `10.x`
+- **.NET SDK** `10.0`（用于编译各微应用的 C# Native 模块）
+- **可选（使用知识库 RAG 时）**：本地或远程 **Ollama**（拉取嵌入模型如 `bge-m3`）与 **PostgreSQL（启用 `pgvector` 扩展）**
 
-### 1. 安装依赖
+### 1. 本地开发启动
 ```bash
+# 1. 安装依赖
 pnpm install
-```
 
-### 2. 编译全部微应用原生运行时（N-API）
-```bash
+# 2. 编译所有微应用的 .NET Native 模块
 pnpm build:native
-# 运行 .NET 单元测试验证：
-dotnet test Platform.slnx -c Release
-```
+pnpm --filter remote-rag build:native
 
-### 3. 启动开发环境
-```bash
-# 启动宿主 + 工具中心 + Electron 桌面壳（推荐）
+# 3. 启动 Electron 桌面端 + Host + 工具中心
 pnpm dev:desktop
-
-# 按需在独立终端启动各业务微前端的开发服务器（或直接打包 .zip 拖入桌面端安装）
-pnpm dev:chat
-pnpm dev:agent
-pnpm dev:design
 ```
 
-### 4. 常用构建与检查命令
+按需在独立终端启动对应微应用开发服务，或直接打包后拖入「工具中心」安装：
 ```bash
-pnpm lint               # Oxlint 全量静态检查（0 warning 门禁）
-pnpm typecheck:fe       # 全工作区 TypeScript / vue-tsc 类型检查
-pnpm pack:remotes       # 编译 C# Native 并打包 remote-chat / remote-agent / remote-design (.dist/*.zip)
-pnpm build:fe           # 构建 Web 生产产物（remote-tools + host-app）
-pnpm build:desktop      # 构建桌面端托管前端产物
-pnpm --filter desktop build  # 类型检查并使用 electron-vite 构建 Electron 主进程/预加载/渲染层
+pnpm dev:chat     # :3001
+pnpm dev:agent    # :3002
+pnpm dev:design   # :3004
+pnpm --filter remote-rag dev
+```
+
+### 2. 打包微应用与插件（`.zip`）
+将微应用打包为可动态安装的 `.zip`（输出到各微应用下的 `.dist/` 目录）：
+```bash
+# 打包 chat / agent / design
+pnpm pack:remotes
+
+# 打包知识库（remote-rag）
+pnpm --filter remote-rag pack:remote
+```
+
+打包独立插件（位于 `tools/` 下，输出到各自的 `.dist/` 目录）：
+```bash
+pnpm --filter @kiriyama-agent/openpencil-plugin pack:plugin
+pnpm --filter @kiriyama-agent/rag-plugin pack:plugin
+pnpm --filter @kiriyama-agent/snapdom-screenshot-plugin pack:plugin
+```
+打开桌面端的 **工具中心**，将生成的 `.zip` 拖入页面即可完成安装或热更新（若更新了 C# Native DLL，重启桌面端后生效）。
+
+### 3. 构建桌面端安装包
+```bash
+# 构建前端托管产物
+pnpm build:desktop
+
+# 按目标平台打包 Electron 安装包（输出到 apps/desktop/dist/）
+pnpm --filter desktop build:win     # Windows
+pnpm --filter desktop build:mac     # macOS
+pnpm --filter desktop build:linux   # Linux
+```
+
+### 4. 测试与代码检查
+```bash
+pnpm lint                       # Oxlint 静态检查
+pnpm typecheck:fe               # TypeScript / vue-tsc 类型检查
+dotnet test Platform.slnx       # 运行 .NET 单元测试
 ```
 
 ---
 
-## 目录结构
+## 项目结构
 
 ```text
 AgentWebApplication/
 ├── apps/
-│   ├── host-app/               # 微前端宿主（:3000，顶部菜单+Dock、侧栏、<KeepAlive>、开发态 WebMCP）
-│   ├── remote-Chat/            # 通用对话微应用（:3001）+ native/Maf.Chat (.NET 10 N-API)
-│   ├── remote-Agent/           # Agent 编程工作区（:3002）+ native/Maf.Agent (.NET 10 N-API，预置 WebMCP)
-│   ├── remote-Tools/           # 微应用与插件管理中心（:3003，拖拽安装 / OTA / 配置 / 启停）
-│   ├── remote-Design/          # OpenPencil 设计工作台（:3004）+ native/Maf.Design (.NET 10 N-API)
-│   ├── desktop/                # Electron 桌面壳（主进程 IPC、N-API 宿主、worker_threads 插件沙箱、SQLite）
-│   └── packages/               # 内部共享包
-│       ├── design-system/      # Ark UI + Tailwind v4 组件库、VirtualList、AgentTrace、MarkdownRender
-│       ├── remote-sdk/         # 微应用开发与打包 SDK（kiriyama-pack-remote、MafClient、McpSettingsPanel、能力注册表）
-│       ├── plugin-tool/        # 一体化插件 SDK（kiriyama-pack-plugin、Zod 工具、Vue SFC 插槽编译、useCapability）
-│       ├── openpencil-ui/      # OpenPencil Skia 画布引擎、渲染器与组件原语
-│       ├── app-state/          # 全局唯一 Pinia 实例与 globalStore 单例
-│       ├── locales/            # vue-i18n 多语言单例（zh-CN / en）
-│       ├── platform/           # 平台能力判定、IPC/MafBridge 契约与设置边界校验
-│       ├── fs/                 # 文件系统端口抽象与浏览器 OPFS 实现
-│       ├── fs-node/            # 桌面端本机目录后端与流式 Shell/SSH 执行器
-│       ├── tools/              # 前端跨应用 ToolRegistry 单例与权限过滤
-│       ├── tool-snapdom/       # 基于 SnapDOM 的页面/选择器按需截图工具插件
-│       └── api-client/         # 遗留类型兼容层（新业务统一走 remote-sdk MafClient）
-├── tools/                      # 独立插件源码与可拖拽安装的打包产物 (.dist/*.zip)
-│   ├── openpencil-plugin/      # OpenPencil 设计工具集 + Agent 输入框画布引用 SFC 扩展
-│   └── snapdom-screenshot-plugin/ # 页面截图独立插件包
-├── templates/
-│   └── remote-vue-template/    # 新增动态微应用脚手架模板
-├── Platform.slnx               # .NET 10 解决方案（Maf.Chat / Maf.Agent / Maf.Design 及其 xUnit 测试工程）
-└── AGENTS.md                   # 架构约束与 AI 协作编码规范
+│   ├── host-app/         # 微前端外壳（导航、KeepAlive、底部 Dock、设置中心）
+│   ├── desktop/          # Electron 主进程（IPC、N-API 宿主、插件线程、OTA）
+│   ├── remote-Chat/      # 聊天微应用 + native/Maf.Chat
+│   ├── remote-Agent/     # Agent 工作区 + native/Maf.Agent
+│   ├── remote-Design/    # OpenPencil 画布 + native/Maf.Design
+│   ├── remote-Rag/       # 知识库微应用 + native/Maf.Rag
+│   ├── remote-Tools/     # 微应用与插件管理中心
+│   └── packages/         # 内部共享包（design-system / remote-sdk / plugin-tool / fs 等）
+├── tools/                # 独立插件（openpencil-plugin / rag-plugin / snapdom-screenshot-plugin）
+├── icon/                 # 应用图标与文档截图
+├── Platform.slnx         # .NET 10 解决方案
+└── AGENTS.md             # 架构约束与协作规范
 ```
-
----
-
-## 架构关系总览
-
-```mermaid
-flowchart TB
-  subgraph Electron["Electron 桌面端 (apps/desktop)"]
-    Main["Main Process<br/>IPC / SQLite (agent.db) / OTA / Shell"]
-    Worker["pluginWorker (worker_threads)<br/>Node 插件隔离执行"]
-    NativeHost["NativeModuleHost (node-api-dotnet)"]
-    MafChat["Maf.Chat.dll<br/>ChatClientAgent + SQLite"]
-    MafAgent["Maf.Agent.dll<br/>ChatClientAgent + Plan Workflow + WebMCP"]
-    MafDesign["Maf.Design.dll<br/>Design Agent + Plan Workflow + SQLite"]
-  end
-
-  subgraph Renderer["Module Federation 渲染层 (apps/)"]
-    Host["host-app (:3000)<br/>TitleBar Dock / KeepAlive / RemoteBoundary / Toaster"]
-    Chat["remote-Chat (:3001)"]
-    Agent["remote-Agent (:3002)"]
-    Design["remote-Design (:3004)"]
-    Tools["remote-Tools (:3003)"]
-  end
-
-  subgraph SDKs["核心共享包与插件生态 (apps/packages/ & tools/)"]
-    RemoteSDK["@kiriyama-agent/remote-sdk<br/>宿主契约 / MafClient / CapabilityRegistry / McpSettingsPanel"]
-    PluginSDK["@kiriyama-agent/plugin-tool<br/>Tools + Skills + Vue SFC UI Slots"]
-    DS["@agent/design-system & @agent/app-state & @agent/locales"]
-    FS["@agent/fs (OPFS) & @agent/fs-node (Node FS + Shell)"]
-    OPPlugin["openpencil-plugin<br/>画布读写工具 + AgentCanvasPicker.vue"]
-  end
-
-  Host --> Chat
-  Host --> Agent
-  Host --> Design
-  Host --> Tools
-
-  Chat --> RemoteSDK
-  Agent --> RemoteSDK
-  Design --> RemoteSDK
-  Tools --> PluginSDK
-  RemoteSDK --> PluginSDK
-  RemoteSDK --> DS
-
-  Design -- "registerRemoteCapability('com.kiriyama.openpencil.bridge')" --> RemoteSDK
-  OPPlugin -- "useCapability + UI Slot ('agent:composer:toolbar')" --> Agent
-  OPPlugin --> PluginSDK
-
-  Host -- "HostPrivilegedBridge (claimOnce)" --> Main
-  Main --> Worker
-  Main --> FS
-  Main --> NativeHost
-  NativeHost --> MafChat
-  NativeHost --> MafAgent
-  NativeHost --> MafDesign
-```
-
----
-
-## 核心模块职责速览
-
-| 模块 / 包 | 路径 | 核心职责 |
-| :--- | :--- | :--- |
-| **`host-app`** | [apps/host-app](./apps/host-app) | 微前端外壳：顶部菜单与 Dock 容器、侧栏导航与实时任务徽章、`<KeepAlive>` + `RemoteBoundary` 视图挂载、特权桥一次性认领及开发态 `/__webmcp/mcp` 诊断端点。 |
-| **`remote-Chat` + `Maf.Chat`** | [apps/remote-Chat](./apps/remote-Chat) | 通用 AI 对话微应用及其专属 .NET 10 原生模块，提供多模态聊天、搜索工具与独立 Native MCP 管理。 |
-| **`remote-Agent` + `Maf.Agent`** | [apps/remote-Agent](./apps/remote-Agent) | AI 编程工作区及其专属 .NET 10 原生模块，支持项目级文件读写、流式终端、并行工具调用、Plan 审批工作流，默认预置官方 WebMCP DevTools。 |
-| **`remote-Design` + `Maf.Design`** | [apps/remote-Design](./apps/remote-Design) | OpenPencil 矢量设计工作台及其专属 .NET 10 原生模块，内置离线 `@iconify-json/guidance` 图标库、`.fig` 持久化并通过能力注册表向外暴露 `OpenPencilBridge`。 |
-| **`remote-Tools`** | [apps/remote-Tools](./apps/remote-Tools) | 微应用与插件中心：支持拖拽 `.zip` 安装微应用与插件（含毛玻璃安装忙碌遮罩）、OTA 升级/回滚、依赖校验与插件参数配置。 |
-| **`desktop`** | [apps/desktop](./apps/desktop) | Electron 44 主进程与预加载层：维护 `agent.db`、`NativeModuleHost`（放行 `Settings` / `Conversations` / `Chat` / `Mcp` / `Diagnostics` 业务命名空间）、`pluginWorker` 线程沙箱与微应用本地静态资源服务。 |
-| **`@kiriyama-agent/remote-sdk`** | [apps/packages/remote-sdk](./apps/packages/remote-sdk) | 微应用 SDK：提供 `defineRemoteApp`、`kiriyama-pack-remote`、`createMafClient`、`McpSettingsPanel`（支持预设一键接入）、`createRemoteTaskReporter` 与同进程 `useCapability`。 |
-| **`@kiriyama-agent/plugin-tool`** | [apps/packages/plugin-tool](./apps/packages/plugin-tool) | 一体化插件 SDK：提供 `definePlugin`、`defineTool`、二维权限（`platforms` × `appIds`）、`uiExtensions` 插槽挂载，以及支持 `.vue` SFC 编译的 `kiriyama-pack-plugin`。 |
-| **`@agent/design-system`** | [apps/packages/design-system](./apps/packages/design-system) | 统一设计系统（Ark UI + Tailwind v4）：提供 `VirtualList`、`MarkdownRender`、`AgentTrace`、`SplitPane`、`FileTree`、`Toaster` 及按需异步加载的 `@agent/design-system/diff-view`。 |
-
----
-
-## 更多文档
-
-- 架构强约束与 AI 协作开发规范请参阅 [AGENTS.md](./AGENTS.md)。
-- 微应用打包与接入细则请参阅 [apps/packages/remote-sdk/AGENTS.md](./apps/packages/remote-sdk/AGENTS.md)。
