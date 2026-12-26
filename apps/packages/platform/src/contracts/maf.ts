@@ -124,8 +124,16 @@ export interface MafSearchConfigInput {
   maxResults: number
 }
 
+export interface MafSummaryAiConfigDto {
+  mode: 'follow_primary' | 'custom'
+  endpoint: string
+  modelId: string
+  hasApiKey: boolean
+}
+
 export interface MafRuntimeSnapshot {
   ai: MafAiConfigDto
+  summaryAi?: MafSummaryAiConfigDto
   search: MafSearchConfigDto
 }
 
@@ -165,6 +173,15 @@ export interface MafConversationListOptions {
   limit?: number
 }
 
+export interface MafContextOptionsDto {
+  enableSummarization?: boolean
+  summaryModelMode?: 'follow_primary' | 'custom' | null
+  summaryProviderId?: string | null
+  summaryModelId?: string | null
+  maxContextTokens?: number | null
+  compressionThresholdTokens?: number | null
+}
+
 export interface MafStartChatRequest {
   conversationId: string
   prompt: string
@@ -172,6 +189,7 @@ export interface MafStartChatRequest {
   maxContextTokens?: number | null
   mode?: string | null
   attachments?: ChatAttachmentDto[]
+  contextOptions?: MafContextOptionsDto | null
 }
 
 export interface MafChatStreamHandle {

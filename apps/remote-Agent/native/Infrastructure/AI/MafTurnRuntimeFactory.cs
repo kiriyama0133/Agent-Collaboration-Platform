@@ -1,5 +1,6 @@
 using Maf.Agent.Application;
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
 namespace Maf.Agent.Infrastructure;
@@ -73,11 +74,30 @@ public sealed class MafTurnRuntimeFactory(
                 contextTrimmerOverride ?? defaultContextTrimmer);
         }
 
+        var overheadTokens = EstimateOverheadTokens(capabilities);
+
         return new AgentTurnRuntime(
             ModelId: config.ModelId,
             State: state,
             AgentRunner: new MafAgentRunner(BuildAgent),
             McpServerInstructions: capabilities.McpServerInstructions,
-            AvailableToolNames: capabilities.Tools.Select(t => t.Definition.Name).ToList());
+            AvailableToolNames: capabilities.Tools.Select(t => t.Definition.Name).ToList(),
+            SystemAndToolOverheadTokens: overheadTokens);
+    }
+
+    private int EstimateOverheadTokens(ResolvedAgentCapabilities capabilities)
+    {
+        var tokens = tokenEstimator.EstimateText(capabilities.McpServerInstructions);
+        foreach (var tool in capabilities.Tools)
+        {
+            tokens += tokenEstimator.EstimateText(tool.Definition.Name);
+            tokens += tokenEstimator.EstimateText(tool.Definition.Description);
+            if (tool.Definition is AIFunction fn)
+            {
+                tokens += tokenEstimator.EstimateText(fn.JsonSchema.GetRawText());
+            }
+        }
+
+        return tokens;
     }
 }

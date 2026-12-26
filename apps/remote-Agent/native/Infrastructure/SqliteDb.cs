@@ -266,6 +266,43 @@ public sealed class SqliteSessionStore : ISessionStore
         return items;
     }
 
+    public async Task<IReadOnlyList<SessionItemReadModel>> GetMessagesAfterSequenceAsync(
+        Guid conversationId,
+        long afterSequence,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await OpenConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, conversation_id, seq, role, content_json, created_at,
+                   input_tokens, output_tokens, cached_input_tokens, reasoning_tokens
+            FROM conversation_items
+            WHERE conversation_id = @cid AND seq > @afterSeq
+            ORDER BY seq ASC
+            """;
+        cmd.Parameters.AddWithValue("@cid", conversationId.ToString("D"));
+        cmd.Parameters.AddWithValue("@afterSeq", afterSequence);
+
+        var items = new List<SessionItemReadModel>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            items.Add(new SessionItemReadModel(
+                Guid.Parse(reader.GetString(0)),
+                Guid.Parse(reader.GetString(1)),
+                (int)reader.GetInt64(2),
+                reader.GetString(3),
+                reader.GetString(4),
+                FromUnixMs(reader.GetInt64(5)),
+                reader.IsDBNull(6) ? null : (int)reader.GetInt64(6),
+                reader.IsDBNull(7) ? null : (int)reader.GetInt64(7),
+                reader.IsDBNull(8) ? null : (int)reader.GetInt64(8),
+                reader.IsDBNull(9) ? null : (int)reader.GetInt64(9)));
+        }
+
+        return items;
+    }
+
     public async Task InsertAsync(AgentSession session, CancellationToken cancellationToken = default)
     {
         await using var conn = await OpenConnectionAsync(cancellationToken);
@@ -435,7 +472,7 @@ public sealed class SqliteSessionStore : ISessionStore
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)
+    internal async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)
     {
         if (!_initialized)
         {
@@ -562,6 +599,19 @@ public sealed class SqliteSessionStore : ISessionStore
         CREATE TABLE IF NOT EXISTS interview_states (
           conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
           state_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS conversation_summaries (
+          id TEXT PRIMARY KEY NOT NULL,
+          session_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+          content TEXT NOT NULL,
+          through_sequence INTEGER NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1,
+          model_id TEXT,
+          estimated_tokens INTEGER,
+          created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         )
         """

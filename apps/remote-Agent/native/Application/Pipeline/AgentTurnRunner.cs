@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
+using Maf.Agent.Application.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Maf.Agent.Application;
@@ -8,7 +9,7 @@ namespace Maf.Agent.Application;
 /// <summary>
 /// Agent 回合顶层编排器（严格遵循依赖倒置原则，零 MAF SDK 与零 AI SDK 依赖）：
 /// - 运行期组装：<see cref="IAgentTurnRuntimeFactory"/>（由 Infrastructure 层构建 IChatClient / 中间件 / 工具）
-/// - 上下文裁切：<see cref="ITurnContextTrimmer"/>（默认实现在 Infrastructure，具体工作流可重载）
+/// - 上下文摘要与压缩：<see cref="ConversationContextManager"/> + <see cref="ITurnContextTrimmer"/>
 /// - 模式编排：<see cref="IAgentWorkflowStrategy"/>（按 mode 动态分派，零硬编码分支）
 /// - 持久化收尾：<see cref="AgentTurnPersister"/>
 /// </summary>
@@ -18,7 +19,8 @@ public sealed class AgentTurnRunner(
     ITurnContextTrimmer defaultContextTrimmer,
     IEnumerable<IAgentWorkflowStrategy> workflowStrategies,
     Func<ChannelWriter<ChatStreamEvent>, IChatEventPublisher> eventPublisherFactory,
-    ILogger<AgentTurnRunner> logger)
+    ILogger<AgentTurnRunner> logger,
+    ConversationContextManager? contextManager = null)
 {
     public const int DefaultMaxRounds = 50;
     public const int MaxRoundsCeiling = 100;
@@ -35,7 +37,8 @@ public sealed class AgentTurnRunner(
         [EnumeratorCancellation] CancellationToken cancellationToken = default,
         int? requestedMaxContextTokens = null,
         Func<string, TaskCompletionSource<StudyPlanDecisionDto>>? registerStudyWaiter = null,
-        Func<string, TaskCompletionSource<InterviewSetupDecisionDto>>? registerInterviewWaiter = null)
+        Func<string, TaskCompletionSource<InterviewSetupDecisionDto>>? registerInterviewWaiter = null,
+        ContextOptionsDto? contextOptions = null)
     {
         var channel = Channel.CreateUnbounded<ChatStreamEvent>(new UnboundedChannelOptions
         {
@@ -50,6 +53,7 @@ public sealed class AgentTurnRunner(
             connectionId,
             requestedMaxRounds,
             requestedMaxContextTokens,
+            contextOptions,
             normalizedMode,
             waiters,
             channel.Writer,
@@ -68,6 +72,7 @@ public sealed class AgentTurnRunner(
         string connectionId,
         int? requestedMaxRounds,
         int? requestedMaxContextTokens,
+        ContextOptionsDto? contextOptions,
         string normalizedMode,
         AgentWorkflowWaiters waiters,
         ChannelWriter<ChatStreamEvent> writer,
@@ -76,25 +81,56 @@ public sealed class AgentTurnRunner(
         try
         {
             var eventPublisher = eventPublisherFactory(writer);
+            var effectiveMaxContextTokens = contextOptions?.MaxContextTokens is > 0
+                ? contextOptions.MaxContextTokens
+                : requestedMaxContextTokens;
             var runtime = await runtimeFactory.CreateAsync(
                 turn,
                 connectionId,
                 requestedMaxRounds,
-                requestedMaxContextTokens,
+                effectiveMaxContextTokens,
                 eventPublisher,
                 cancellationToken);
 
             var strategy = ResolveStrategy(normalizedMode);
             var activeTrimmer = strategy.ContextTrimmer ?? defaultContextTrimmer;
-            var trimmed = activeTrimmer.Trim(turn.Messages, runtime.State.InputTokenBudget);
+
+            List<TurnMessage> baseMessages;
+            int estimatedTokens;
+            int? budgetTokens;
+            int droppedMessages;
+
+            if (contextManager is not null && strategy.ContextTrimmer is null)
+            {
+                var preparedCtx = await contextManager.PrepareContextAsync(
+                    turn,
+                    runtime.State.Adapter,
+                    activeTrimmer,
+                    contextOptions,
+                    requestedMaxContextTokens,
+                    runtime.SystemAndToolOverheadTokens,
+                    cancellationToken);
+                baseMessages = preparedCtx.Messages;
+                estimatedTokens = preparedCtx.EstimatedTokens;
+                budgetTokens = preparedCtx.EffectiveBudgetTokens;
+                droppedMessages = preparedCtx.DroppedMessages;
+            }
+            else
+            {
+                var trimmed = activeTrimmer.Trim(turn.Messages, runtime.State.InputTokenBudget);
+                baseMessages = trimmed.Messages;
+                estimatedTokens = trimmed.EstimatedTokens;
+                budgetTokens = runtime.State.InputTokenBudget;
+                droppedMessages = trimmed.DroppedMessages;
+            }
 
             await eventPublisher.PublishAsync(
-                ChatStreamEvents.TurnStarted(runtime.ModelId, trimmed.EstimatedTokens, runtime.State.InputTokenBudget, trimmed.DroppedMessages),
+                ChatStreamEvents.TurnStarted(runtime.ModelId, estimatedTokens, budgetTokens, droppedMessages),
                 cancellationToken);
 
             var workflowContext = new AgentWorkflowContext(
                 Turn: turn,
-                BaseMessages: trimmed.Messages,
+                BaseMessages: baseMessages,
                 McpServerInstructions: runtime.McpServerInstructions,
                 State: runtime.State,
                 AgentRunner: runtime.AgentRunner,

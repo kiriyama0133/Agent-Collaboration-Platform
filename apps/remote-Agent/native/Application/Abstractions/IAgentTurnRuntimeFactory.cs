@@ -6,7 +6,8 @@ public sealed record AgentTurnRuntime(
     AgentTurnState State,
     IAgentRunner AgentRunner,
     string? McpServerInstructions,
-    IReadOnlyList<string> AvailableToolNames);
+    IReadOnlyList<string> AvailableToolNames,
+    int SystemAndToolOverheadTokens = 0);
 
 /// <summary>
 /// 回合运行期工厂抽象：将 AI Client 创建、工具与 MCP 解析、中间件管道装配完全下沉至 Infrastructure 层，

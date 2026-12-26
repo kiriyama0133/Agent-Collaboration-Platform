@@ -52,7 +52,28 @@ public sealed record SessionItemReadModel(
 public sealed record TurnMessage(
     string Role,
     string Text,
-    IReadOnlyList<ChatAttachment>? Attachments = null);
+    IReadOnlyList<ChatAttachment>? Attachments = null,
+    long? Sequence = null,
+    bool IsSummary = false);
+
+public sealed record ConversationSummaryDto(
+    Guid Id,
+    Guid SessionId,
+    string Content,
+    long ThroughSequence,
+    int Version,
+    string? ModelId,
+    int? EstimatedTokens,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
+public sealed record ContextOptionsDto(
+    bool EnableSummarization = true,
+    string? SummaryModelMode = null,
+    string? SummaryProviderId = null,
+    string? SummaryModelId = null,
+    int? MaxContextTokens = null,
+    int? CompressionThresholdTokens = null);
 
 public sealed record PreparedAgentTurn(
     Guid ConversationId,

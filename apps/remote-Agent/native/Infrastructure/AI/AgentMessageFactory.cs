@@ -1,6 +1,8 @@
+#pragma warning disable MAAI001
 using Maf.Agent.Application;
 using Maf.Agent.Application.Services;
 using Maf.Agent.Domain;
+using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Infrastructure;
@@ -11,9 +13,27 @@ namespace Maf.Agent.Infrastructure;
 internal static class AgentMessageFactory
 {
     public static List<ChatMessage> BuildMessages(IReadOnlyList<TurnMessage> messages)
-        => messages.Select(m => new ChatMessage(
-            string.Equals(m.Role, "assistant", StringComparison.OrdinalIgnoreCase) ? ChatRole.Assistant : ChatRole.User,
-            BuildContents(m))).ToList();
+        => messages.Select(BuildMessage).ToList();
+
+    public static ChatMessage BuildMessage(TurnMessage message)
+    {
+        var role = string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase)
+            ? ChatRole.Assistant
+            : string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase)
+                ? ChatRole.System
+                : ChatRole.User;
+
+        var chatMessage = new ChatMessage(role, BuildContents(message));
+        if (message.IsSummary)
+        {
+            chatMessage.AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [CompactionMessageGroup.SummaryPropertyKey] = true
+            };
+        }
+
+        return chatMessage;
+    }
 
     public static ChatMessage BuildSyntheticToolImageMessage(string toolName, IReadOnlyList<ChatAttachment> attachments)
     {

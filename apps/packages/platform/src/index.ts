@@ -48,6 +48,7 @@ export {
   type MafAiConfigDto,
   type MafAiConfigInput,
   type MafChatStreamHandle,
+  type MafContextOptionsDto,
   type MafConversationListOptions,
   type MafErrorDto,
   type MafMcpServerDto,
@@ -59,6 +60,7 @@ export {
   type MafSearchConfigDto,
   type MafSearchConfigInput,
   type MafStartChatRequest,
+  type MafSummaryAiConfigDto,
   type MafToolDeclaration,
 } from './contracts/maf'
 

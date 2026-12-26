@@ -126,6 +126,13 @@ export async function streamAgentTurn(
         maxContextTokens: limits.maxContextTokens > 0 ? limits.maxContextTokens : null,
         mode: context.mode ?? 'agent',
         attachments: context.attachments ?? [],
+        contextOptions: {
+          enableSummarization: limits.enableSummarization,
+          summaryModelMode: limits.summaryModelMode,
+          maxContextTokens: limits.maxContextTokens > 0 ? limits.maxContextTokens : null,
+          compressionThresholdTokens:
+            limits.compressionThresholdTokens > 0 ? limits.compressionThresholdTokens : null,
+        },
       },
       signal
     )) {

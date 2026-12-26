@@ -152,6 +152,7 @@ internal static class RuntimeHost
             store.Initialize(dataDir);
 
             var aiSettings = new AiSettings(store);
+            var summaryAiSettings = new SummaryAiSettings(store);
             var searchSettings = new SearchSettings(store);
             var searchClient = new HttpSearchClient(searchSettings);
             var clientProvider = new AiClientProvider();
@@ -159,10 +160,23 @@ internal static class RuntimeHost
             var mcp = new McpToolManager(store, RingLog.CreateLogger<McpToolManager>());
             IAgentTool[] serverTools = [new GetCurrentTimeTool(), new WebSearchTool(searchClient, searchSettings)];
 
-            var sessions = new SessionService(store, aiSettings, DataUrlAttachmentCodec.ExtractFromContentJson);
+            IConversationSummaryRepository summaryRepository = new SqliteConversationSummaryRepository(store);
+            var sessions = new SessionService(store, aiSettings, DataUrlAttachmentCodec.ExtractFromContentJson, summaryRepository);
             ITokenEstimator tokenEstimator = new HeuristicTokenEstimator();
             var defaultTrimmer = new SlidingGroupContextTrimmer(tokenEstimator);
             var interviewTrimmer = new InterviewContextTrimmer(defaultTrimmer, maxTrailingMessages: 4);
+            IConversationSummarizer conversationSummarizer = new MafConversationSummarizer(
+                clientProvider,
+                aiSettings,
+                summaryAiSettings,
+                tokenEstimator,
+                RingLog.CreateLogger<MafConversationSummarizer>());
+            var contextManager = new ConversationContextManager(
+                store,
+                summaryRepository,
+                conversationSummarizer,
+                RingLog.CreateLogger<ConversationContextManager>(),
+                DataUrlAttachmentCodec.ExtractFromContentJson);
             ILlmStructuredOutputParser outputParser = new LlmStructuredOutputParser();
             IStudyStateRepository studyStateRepo = new SessionStudyStateRepository(store);
             IInterviewStateRepository interviewStateRepo = new SessionInterviewStateRepository(store);
@@ -193,9 +207,21 @@ internal static class RuntimeHost
                 defaultTrimmer,
                 workflows,
                 writer => new ChannelChatEventPublisher(writer),
-                RingLog.CreateLogger<AgentTurnRunner>());
+                RingLog.CreateLogger<AgentTurnRunner>(),
+                contextManager);
 
-            _current = new RuntimeServices(store, aiSettings, searchSettings, broker, mcp, sessions, studyStateRepo, interviewStateRepo, runner);
+            _current = new RuntimeServices(
+                store,
+                aiSettings,
+                summaryAiSettings,
+                searchSettings,
+                broker,
+                mcp,
+                sessions,
+                studyStateRepo,
+                interviewStateRepo,
+                summaryRepository,
+                runner);
             return _current;
         }
     }
@@ -233,10 +259,12 @@ internal static class RuntimeHost
 internal sealed record RuntimeServices(
     SqliteSessionStore Store,
     AiSettings AiSettings,
+    SummaryAiSettings SummaryAiSettings,
     SearchSettings SearchSettings,
     ClientToolBroker ToolBroker,
     McpToolManager Mcp,
     SessionService Sessions,
     IStudyStateRepository StudyStates,
     IInterviewStateRepository InterviewStates,
+    IConversationSummaryRepository SummaryRepository,
     AgentTurnRunner Runner);

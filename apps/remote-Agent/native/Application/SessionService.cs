@@ -7,6 +7,8 @@ public interface ISessionStore
     Task<AgentSession?> GetAsync(Guid id, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<SessionReadModel>> ListAsync(string? projectId, int limit = 50, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<SessionItemReadModel>> GetMessagesAsync(Guid conversationId, int limit = 40, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<SessionItemReadModel>> GetMessagesAfterSequenceAsync(Guid conversationId, long afterSequence, CancellationToken cancellationToken = default)
+        => GetMessagesAsync(conversationId, 200, cancellationToken);
     Task InsertAsync(AgentSession session, CancellationToken cancellationToken = default);
     Task<bool> UpdateTitleAsync(Guid id, string title, bool onlyIfEmptySequence = false, CancellationToken cancellationToken = default);
     Task<bool> UpdatePinnedAsync(Guid id, bool isPinned, CancellationToken cancellationToken = default);
@@ -36,7 +38,8 @@ public interface ISearchSettings
 public sealed class SessionService(
     ISessionStore store,
     IAiSettings aiSettings,
-    Func<string, IReadOnlyList<ChatAttachment>>? extractAttachments = null)
+    Func<string, IReadOnlyList<ChatAttachment>>? extractAttachments = null,
+    IConversationSummaryRepository? summaryRepository = null)
 {
     public Task<IReadOnlyList<SessionReadModel>> ListAsync(string? projectId, int? limit, CancellationToken cancellationToken = default)
         => store.ListAsync(projectId, Math.Clamp(limit ?? 50, 1, 200), cancellationToken);
@@ -85,6 +88,10 @@ public sealed class SessionService(
 
         session.SoftDelete();
         await store.SoftDeleteAsync(session.Id, session.UpdatedAt, cancellationToken);
+        if (summaryRepository is not null)
+        {
+            await summaryRepository.DeleteAsync(session.Id, cancellationToken);
+        }
     }
 
     public async Task<PreparedAgentTurn> PrepareTurnAsync(
@@ -123,10 +130,11 @@ public sealed class SessionService(
 
     private const int MaxHistoricalImageTurns = 3;
 
-    private List<TurnMessage> BuildHistoryMessages(IReadOnlyList<SessionItemReadModel> history)
+    internal List<TurnMessage> BuildHistoryMessages(IReadOnlyList<SessionItemReadModel> history)
     {
         var parsed = history
             .Select(item => (
+                item.Sequence,
                 item.Role,
                 Text: SessionContent.ExtractText(item.ContentJson),
                 Attachments: extractAttachments?.Invoke(item.ContentJson) ?? []))
@@ -148,7 +156,7 @@ public sealed class SessionService(
                 ? $"[历史附图：{string.Join(", ", entry.Attachments.Select(a => a.Name))}]"
                 : entry.Text;
 
-            result.Add(new TurnMessage(entry.Role, fallbackText, keptAttachments));
+            result.Add(new TurnMessage(entry.Role, fallbackText, keptAttachments, Sequence: entry.Sequence));
         }
 
         result.Reverse();

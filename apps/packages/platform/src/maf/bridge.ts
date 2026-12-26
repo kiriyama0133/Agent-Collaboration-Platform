@@ -108,6 +108,7 @@ export function createMafBridge(invoke: NativeInvoke): MafBridge {
         maxContextTokens: request.maxContextTokens ?? null,
         mode: request.mode ?? null,
         attachments: request.attachments ?? [],
+        contextOptions: request.contextOptions ?? null,
       }),
     nextChatEvent: (streamId) => call<ChatStreamEvent | null>('Chat.next', { streamId }),
     cancelChat: (streamId) => {

@@ -21,6 +21,14 @@ internal sealed record PinRequest(Guid ConversationId, bool Pinned);
 internal sealed record DeleteRequest(Guid ConversationId);
 internal sealed record AttachmentDto(string Name, string MediaType, string DataUrl, long Size);
 
+internal sealed record StartChatContextOptionsRequest(
+    bool? EnableSummarization,
+    string? SummaryModelMode,
+    string? SummaryProviderId,
+    string? SummaryModelId,
+    int? MaxContextTokens,
+    int? CompressionThresholdTokens);
+
 internal sealed record StartChatRequest(
     Guid ConversationId,
     string Prompt,
@@ -29,7 +37,8 @@ internal sealed record StartChatRequest(
     string? Mode,
     int? HistoryWindow,
     [property: JsonPropertyName("__context")] HostContext? Context,
-    AttachmentDto[]? Attachments);
+    AttachmentDto[]? Attachments,
+    StartChatContextOptionsRequest? ContextOptions);
 
 internal sealed record SubmitPlanDecisionRequest(
     [property: JsonPropertyName("__context")] HostContext? Context,
@@ -82,6 +91,14 @@ internal sealed record ConfigureAiRequest(
     double? TimeoutSeconds,
     int? NetworkTimeoutMs);
 
+internal sealed record ConfigureSummaryAiRequest(
+    string? Mode,
+    string? Endpoint,
+    string? ApiKey,
+    string? ModelId,
+    double? TimeoutSeconds,
+    int? NetworkTimeoutMs);
+
 internal sealed record ConfigureSearchRequest(
     string ProviderId,
     string? ApiKey,
@@ -125,6 +142,7 @@ public static class MafAgentModule
     {
         "Settings.snapshot" => Task.FromResult(SettingsImpl.Snapshot()),
         "Settings.configureAi" => SettingsImpl.ConfigureAi(payloadJson),
+        "Settings.configureSummaryAi" => SettingsImpl.ConfigureSummaryAi(payloadJson),
         "Settings.configureSearch" => SettingsImpl.ConfigureSearch(payloadJson),
         "Conversations.list" => ConversationsImpl.List(payloadJson),
         "Conversations.getMessages" => ConversationsImpl.GetMessages(payloadJson),
@@ -200,6 +218,7 @@ internal static class SettingsImpl
         if (!RuntimeHost.IsInitialized) return NotInitialized();
 
         var ai = RuntimeHost.Current.AiSettings.Current;
+        var summaryAi = RuntimeHost.Current.SummaryAiSettings.Current;
         var search = RuntimeHost.Current.SearchSettings.Current;
 
         return Json.Ok(new
@@ -211,6 +230,14 @@ internal static class SettingsImpl
                 timeoutSeconds = ai.NetworkTimeout?.TotalSeconds,
                 hasApiKey = !string.IsNullOrWhiteSpace(ai.ApiKey)
             },
+            summaryAi = new
+            {
+                mode = summaryAi.Mode,
+                endpoint = summaryAi.Endpoint,
+                modelId = summaryAi.ModelId,
+                timeoutSeconds = summaryAi.NetworkTimeout?.TotalSeconds,
+                hasApiKey = !string.IsNullOrWhiteSpace(summaryAi.ApiKey)
+            },
             search = new
             {
                 providerId = search.ProviderId,
@@ -219,6 +246,42 @@ internal static class SettingsImpl
                 hasApiKey = !string.IsNullOrWhiteSpace(search.ApiKey)
             }
         });
+    }
+
+    public static Task<string> ConfigureSummaryAi(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return Task.FromResult(NotInitialized());
+
+        try
+        {
+            var req = Json.Deserialize<ConfigureSummaryAiRequest>(requestJson)
+                ?? throw new InputValidationException("configureSummaryAi 缺少请求体");
+
+            TimeSpan? timeout = req.TimeoutSeconds is > 0
+                ? TimeSpan.FromSeconds(req.TimeoutSeconds.Value)
+                : req.NetworkTimeoutMs is > 0
+                    ? TimeSpan.FromMilliseconds(req.NetworkTimeoutMs.Value)
+                    : null;
+
+            var saved = RuntimeHost.Current.SummaryAiSettings.Update(
+                req.Mode,
+                req.Endpoint,
+                req.ApiKey,
+                req.ModelId,
+                timeout);
+
+            return Task.FromResult(Json.Ok(new
+            {
+                mode = saved.Mode,
+                endpoint = saved.Endpoint,
+                modelId = saved.ModelId,
+                hasApiKey = !string.IsNullOrWhiteSpace(saved.ApiKey)
+            }));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult(Fail(ex));
+        }
     }
 
     public static Task<string> ConfigureAi(string requestJson)
@@ -473,6 +536,15 @@ internal static class ChatImpl
             var maxRounds = req.MaxRounds;
             var maxContextTokens = req.MaxContextTokens;
             var mode = req.Mode;
+            var contextOptions = req.ContextOptions is null
+                ? null
+                : new ContextOptionsDto(
+                    EnableSummarization: req.ContextOptions.EnableSummarization ?? true,
+                    SummaryModelMode: req.ContextOptions.SummaryModelMode,
+                    SummaryProviderId: req.ContextOptions.SummaryProviderId,
+                    SummaryModelId: req.ContextOptions.SummaryModelId,
+                    MaxContextTokens: req.ContextOptions.MaxContextTokens,
+                    CompressionThresholdTokens: req.ContextOptions.CompressionThresholdTokens);
             Streams[streamId] = session;
 
             _ = Task.Run(async () =>
@@ -489,7 +561,8 @@ internal static class ChatImpl
                         token,
                         maxContextTokens,
                         session.RegisterStudyWaiter,
-                        session.RegisterInterviewWaiter))
+                        session.RegisterInterviewWaiter,
+                        contextOptions))
                     {
                         await session.Events.Writer.WriteAsync(evt, token);
                     }
