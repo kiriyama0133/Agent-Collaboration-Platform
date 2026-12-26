@@ -20,31 +20,44 @@ public sealed record TokenUsage(int InputTokens, int OutputTokens, int CachedInp
         ReasoningTokens + other.ReasoningTokens);
 }
 
-public sealed record ChatAttachment(string Name, string MediaType, string DataUrl, long Size)
+/// <summary>
+/// 图片附件领域值对象：仅持有领域数据（名称、媒体类型、已解码字节与大小）和业务不变量（数量、大小、媒体类型白名单）。
+/// Base64 / DataUrl 等传输层编解码属于基础设施层，严禁侵入领域层。
+/// </summary>
+public sealed record ChatAttachment(string Name, string MediaType, ReadOnlyMemory<byte> Content, long Size)
 {
     public const int MaxPerMessage = 4;
     public const long MaxBytes = 4 * 1024 * 1024;
-    private const int MaxDataUrlChars = (int)(MaxBytes * 4 / 3) + 1024;
 
-    public bool IsSupportedImage => MediaType is "image/png" or "image/jpeg" or "image/webp";
+    public static bool IsSupportedMediaType(string? mediaType)
+        => mediaType is "image/png" or "image/jpeg" or "image/webp";
 
-    public byte[]? TryDecode()
+    public bool IsSupportedImage => IsSupportedMediaType(MediaType);
+
+    public static ChatAttachment Create(
+        string? name,
+        string? mediaType,
+        ReadOnlyMemory<byte> content,
+        long? declaredSize = null)
     {
-        if (!IsSupportedImage || string.IsNullOrEmpty(DataUrl)) return null;
-        var comma = DataUrl.IndexOf(',');
-        if (comma <= 0) return null;
+        if (!IsSupportedMediaType(mediaType))
+        {
+            throw new InputValidationException("仅支持 png / jpeg / webp 图片附件");
+        }
 
-        try
+        var actualSize = content.Length;
+        if (declaredSize is < 0 || declaredSize > MaxBytes || actualSize <= 0 || actualSize > MaxBytes)
         {
-            return Convert.FromBase64String(DataUrl[(comma + 1)..]);
+            throw new InputValidationException($"图片 {name} 无效或超出 {MaxBytes / (1024 * 1024)} MB 大小上限");
         }
-        catch (FormatException)
-        {
-            return null;
-        }
+
+        var cleanName = string.IsNullOrWhiteSpace(name) ? "image" : name.Trim();
+        return new ChatAttachment(cleanName, mediaType!, content, declaredSize ?? actualSize);
     }
 
-    public static IReadOnlyList<ChatAttachment> ValidateList(IReadOnlyList<ChatAttachment?>? items, string fieldName = "attachments")
+    public static IReadOnlyList<ChatAttachment> ValidateList(
+        IReadOnlyList<ChatAttachment?>? items,
+        string fieldName = "attachments")
     {
         if (items is null || items.Count == 0) return [];
         if (items.Count > MaxPerMessage)
@@ -55,23 +68,12 @@ public sealed record ChatAttachment(string Name, string MediaType, string DataUr
         var accepted = new List<ChatAttachment>(items.Count);
         foreach (var item in items)
         {
-            if (item is null || !item.IsSupportedImage || string.IsNullOrWhiteSpace(item.DataUrl))
+            if (item is null)
             {
-                throw new InputValidationException($"{fieldName} 仅支持带 base64 DataUrl 的 png / jpeg / webp 图片");
+                throw new InputValidationException($"{fieldName} 包含空的图片附件");
             }
 
-            if (item.Size < 0 || item.Size > MaxBytes || item.DataUrl.Length > MaxDataUrlChars)
-            {
-                throw new InputValidationException($"图片 {item.Name} 超出 {MaxBytes / (1024 * 1024)} MB 大小上限");
-            }
-
-            var decoded = item.TryDecode();
-            if (decoded is null || decoded.Length == 0 || decoded.Length > MaxBytes)
-            {
-                throw new InputValidationException($"图片 {item.Name} base64 数据无效或超出 4 MB");
-            }
-
-            accepted.Add(item);
+            accepted.Add(Create(item.Name, item.MediaType, item.Content, item.Size));
         }
 
         return accepted;

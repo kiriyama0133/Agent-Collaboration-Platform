@@ -1,13 +1,12 @@
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors.Study.Contracts;
 
 public sealed record BuildCurriculumInput(
-    IReadOnlyList<ChatMessage> BaseMessages,
-    IReadOnlyList<IAgentTool> StudyTools,
-    int MaxRounds) : IInputType;
+    IReadOnlyList<TurnMessage> BaseMessages,
+    int MaxRounds,
+    Func<string, bool>? ToolFilter = null) : IInputType;
 
 public sealed record BuildCurriculumOutput(
     StudyPlanProposalDto Proposal) : IOutputType;
@@ -31,11 +30,11 @@ public sealed record EvaluateUnderstandingOutput(
 
 public sealed record PresentUnitInput(
     StudyStateDto StudyState,
-    IReadOnlyList<ChatMessage> BaseMessages,
-    IReadOnlyList<IAgentTool> StudyTools,
+    IReadOnlyList<TurnMessage> BaseMessages,
     int MaxRounds,
     string? EvaluationFeedback,
-    string? McpServerInstructions) : IInputType;
+    string? McpServerInstructions,
+    Func<string, bool>? ToolFilter = null) : IInputType;
 
 public sealed record PresentUnitOutput(
     string FullText,
@@ -43,11 +42,11 @@ public sealed record PresentUnitOutput(
 
 public sealed record SynthesizeInput(
     StudyStateDto CompletedState,
-    IReadOnlyList<ChatMessage> BaseMessages,
-    IReadOnlyList<IAgentTool> StudyTools,
+    IReadOnlyList<TurnMessage> BaseMessages,
     int MaxRounds,
     string? ExtraFeedback,
-    string? McpServerInstructions) : IInputType;
+    string? McpServerInstructions,
+    Func<string, bool>? ToolFilter = null) : IInputType;
 
 public sealed record SynthesizeOutput(
     string SynthesisText) : IOutputType;

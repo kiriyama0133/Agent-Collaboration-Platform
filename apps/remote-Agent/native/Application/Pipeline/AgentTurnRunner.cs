@@ -1,48 +1,28 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
-using Microsoft.Agents.AI;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
 namespace Maf.Agent.Application;
 
-public interface IAiClientProvider
-{
-    IChatClient CreateClient(AiConfig config);
-    ProviderAdapter ResolveAdapter(string? endpoint, string? modelId);
-}
-
 /// <summary>
-/// Agent 回合顶层编排器（严格遵循依赖倒置原则，仅依赖抽象接口）：
-/// - 上下文裁切：<see cref="IContextWindowTrimmer"/>（默认实现在 Infrastructure，具体工作流可重载）
-/// - Token 估算：<see cref="ITokenEstimator"/>（默认实现在 Infrastructure）
+/// Agent 回合顶层编排器（严格遵循依赖倒置原则，零 MAF SDK 与零 AI SDK 依赖）：
+/// - 运行期组装：<see cref="IAgentTurnRuntimeFactory"/>（由 Infrastructure 层构建 IChatClient / 中间件 / 工具）
+/// - 上下文裁切：<see cref="ITurnContextTrimmer"/>（默认实现在 Infrastructure，具体工作流可重载）
 /// - 模式编排：<see cref="IAgentWorkflowStrategy"/>（按 mode 动态分派，零硬编码分支）
+/// - 持久化收尾：<see cref="AgentTurnPersister"/>
 /// </summary>
 public sealed class AgentTurnRunner(
-    IAiClientProvider clientProvider,
-    IAiSettings aiSettings,
     ISessionStore store,
-    IEnumerable<IAgentTool> serverTools,
-    IClientToolBroker clientToolBroker,
-    IContextWindowTrimmer defaultContextTrimmer,
-    ITokenEstimator tokenEstimator,
+    IAgentTurnRuntimeFactory runtimeFactory,
+    ITurnContextTrimmer defaultContextTrimmer,
     IEnumerable<IAgentWorkflowStrategy> workflowStrategies,
-    Func<AgentBuilder, IAgentRunner> agentRunnerFactory,
     Func<ChannelWriter<ChatStreamEvent>, IChatEventPublisher> eventPublisherFactory,
-    ILogger<AgentTurnRunner> logger,
-    IMcpToolProvider? mcpTools = null)
+    ILogger<AgentTurnRunner> logger)
 {
     public const int DefaultMaxRounds = 50;
     public const int MaxRoundsCeiling = 100;
 
-    private readonly AgentAgentFactory _agentFactory = new(
-        serverTools.ToList(),
-        clientToolBroker,
-        mcpTools,
-        defaultContextTrimmer,
-        tokenEstimator,
-        logger);
     private readonly AgentTurnPersister _persister = new(store, logger);
     private readonly Dictionary<string, IAgentWorkflowStrategy> _workflows = BuildWorkflowMap(workflowStrategies);
 
@@ -95,55 +75,43 @@ public sealed class AgentTurnRunner(
     {
         try
         {
-            var (rawClient, model, state) = InitializeTurn(requestedMaxRounds, requestedMaxContextTokens);
-            var capabilities = await _agentFactory.ResolveCapabilitiesAsync(connectionId, turn.ProjectId, cancellationToken);
-            var strategy = ResolveStrategy(normalizedMode);
-            var activeTrimmer = strategy.ContextTrimmer ?? defaultContextTrimmer;
-            var trimmed = activeTrimmer.Trim(AgentMessageFactory.BuildMessages(turn.Messages), state.InputTokenBudget);
-
-            await writer.WriteAsync(
-                ChatStreamEvents.TurnStarted(model, trimmed.EstimatedTokens, state.InputTokenBudget, trimmed.DroppedMessages),
+            var eventPublisher = eventPublisherFactory(writer);
+            var runtime = await runtimeFactory.CreateAsync(
+                turn,
+                connectionId,
+                requestedMaxRounds,
+                requestedMaxContextTokens,
+                eventPublisher,
                 cancellationToken);
 
-            ChatClientAgent BuildAgent(
-                string name,
-                string? instructions,
-                IReadOnlyList<IAgentTool> tools,
-                int rounds,
-                IContextWindowTrimmer? contextTrimmerOverride = null)
-                => _agentFactory.CreateAgent(
-                    name,
-                    instructions,
-                    rawClient,
-                    tools,
-                    rounds,
-                    state,
-                    writer,
-                    contextTrimmerOverride ?? activeTrimmer);
+            var strategy = ResolveStrategy(normalizedMode);
+            var activeTrimmer = strategy.ContextTrimmer ?? defaultContextTrimmer;
+            var trimmed = activeTrimmer.Trim(turn.Messages, runtime.State.InputTokenBudget);
 
-            var agentRunner = agentRunnerFactory(BuildAgent);
-            var eventPublisher = eventPublisherFactory(writer);
+            await eventPublisher.PublishAsync(
+                ChatStreamEvents.TurnStarted(runtime.ModelId, trimmed.EstimatedTokens, runtime.State.InputTokenBudget, trimmed.DroppedMessages),
+                cancellationToken);
 
             var workflowContext = new AgentWorkflowContext(
                 Turn: turn,
                 BaseMessages: trimmed.Messages,
-                Tools: capabilities.Tools,
-                McpServerInstructions: capabilities.McpServerInstructions,
-                State: state,
-                AgentRunner: agentRunner,
+                McpServerInstructions: runtime.McpServerInstructions,
+                State: runtime.State,
+                AgentRunner: runtime.AgentRunner,
                 EventPublisher: eventPublisher,
-                Waiters: waiters);
+                Waiters: waiters,
+                AvailableToolNames: runtime.AvailableToolNames);
 
             var stopwatch = Stopwatch.StartNew();
             await strategy.ExecuteAsync(workflowContext, cancellationToken);
             stopwatch.Stop();
 
-            if (!state.AbortedWithError)
+            if (!runtime.State.AbortedWithError)
             {
-                await writer.WriteAsync(ChatStreamEvents.TurnFinished(stopwatch.ElapsedMilliseconds), cancellationToken);
+                await eventPublisher.PublishAsync(ChatStreamEvents.TurnFinished(stopwatch.ElapsedMilliseconds), cancellationToken);
             }
 
-            await _persister.PersistAndNotifyAsync(turn, model, state, writer, cancellationToken);
+            await _persister.PersistAndNotifyAsync(turn, runtime.ModelId, runtime.State, writer, cancellationToken);
         }
         finally
         {
@@ -177,25 +145,5 @@ public sealed class AgentTurnRunner(
             }
         }
         return map;
-    }
-
-    private (IChatClient RawClient, string Model, AgentTurnState State) InitializeTurn(
-        int? requestedMaxRounds,
-        int? requestedMaxContextTokens)
-    {
-        var maxRounds = requestedMaxRounds is > 0
-            ? Math.Min(requestedMaxRounds.Value, MaxRoundsCeiling)
-            : DefaultMaxRounds;
-
-        var config = aiSettings.Current;
-        var rawClient = clientProvider.CreateClient(config);
-        var adapter = clientProvider.ResolveAdapter(config.Endpoint, config.ModelId);
-        var effectiveBudget = requestedMaxContextTokens is > 0
-            ? requestedMaxContextTokens
-            : adapter.InputTokenBudget is > 0
-                ? adapter.InputTokenBudget
-                : null;
-
-        return (rawClient, config.ModelId, new AgentTurnState(adapter, effectiveBudget, maxRounds));
     }
 }

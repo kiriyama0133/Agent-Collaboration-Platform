@@ -5,19 +5,40 @@ namespace Maf.Agent.Infrastructure;
 
 /// <summary>
 /// 基础设施层 Interview 专属上下文裁切器：
-/// 重载默认滑动窗口策略，强制只保留末尾 N 条与当前面试题直接相关的消息（隔离历史已完成题目与上一轮面试报告），
-/// 再委托内层预算裁切器做 Token 预算保护。
+/// 重载默认滑动窗口策略，强制只保留末尾 N 条与当前面试题直接相关的消息，再委托内层预算裁切器做 Token 预算保护。
 /// </summary>
 public sealed class InterviewContextTrimmer(
-    IContextWindowTrimmer innerBudgetTrimmer,
-    int maxTrailingMessages = 4) : IContextWindowTrimmer
+    SlidingGroupContextTrimmer innerBudgetTrimmer,
+    int maxTrailingMessages = 4) : IChatMessageContextTrimmer, ITurnContextTrimmer
 {
-    public TrimmedContext Trim(IReadOnlyList<ChatMessage> messages, int? budgetTokens)
+    public TrimmedTurnContext Trim(IReadOnlyList<TurnMessage> messages, int? budgetTokens)
     {
-        if (messages.Count == 0)
+        if (messages.Count == 0) return new TrimmedTurnContext([], 0, 0);
+
+        var cap = Math.Max(1, maxTrailingMessages);
+        List<TurnMessage> sliced;
+        var droppedByWindow = 0;
+
+        if (messages.Count > cap)
         {
-            return new TrimmedContext([], 0, 0);
+            droppedByWindow = messages.Count - cap;
+            sliced = messages.Skip(droppedByWindow).ToList();
         }
+        else
+        {
+            sliced = messages as List<TurnMessage> ?? messages.ToList();
+        }
+
+        var budgeted = innerBudgetTrimmer.Trim(sliced, budgetTokens);
+        return new TrimmedTurnContext(
+            budgeted.Messages,
+            droppedByWindow + budgeted.DroppedMessages,
+            budgeted.EstimatedTokens);
+    }
+
+    public TrimmedChatContext Trim(IReadOnlyList<ChatMessage> messages, int? budgetTokens)
+    {
+        if (messages.Count == 0) return new TrimmedChatContext([], 0, 0);
 
         var cap = Math.Max(1, maxTrailingMessages);
         List<ChatMessage> sliced;
@@ -34,7 +55,7 @@ public sealed class InterviewContextTrimmer(
         }
 
         var budgeted = innerBudgetTrimmer.Trim(sliced, budgetTokens);
-        return new TrimmedContext(
+        return new TrimmedChatContext(
             budgeted.Messages,
             droppedByWindow + budgeted.DroppedMessages,
             budgeted.EstimatedTokens);

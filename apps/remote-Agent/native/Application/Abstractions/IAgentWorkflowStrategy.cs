@@ -1,30 +1,22 @@
-using Microsoft.Agents.AI;
-using Microsoft.Extensions.AI;
-
 namespace Maf.Agent.Application;
-
-/// <summary>创建子 Agent 的委托：支持按子阶段或具体工作流重载独立的 <see cref="IContextWindowTrimmer"/>。</summary>
-public delegate ChatClientAgent AgentBuilder(
-    string name,
-    string? instructions,
-    IReadOnlyList<IAgentTool> tools,
-    int maxRounds,
-    IContextWindowTrimmer? contextTrimmerOverride = null);
 
 public sealed record AgentWorkflowWaiters(
     Func<string, TaskCompletionSource<PlanDecisionDto>>? RegisterPlanWaiter = null,
     Func<string, TaskCompletionSource<StudyPlanDecisionDto>>? RegisterStudyWaiter = null,
     Func<string, TaskCompletionSource<InterviewSetupDecisionDto>>? RegisterInterviewWaiter = null);
 
+/// <summary>
+/// 纯应用层工作流执行上下文（零 MAF SDK、零 AI SDK、零 ChannelWriter 耦合）。
+/// </summary>
 public sealed record AgentWorkflowContext(
     PreparedAgentTurn Turn,
-    List<ChatMessage> BaseMessages,
-    IReadOnlyList<IAgentTool> Tools,
+    List<TurnMessage> BaseMessages,
     string? McpServerInstructions,
     AgentTurnState State,
     IAgentRunner AgentRunner,
     IChatEventPublisher EventPublisher,
-    AgentWorkflowWaiters Waiters);
+    AgentWorkflowWaiters Waiters,
+    IReadOnlyList<string> AvailableToolNames);
 
 /// <summary>
 /// Agent 执行模式工作流策略抽象：
@@ -36,7 +28,7 @@ public interface IAgentWorkflowStrategy
     string Mode { get; }
 
     /// <summary>可选：覆盖默认的上下文裁切策略。返回 null 时使用运行器注入的默认裁切器。</summary>
-    IContextWindowTrimmer? ContextTrimmer => null;
+    ITurnContextTrimmer? ContextTrimmer => null;
 
     Task ExecuteAsync(AgentWorkflowContext context, CancellationToken cancellationToken);
 }

@@ -1,11 +1,11 @@
+using Maf.Agent.Application;
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors;
 using Maf.Agent.Application.Executors.Study.Contracts;
 using Maf.Agent.Application.Services;
 using Microsoft.Agents.AI.Workflows;
-using Microsoft.Extensions.AI;
 
-namespace Maf.Agent.Application;
+namespace Maf.Agent.Infrastructure.Workflows.Maf;
 
 /// <summary>
 /// Study 模式工作流编排器：
@@ -22,13 +22,12 @@ public sealed class AgentStudyWorkflow(
 
     public async Task ExecuteAsync(AgentWorkflowContext context, CancellationToken cancellationToken)
     {
-        var studyTools = context.Tools.Where(t => IsStudyAllowedToolName(t.Definition.Name)).ToList();
-        var latestUserPrompt = context.BaseMessages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
+        var latestUserPrompt = context.BaseMessages.LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text ?? string.Empty;
         var existingState = await stateRepository.LoadAsync(context.Turn.ConversationId, cancellationToken);
 
         if (existingState is null || string.Equals(existingState.Phase, "planning", StringComparison.OrdinalIgnoreCase))
         {
-            await RunCurriculumGraphAsync(context, studyTools, cancellationToken);
+            await RunCurriculumGraphAsync(context, cancellationToken);
             return;
         }
 
@@ -38,15 +37,15 @@ public sealed class AgentStudyWorkflow(
             if (shortcut is { Kind: "jump", TargetUnitId: { } targetId })
             {
                 var jumped = transitions.ApplyShortcut(existingState, new StudyShortcut("jump", targetId));
-                await ExecuteTransitionAsync(context, studyTools, jumped, executorAdapter.CreateStandaloneContext(), cancellationToken);
+                await ExecuteTransitionAsync(context, jumped, executorAdapter.CreateStandaloneContext(), cancellationToken);
                 return;
             }
 
-            await RunCurriculumGraphAsync(context, studyTools, cancellationToken);
+            await RunCurriculumGraphAsync(context, cancellationToken);
             return;
         }
 
-        await RunLearningTurnAsync(context, studyTools, existingState, latestUserPrompt, cancellationToken);
+        await RunLearningTurnAsync(context, existingState, latestUserPrompt, cancellationToken);
     }
 
     internal static bool IsStudyAllowedToolName(string name)
@@ -63,7 +62,6 @@ public sealed class AgentStudyWorkflow(
 
     private async Task RunCurriculumGraphAsync(
         AgentWorkflowContext context,
-        IReadOnlyList<IAgentTool> studyTools,
         CancellationToken cancellationToken)
     {
         var buildExecutor = new BuildCurriculumExecutor(context.AgentRunner, parser, validator);
@@ -72,7 +70,7 @@ public sealed class AgentStudyWorkflow(
         var builderNode = executorAdapter.Bind<string, BuildCurriculumInput, BuildCurriculumOutput, StudyPlanProposalDto>(
             buildExecutor,
             "StudyCurriculumBuilder",
-            (_, _, _) => ValueTask.FromResult(new BuildCurriculumInput(context.BaseMessages, studyTools, context.State.MaxRounds)),
+            (_, _, _) => ValueTask.FromResult(new BuildCurriculumInput(context.BaseMessages, context.State.MaxRounds, IsStudyAllowedToolName)),
             (output, _, _) =>
             {
                 context.State.AddStep(new ChatTraceStep(
@@ -105,7 +103,6 @@ public sealed class AgentStudyWorkflow(
                     : LearningTransitionOutcome.PresentUnit;
                 await ExecuteTransitionAsync(
                     context,
-                    studyTools,
                     new LearningTransitionResult(outcome, initialState, null),
                     execContext,
                     ct);
@@ -148,7 +145,6 @@ public sealed class AgentStudyWorkflow(
 
     private async Task RunLearningTurnAsync(
         AgentWorkflowContext context,
-        IReadOnlyList<IAgentTool> studyTools,
         StudyStateDto currentState,
         string latestUserPrompt,
         CancellationToken cancellationToken)
@@ -158,7 +154,7 @@ public sealed class AgentStudyWorkflow(
         if (shortcut is { } sc)
         {
             var transition = transitions.ApplyShortcut(currentState, sc);
-            await ExecuteTransitionAsync(context, studyTools, transition, execContext, cancellationToken);
+            await ExecuteTransitionAsync(context, transition, execContext, cancellationToken);
             return;
         }
 
@@ -176,19 +172,18 @@ public sealed class AgentStudyWorkflow(
             null, null, null, 0, false));
 
         var evalTransition = transitions.ApplyEvaluation(currentState, eval, latestUserPrompt);
-        await ExecuteTransitionAsync(context, studyTools, evalTransition, execContext, cancellationToken);
+        await ExecuteTransitionAsync(context, evalTransition, execContext, cancellationToken);
     }
 
     private async Task ExecuteTransitionAsync(
         AgentWorkflowContext context,
-        IReadOnlyList<IAgentTool> studyTools,
         LearningTransitionResult transition,
         IWorkflowExecutionContext execContext,
         CancellationToken cancellationToken)
     {
         if (transition.Outcome == LearningTransitionOutcome.RebuildCurriculum)
         {
-            await RunCurriculumGraphAsync(context, studyTools, cancellationToken);
+            await RunCurriculumGraphAsync(context, cancellationToken);
             return;
         }
 
@@ -202,10 +197,10 @@ public sealed class AgentStudyWorkflow(
                 new SynthesizeInput(
                     transition.NextState,
                     context.BaseMessages,
-                    studyTools,
                     context.State.MaxRounds,
                     transition.Feedback,
-                    context.McpServerInstructions),
+                    context.McpServerInstructions,
+                    IsStudyAllowedToolName),
                 execContext,
                 cancellationToken);
             context.State.AppendAnswer(synth.SynthesisText);
@@ -217,10 +212,10 @@ public sealed class AgentStudyWorkflow(
             new PresentUnitInput(
                 transition.NextState,
                 context.BaseMessages,
-                studyTools,
                 context.State.MaxRounds,
                 transition.Feedback,
-                context.McpServerInstructions),
+                context.McpServerInstructions,
+                IsStudyAllowedToolName),
             execContext,
             cancellationToken);
         context.State.AppendAnswer(presented.FullText);

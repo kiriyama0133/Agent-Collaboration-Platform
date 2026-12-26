@@ -1,10 +1,10 @@
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Threading.Channels;
+using Maf.Agent.Application;
 using Maf.Agent.Domain;
 using Microsoft.Extensions.AI;
 
-namespace Maf.Agent.Application;
+namespace Maf.Agent.Infrastructure;
 
 /// <summary>
 /// 请求预处理中间件：负责已熔断短路、先裁剪纯文本上下文再有界/去重注入工具截图、以及 Token 预算熔断。
@@ -12,9 +12,9 @@ namespace Maf.Agent.Application;
 internal sealed class AgentContextPreparationMiddleware(
     IChatClient innerClient,
     AgentTurnState state,
-    IContextWindowTrimmer contextTrimmer,
+    IChatMessageContextTrimmer contextTrimmer,
     ITokenEstimator tokenEstimator,
-    ChannelWriter<ChatStreamEvent> writer,
+    IChatEventPublisher eventPublisher,
     int maxRetainedToolScreenshots = AgentContextPreparationMiddleware.DefaultMaxRetainedToolScreenshots) : DelegatingChatClient(innerClient)
 {
     public const int DefaultMaxRetainedToolScreenshots = 2;
@@ -31,7 +31,7 @@ internal sealed class AgentContextPreparationMiddleware(
         {
             if (state.TryTripCircuitBreaker())
             {
-                await writer.WriteAsync(
+                await eventPublisher.PublishAsync(
                     ChatStreamEvents.Error(
                         "context_budget_exceeded",
                         $"本轮上下文约 {estimatedTokens} token，超出你设置的 {state.InputTokenBudget.Value} 预算上限"),
@@ -49,7 +49,7 @@ internal sealed class AgentContextPreparationMiddleware(
     internal static List<ChatMessage> PrepareMessages(
         IEnumerable<ChatMessage> source,
         AgentTurnState state,
-        IContextWindowTrimmer contextTrimmer,
+        IChatMessageContextTrimmer contextTrimmer,
         ITokenEstimator tokenEstimator,
         int maxRetainedScreenshots,
         out int estimatedTokens)
@@ -98,8 +98,11 @@ internal sealed class AgentContextPreparationMiddleware(
             {
                 if (content is FunctionResultContent fnRes
                     && !string.IsNullOrEmpty(fnRes.CallId)
-                    && state.TryGetToolImage(fnRes.CallId, out var syntheticImg))
+                    && state.TryGetToolImages(fnRes.CallId, out var pendingImages))
                 {
+                    var syntheticImg = AgentMessageFactory.BuildSyntheticToolImageMessage(
+                        pendingImages.ToolName,
+                        pendingImages.Attachments);
                     list.Add((i, syntheticImg));
                 }
             }
@@ -165,7 +168,7 @@ internal sealed class AgentContextPreparationMiddleware(
 internal sealed class AgentStreamTelemetryMiddleware(
     IChatClient innerClient,
     AgentTurnState state,
-    ChannelWriter<ChatStreamEvent> writer) : DelegatingChatClient(innerClient)
+    IChatEventPublisher eventPublisher) : DelegatingChatClient(innerClient)
 {
     public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages,
@@ -184,7 +187,7 @@ internal sealed class AgentStreamTelemetryMiddleware(
                 if (part is TextReasoningContent reasoningPart && !string.IsNullOrEmpty(reasoningPart.Text))
                 {
                     thought.Append(reasoningPart.Text);
-                    await writer.WriteAsync(
+                    await eventPublisher.PublishAsync(
                         thoughtStarted
                             ? ChatStreamEvents.ThoughtDelta(reasoningPart.Text)
                             : ChatStreamEvents.ThoughtStart(reasoningPart.Text),
@@ -212,7 +215,7 @@ internal sealed class AgentStreamTelemetryMiddleware(
         if (roundUsage is not null)
         {
             state.AddUsage(roundUsage);
-            await writer.WriteAsync(ChatStreamEvents.Usage(round, roundUsage), cancellationToken);
+            await eventPublisher.PublishAsync(ChatStreamEvents.Usage(round, roundUsage), cancellationToken);
         }
     }
 }

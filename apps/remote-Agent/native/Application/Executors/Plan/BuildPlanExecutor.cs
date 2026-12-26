@@ -24,7 +24,7 @@ public sealed class BuildPlanExecutor(
         var rawPlan = new StringBuilder();
 
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafPlannerAgent", PlanInstructions.Planner, input.BaseMessages, input.ReadOnlyTools, rounds),
+            new AgentRunRequest("MafPlannerAgent", PlanInstructions.Planner, input.BaseMessages, rounds, input.ToolFilter),
             cancellationToken))
         {
             rawPlan.Append(update.TextDelta);

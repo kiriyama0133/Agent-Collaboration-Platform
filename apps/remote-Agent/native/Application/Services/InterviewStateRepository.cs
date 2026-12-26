@@ -1,5 +1,4 @@
 using System.Text;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application;
 
@@ -62,7 +61,7 @@ public static class InterviewStateRepository
     /// 为新一轮面试开场规划/出题构造隔离上下文：
     /// 彻底丢弃上一轮已完成面试的冗长历史对话，只保留本次用户输入与结构化的「已考题目去重清单」。
     /// </summary>
-    public static List<ChatMessage> BuildSetupContext(string latestUserPrompt, IReadOnlyList<string> previousAskedTitles)
+    public static List<TurnMessage> BuildSetupContext(string latestUserPrompt, IReadOnlyList<string> previousAskedTitles)
     {
         var prompt = string.IsNullOrWhiteSpace(latestUserPrompt)
             ? "请开始一轮新的前端技术模拟面试。"
@@ -70,13 +69,13 @@ public static class InterviewStateRepository
 
         if (previousAskedTitles.Count == 0)
         {
-            return [new ChatMessage(ChatRole.User, prompt)];
+            return [new TurnMessage("user", prompt)];
         }
 
         var exclusionList = string.Join("\n", previousAskedTitles.Select((t, i) => $"{i + 1}. {t}"));
         return
         [
-            new ChatMessage(ChatRole.User, $"""
+            new TurnMessage("user", $"""
                 {prompt}
 
                 【本会话历史已考题目去重清单（严禁重复或换壳复出，必须抽取全新知识点与题目）】：
@@ -89,8 +88,8 @@ public static class InterviewStateRepository
     /// 面试进行中按当前题裁切上下文：仅保留当前题相关的最近对话（首次作答/请求提示取末尾 2 条，追问作答取末尾 4 条），
     /// 防止历史已完成题目或上一轮面试内容污染评审与提示。
     /// </summary>
-    public static List<ChatMessage> SliceCurrentQuestionContext(
-        IReadOnlyList<ChatMessage> baseMessages,
+    public static List<TurnMessage> SliceCurrentQuestionContext(
+        IReadOnlyList<TurnMessage> baseMessages,
         bool followUpUsed)
     {
         if (baseMessages.Count == 0) return [];
@@ -100,7 +99,7 @@ public static class InterviewStateRepository
     }
 
     /// <summary>为出题阶段构造零历史污染的干净消息上下文。</summary>
-    public static List<ChatMessage> BuildPresentationContext(
+    public static List<TurnMessage> BuildPresentationContext(
         InterviewQuestionDto question,
         int totalCount,
         string? userPreference)
@@ -108,13 +107,13 @@ public static class InterviewStateRepository
         var pref = string.IsNullOrWhiteSpace(userPreference) ? string.Empty : $"\n候选人偏好：{userPreference.Trim()}";
         return
         [
-            new ChatMessage(ChatRole.User, $"请出第 {question.Index}/{totalCount} 题：{question.Title}（类型：{question.Type}，知识点：{question.Topic}）{pref}")
+            new TurnMessage("user", $"请出第 {question.Index}/{totalCount} 题：{question.Title}（类型：{question.Type}，知识点：{question.Topic}）{pref}")
         ];
     }
 
     /// <summary>为最终面试评估报告构造零历史污染的干净消息上下文。</summary>
-    public static List<ChatMessage> BuildReportContext(InterviewStateDto state) =>
-        [new ChatMessage(ChatRole.User, $"请基于本次「{state.Title}」的逐题评估记录生成最终模拟面试评估报告。")];
+    public static List<TurnMessage> BuildReportContext(InterviewStateDto state) =>
+        [new TurnMessage("user", $"请基于本次「{state.Title}」的逐题评估记录生成最终模拟面试评估报告。")];
 
     /// <summary>识别前端面试快捷指令：[INTERVIEW_ACTION:submit_code|hint|skip|finish]。</summary>
     public static InterviewShortcut? TryParseShortcut(string? prompt)

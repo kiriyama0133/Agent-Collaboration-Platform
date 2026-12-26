@@ -25,8 +25,8 @@ public sealed class AgentRuntimeTests
         IEnumerable<IAgentWorkflowStrategy>? workflows = null)
     {
         ITokenEstimator estimator = new HeuristicTokenEstimator();
-        IContextWindowTrimmer trimmer = new SlidingGroupContextTrimmer(estimator);
-        IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(trimmer, maxTrailingMessages: 4);
+        var trimmer = new SlidingGroupContextTrimmer(estimator);
+        var interviewTrimmer = new InterviewContextTrimmer(trimmer, maxTrailingMessages: 4);
         ILlmStructuredOutputParser parser = new LlmStructuredOutputParser();
         IStudyStateRepository studyRepo = new SessionStudyStateRepository(store);
         IInterviewStateRepository interviewRepo = new SessionInterviewStateRepository(store);
@@ -42,19 +42,22 @@ public sealed class AgentRuntimeTests
             new AgentStudyWorkflow(studyRepo, parser, studyTransitions, validator, executorAdapter),
             new AgentInterviewWorkflow(interviewRepo, interviewTrimmer, parser, interviewValidator, executorAdapter)
         ];
-        return new AgentTurnRunner(
+        var runtimeFactory = new MafTurnRuntimeFactory(
             provider,
             aiSettings,
-            store,
             serverTools,
             broker,
             trimmer,
             estimator,
-            registered,
-            builder => new MafAgentRunner(builder),
-            writer => new ChannelChatEventPublisher(writer),
-            NullLogger<AgentTurnRunner>.Instance,
+            NullLogger<MafTurnRuntimeFactory>.Instance,
             mcp);
+        return new AgentTurnRunner(
+            store,
+            runtimeFactory,
+            trimmer,
+            registered,
+            writer => new ChannelChatEventPublisher(writer),
+            NullLogger<AgentTurnRunner>.Instance);
     }
 
     [Fact]
@@ -96,10 +99,13 @@ public sealed class AgentRuntimeTests
             ChatAttachment.ValidateList([null]));
 
         Assert.Throws<InputValidationException>(() =>
-            ChatAttachment.ValidateList([new ChatAttachment("x.svg", "image/svg+xml", "data:image/svg+xml;base64,PHN2Zz4=", 10)]));
+            ChatAttachment.Create("x.svg", "image/svg+xml", new byte[] { 1, 2, 3 }, 3));
 
         Assert.Throws<InputValidationException>(() =>
-            ChatAttachment.ValidateList([new ChatAttachment("x.png", "image/png", "data:image/png;base64,AAAA", -5)]));
+            ChatAttachment.Create("x.png", "image/png", new byte[] { 1, 2, 3 }, -5));
+
+        Assert.Throws<InputValidationException>(() =>
+            DataUrlAttachmentCodec.Decode("x.png", "image/png", "not-a-valid-data-url", 10));
     }
 
     [Fact]
@@ -178,7 +184,7 @@ public sealed class AgentRuntimeTests
                 [],
                 broker);
 
-            var userImg = new ChatAttachment("upload.png", "image/png", SamplePngDataUrl, 68);
+            var userImg = DataUrlAttachmentCodec.Decode("upload.png", "image/png", SamplePngDataUrl, 68);
             var prepared = await sessions.PrepareTurnAsync(created.Id, "看看附图并截图核对", 40, [userImg]);
 
             var toolResults = new List<string>();
@@ -189,7 +195,7 @@ public sealed class AgentRuntimeTests
                 {
                     _ = Task.Run(async () =>
                     {
-                        var shot = new ChatAttachment("shot.png", "image/png", SamplePngDataUrl, 68);
+                        var shot = DataUrlAttachmentCodec.Decode("shot.png", "image/png", SamplePngDataUrl, 68);
                         while (!broker.TryComplete("wc:test", callId, "Captured 1280x892px of the app view", false, [shot]))
                         {
                             await Task.Delay(10);
@@ -822,7 +828,7 @@ public sealed class AgentRuntimeTests
                 {
                     _ = Task.Run(async () =>
                     {
-                        var shot = new ChatAttachment($"{callId}.png", "image/png", SamplePngDataUrl, 68);
+                        var shot = DataUrlAttachmentCodec.Decode($"{callId}.png", "image/png", SamplePngDataUrl, 68);
                         while (!broker.TryComplete("wc:shots", callId, $"shot {callId}", false, [shot]))
                         {
                             await Task.Delay(5);

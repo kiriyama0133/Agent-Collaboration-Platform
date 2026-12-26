@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Interview.Contracts;
 using Maf.Agent.Application.Instructions;
+using Maf.Agent.Application.Services;
 
 namespace Maf.Agent.Application.Executors;
 
@@ -31,19 +32,19 @@ public sealed class PresentInterviewQuestionExecutor(
             ? InterviewInstructions.BuildCodingPresenter(q, state.Questions.Count, targetFile!, input.McpServerInstructions)
             : InterviewInstructions.BuildTheoryPresenter(q, state.Questions.Count, input.McpServerInstructions);
 
-        var tools = isCoding
-            ? input.AllTools
-            : input.AllTools.Where(t => t.Definition.Name.StartsWith("rag_", StringComparison.OrdinalIgnoreCase)).ToList();
+        Func<string, bool>? toolFilter = isCoding
+            ? null
+            : name => name.StartsWith("rag_", StringComparison.OrdinalIgnoreCase);
 
         var promptMessages = InterviewStateRepository.BuildPresentationContext(q, state.Questions.Count, state.UserPreference);
         var rounds = Math.Min(MaxPresentRounds, Math.Max(1, input.MaxRounds));
         var output = new StringBuilder();
 
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafInterviewPresenter", instructions, promptMessages, tools, rounds),
+            new AgentRunRequest("MafInterviewPresenter", instructions, promptMessages, rounds, toolFilter),
             cancellationToken))
         {
-            var clean = AgentMessageFactory.StripLeakedToolMarkupChunk(update.TextDelta);
+            var clean = ToolMarkupSanitizer.StripLeakedToolMarkupChunk(update.TextDelta);
             if (string.IsNullOrEmpty(clean)) continue;
             output.Append(clean);
             await eventPublisher.PublishAsync(ChatStreamEvents.MessageDelta(clean), cancellationToken);

@@ -3,7 +3,6 @@ using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Interview.Contracts;
 using Maf.Agent.Application.Instructions;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors;
 
@@ -25,9 +24,9 @@ public sealed class GenerateInterviewQuestionsExecutor(
             ? $"\n- Previously asked questions to exclude (NEVER repeat):\n{string.Join("\n", input.PreviousAskedTitles.Select((t, i) => $"  {i + 1}. {t}"))}"
             : string.Empty;
 
-        var genMessages = new List<ChatMessage>
+        var genMessages = new List<TurnMessage>
         {
-            new(ChatRole.User, $"""
+            new("user", $"""
                 Generate a brand-new mock interview question list (do not be biased by prior rounds):
                 - Title: {input.Title}
                 - Question Count: {input.QuestionCount} (strictly {input.QuestionCount})
@@ -40,7 +39,7 @@ public sealed class GenerateInterviewQuestionsExecutor(
         var rounds = Math.Min(MaxQuestionGenRounds, Math.Max(1, input.MaxRounds));
         var rawQuestions = new StringBuilder();
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafInterviewQuestionGenerator", InterviewInstructions.QuestionGenerator, genMessages, input.RagTools, rounds),
+            new AgentRunRequest("MafInterviewQuestionGenerator", InterviewInstructions.QuestionGenerator, genMessages, rounds, input.ToolFilter),
             cancellationToken))
         {
             rawQuestions.Append(update.TextDelta);
@@ -55,14 +54,14 @@ public sealed class GenerateInterviewQuestionsExecutor(
         if (questions.Count < input.QuestionCount)
         {
             var alreadyPicked = questions.Select(q => q.Title).Concat(input.PreviousAskedTitles).ToList();
-            var synthMessages = new List<ChatMessage>(genMessages)
+            var synthMessages = new List<TurnMessage>(genMessages)
             {
-                new(ChatRole.User, $"Stop calling tools and output ONLY a valid JSON question list with {input.QuestionCount} brand-new questions that do not repeat any of: {string.Join("; ", alreadyPicked)}")
+                new("user", $"Stop calling tools and output ONLY a valid JSON question list with {input.QuestionCount} brand-new questions that do not repeat any of: {string.Join("; ", alreadyPicked)}")
             };
 
             var synthRaw = new StringBuilder();
             await foreach (var update in agentRunner.RunStreamingAsync(
-                new AgentRunRequest("MafInterviewQuestionSynthesizer", InterviewInstructions.QuestionGenerator, synthMessages, [], 1),
+                new AgentRunRequest("MafInterviewQuestionSynthesizer", InterviewInstructions.QuestionGenerator, synthMessages, 1, _ => false),
                 cancellationToken))
             {
                 synthRaw.Append(update.TextDelta);

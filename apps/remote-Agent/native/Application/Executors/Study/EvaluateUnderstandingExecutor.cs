@@ -3,7 +3,6 @@ using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Study.Contracts;
 using Maf.Agent.Application.Instructions;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors;
 
@@ -36,9 +35,9 @@ public sealed class EvaluateUnderstandingExecutor(
             new AgentRunRequest(
                 "MafStudyEvaluatorAgent",
                 StudyInstructions.Evaluator,
-                [new ChatMessage(ChatRole.User, evalPrompt.ToString())],
-                [],
-                1),
+                [new TurnMessage("user", evalPrompt.ToString())],
+                1,
+                _ => false),
             cancellationToken))
         {
             raw.Append(update.TextDelta);

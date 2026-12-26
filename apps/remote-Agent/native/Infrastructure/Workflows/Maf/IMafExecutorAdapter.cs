@@ -1,6 +1,7 @@
+using Maf.Agent.Application.Abstractions.Workflows;
 using Microsoft.Agents.AI.Workflows;
 
-namespace Maf.Agent.Application.Abstractions.Workflows;
+namespace Maf.Agent.Infrastructure.Workflows.Maf;
 
 /// <summary>
 /// 将纯业务无状态 <see cref="IWorkflowExecutor{TInput, TOutput}"/> 适配为 MAF <see cref="ExecutorBinding"/> 的边界抽象。

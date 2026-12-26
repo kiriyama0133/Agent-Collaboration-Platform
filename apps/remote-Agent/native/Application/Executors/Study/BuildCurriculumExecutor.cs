@@ -3,7 +3,6 @@ using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Study.Contracts;
 using Maf.Agent.Application.Instructions;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors;
 
@@ -25,7 +24,7 @@ public sealed class BuildCurriculumExecutor(
         var rawJson = new StringBuilder();
 
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafStudyCurriculumAgent", StudyInstructions.CurriculumBuilder, input.BaseMessages, input.StudyTools, rounds),
+            new AgentRunRequest("MafStudyCurriculumAgent", StudyInstructions.CurriculumBuilder, input.BaseMessages, rounds, input.ToolFilter),
             cancellationToken))
         {
             rawJson.Append(update.TextDelta);
@@ -39,19 +38,19 @@ public sealed class BuildCurriculumExecutor(
             return new BuildCurriculumOutput(validated);
         }
 
-        var synthMessages = new List<ChatMessage>(input.BaseMessages);
+        var synthMessages = new List<TurnMessage>(input.BaseMessages);
         var cleanedDraft = parser.SanitizePlainText(rawJson.ToString());
         if (!string.IsNullOrEmpty(cleanedDraft))
         {
-            synthMessages.Add(new ChatMessage(ChatRole.Assistant, cleanedDraft));
+            synthMessages.Add(new TurnMessage("assistant", cleanedDraft));
         }
-        synthMessages.Add(new ChatMessage(
-            ChatRole.User,
+        synthMessages.Add(new TurnMessage(
+            "user",
             "Stop calling tools and output ONLY the valid JSON learning curriculum object matching the schema above."));
 
         var synthRaw = new StringBuilder();
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafStudyCurriculumSynthesizer", StudyInstructions.CurriculumBuilder, synthMessages, [], 1),
+            new AgentRunRequest("MafStudyCurriculumSynthesizer", StudyInstructions.CurriculumBuilder, synthMessages, 1, _ => false),
             cancellationToken))
         {
             synthRaw.Append(update.TextDelta);

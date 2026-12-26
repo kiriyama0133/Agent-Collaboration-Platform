@@ -1,11 +1,11 @@
+using Maf.Agent.Application;
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors;
 using Maf.Agent.Application.Executors.Interview.Contracts;
 using Maf.Agent.Application.Services;
 using Microsoft.Agents.AI.Workflows;
-using Microsoft.Extensions.AI;
 
-namespace Maf.Agent.Application;
+namespace Maf.Agent.Infrastructure.Workflows.Maf;
 
 /// <summary>
 /// Interview 模式工作流编排器：
@@ -13,17 +13,17 @@ namespace Maf.Agent.Application;
 /// </summary>
 public sealed class AgentInterviewWorkflow(
     IInterviewStateRepository stateRepository,
-    IContextWindowTrimmer interviewContextTrimmer,
+    ITurnContextTrimmer interviewContextTrimmer,
     ILlmStructuredOutputParser parser,
     InterviewValidator validator,
     IMafExecutorAdapter executorAdapter) : IAgentWorkflowStrategy
 {
     public string Mode => "interview";
-    public IContextWindowTrimmer? ContextTrimmer => interviewContextTrimmer;
+    public ITurnContextTrimmer? ContextTrimmer => interviewContextTrimmer;
 
     public async Task ExecuteAsync(AgentWorkflowContext context, CancellationToken cancellationToken)
     {
-        var latestUserPrompt = context.BaseMessages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
+        var latestUserPrompt = context.BaseMessages.LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text ?? string.Empty;
         var existingState = await stateRepository.LoadAsync(context.Turn.ConversationId, cancellationToken);
 
         if (existingState is null
@@ -43,8 +43,7 @@ public sealed class AgentInterviewWorkflow(
         InterviewStateDto? previousState,
         CancellationToken cancellationToken)
     {
-        var ragTools = context.Tools.Where(t => IsRagToolName(t.Definition.Name)).ToList();
-        var ragAvailable = ragTools.Count > 0;
+        var ragAvailable = context.AvailableToolNames.Any(IsRagToolName);
         var previousAskedTitles = InterviewStateRepository.CollectPreviousAskedTitles(previousState);
         var isolatedSetupMessages = InterviewStateRepository.BuildSetupContext(latestUserPrompt, previousAskedTitles);
 
@@ -54,7 +53,7 @@ public sealed class AgentInterviewWorkflow(
         var planNode = executorAdapter.Bind<string, BuildInterviewSetupInput, BuildInterviewSetupOutput, InterviewSetupProposalDto>(
             setupExecutor,
             "InterviewSetupPlanner",
-            (_, _, _) => ValueTask.FromResult(new BuildInterviewSetupInput(isolatedSetupMessages, ragTools, ragAvailable, context.State.MaxRounds)),
+            (_, _, _) => ValueTask.FromResult(new BuildInterviewSetupInput(isolatedSetupMessages, ragAvailable, context.State.MaxRounds, IsRagToolName)),
             (output, _, _) =>
             {
                 context.State.AddStep(new ChatTraceStep(
@@ -94,8 +93,8 @@ public sealed class AgentInterviewWorkflow(
                     proposal.SuggestedTopics,
                     customInput,
                     previousAskedTitles,
-                    ragTools,
-                    context.State.MaxRounds);
+                    context.State.MaxRounds,
+                    IsRagToolName);
             },
             async (output, execContext, ct) =>
             {
@@ -211,7 +210,6 @@ public sealed class AgentInterviewWorkflow(
                     currentQ,
                     interviewState.Questions.Count,
                     currentQuestionMessages,
-                    context.Tools,
                     context.State.MaxRounds,
                     context.McpServerInstructions),
                 execContext,
@@ -229,7 +227,6 @@ public sealed class AgentInterviewWorkflow(
                 shortcut is { Kind: "submit_code" },
                 latestUserPrompt,
                 currentQuestionMessages,
-                context.Tools,
                 context.State.MaxRounds),
             execContext,
             cancellationToken);
@@ -292,7 +289,6 @@ public sealed class AgentInterviewWorkflow(
         var result = await presenter.ExecuteAsync(
             new PresentInterviewQuestionInput(
                 interviewState,
-                context.Tools,
                 context.State.MaxRounds,
                 context.McpServerInstructions),
             execContext,

@@ -23,8 +23,8 @@ public sealed class InterviewStateRepositoryTests
         IEnumerable<IAgentWorkflowStrategy>? workflows = null)
     {
         ITokenEstimator estimator = new HeuristicTokenEstimator();
-        IContextWindowTrimmer defaultTrimmer = new SlidingGroupContextTrimmer(estimator);
-        IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(defaultTrimmer, maxTrailingMessages: 4);
+        var defaultTrimmer = new SlidingGroupContextTrimmer(estimator);
+        var interviewTrimmer = new InterviewContextTrimmer(defaultTrimmer, maxTrailingMessages: 4);
         ILlmStructuredOutputParser parser = new LlmStructuredOutputParser();
         IStudyStateRepository studyRepo = new SessionStudyStateRepository(store);
         IInterviewStateRepository interviewRepo = new SessionInterviewStateRepository(store);
@@ -40,16 +40,19 @@ public sealed class InterviewStateRepositoryTests
             new AgentStudyWorkflow(studyRepo, parser, studyTransitions, validator, executorAdapter),
             new AgentInterviewWorkflow(interviewRepo, interviewTrimmer, parser, interviewValidator, executorAdapter)
         ];
-        return new AgentTurnRunner(
+        var runtimeFactory = new MafTurnRuntimeFactory(
             provider,
             aiSettings,
-            store,
             [],
             broker,
             defaultTrimmer,
             estimator,
+            NullLogger<MafTurnRuntimeFactory>.Instance);
+        return new AgentTurnRunner(
+            store,
+            runtimeFactory,
+            defaultTrimmer,
             registered,
-            builder => new MafAgentRunner(builder),
             writer => new ChannelChatEventPublisher(writer),
             NullLogger<AgentTurnRunner>.Instance);
     }
@@ -241,16 +244,16 @@ public sealed class InterviewStateRepositoryTests
     [Fact]
     public void ContextSlicer_IsolatesCurrentQuestionAndPreviousRounds()
     {
-        var messages = new List<ChatMessage>
+        var messages = new List<TurnMessage>
         {
-            new(ChatRole.User, "上一轮面试开场"),
-            new(ChatRole.Assistant, "上一轮最终评估报告：得分 6/10"),
-            new(ChatRole.Assistant, "第 1 题：手写防抖"),
-            new(ChatRole.User, "第 1 题我的代码"),
-            new(ChatRole.Assistant, "第 2 题：请解释浏览器重排重绘"),
-            new(ChatRole.User, "我的初步回答"),
-            new(ChatRole.Assistant, "追问：transform 会触发重排吗？"),
-            new(ChatRole.User, "不会，它在合成层处理")
+            new("user", "上一轮面试开场"),
+            new("assistant", "上一轮最终评估报告：得分 6/10"),
+            new("assistant", "第 1 题：手写防抖"),
+            new("user", "第 1 题我的代码"),
+            new("assistant", "第 2 题：请解释浏览器重排重绘"),
+            new("user", "我的初步回答"),
+            new("assistant", "追问：transform 会触发重排吗？"),
+            new("user", "不会，它在合成层处理")
         };
 
         var normalSlice = InterviewStateRepository.SliceCurrentQuestionContext(messages, followUpUsed: false);
@@ -268,8 +271,8 @@ public sealed class InterviewStateRepositoryTests
     public void InterviewContextTrimmer_OverloadsDefaultTrimmingWithTrailingCap()
     {
         ITokenEstimator estimator = new HeuristicTokenEstimator();
-        IContextWindowTrimmer inner = new SlidingGroupContextTrimmer(estimator);
-        IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(inner, maxTrailingMessages: 2);
+        var inner = new SlidingGroupContextTrimmer(estimator);
+        IChatMessageContextTrimmer interviewTrimmer = new InterviewContextTrimmer(inner, maxTrailingMessages: 2);
 
         var messages = new List<ChatMessage>
         {

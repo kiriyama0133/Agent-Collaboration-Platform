@@ -23,7 +23,7 @@ public sealed class SynthesizeExecutor(
 
         var output = new StringBuilder();
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafStudySynthesisAgent", instructions, input.BaseMessages, input.StudyTools, input.MaxRounds),
+            new AgentRunRequest("MafStudySynthesisAgent", instructions, input.BaseMessages, input.MaxRounds, input.ToolFilter),
             cancellationToken))
         {
             output.Append(update.TextDelta);

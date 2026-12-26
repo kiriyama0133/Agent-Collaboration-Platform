@@ -17,6 +17,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Maf.Agent.Domain;
+using Maf.Agent.Infrastructure;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -29,7 +30,7 @@ public sealed class ClassicAgentTurnRunner(
     ISessionStore store,
     IEnumerable<IAgentTool> serverTools,
     IClientToolBroker clientToolBroker,
-    IContextWindowTrimmer contextTrimmer,
+    IChatMessageContextTrimmer contextTrimmer,
     ITokenEstimator tokenEstimator,
     ILogger<ClassicAgentTurnRunner> logger)
 {
@@ -237,9 +238,9 @@ public sealed class ClassicAgentTurnRunner(
 
         foreach (var attachment in attachments.Take(ChatAttachment.MaxPerMessage))
         {
-            if (attachment.TryDecode() is { Length: > 0 } bytes)
+            if (!attachment.Content.IsEmpty && attachment.IsSupportedImage)
             {
-                contents.Add(new DataContent(bytes, attachment.MediaType));
+                contents.Add(new DataContent(attachment.Content, attachment.MediaType));
             }
         }
 
@@ -333,9 +334,9 @@ public sealed class ClassicAgentTurnRunner(
         {
             foreach (var attachment in message.Attachments)
             {
-                if (attachment.TryDecode() is { Length: > 0 } bytes)
+                if (!attachment.Content.IsEmpty && attachment.IsSupportedImage)
                 {
-                    contents.Add(new DataContent(bytes, attachment.MediaType));
+                    contents.Add(new DataContent(attachment.Content, attachment.MediaType));
                 }
             }
         }

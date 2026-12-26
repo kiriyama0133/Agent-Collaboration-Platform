@@ -1,14 +1,13 @@
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors.Interview.Contracts;
 
 public sealed record BuildInterviewSetupInput(
-    IReadOnlyList<ChatMessage> IsolatedSetupMessages,
-    IReadOnlyList<IAgentTool> RagTools,
+    IReadOnlyList<TurnMessage> IsolatedSetupMessages,
     bool RagAvailable,
-    int MaxRounds) : IInputType;
+    int MaxRounds,
+    Func<string, bool>? ToolFilter = null) : IInputType;
 
 public sealed record BuildInterviewSetupOutput(
     InterviewSetupProposalDto Proposal) : IOutputType;
@@ -20,8 +19,8 @@ public sealed record GenerateInterviewQuestionsInput(
     IReadOnlyList<string> SuggestedTopics,
     string? CustomInput,
     IReadOnlyList<string> PreviousAskedTitles,
-    IReadOnlyList<IAgentTool> RagTools,
-    int MaxRounds) : IInputType;
+    int MaxRounds,
+    Func<string, bool>? ToolFilter = null) : IInputType;
 
 public sealed record GenerateInterviewQuestionsOutput(
     string Title,
@@ -36,8 +35,7 @@ public sealed record EvaluateInterviewAnswerInput(
     bool FollowUpUsed,
     bool IsCodeSubmitShortcut,
     string LatestUserPrompt,
-    IReadOnlyList<ChatMessage> CurrentQuestionMessages,
-    IReadOnlyList<IAgentTool> AllTools,
+    IReadOnlyList<TurnMessage> CurrentQuestionMessages,
     int MaxRounds) : IInputType;
 
 public sealed record EvaluateInterviewAnswerOutput(
@@ -45,7 +43,6 @@ public sealed record EvaluateInterviewAnswerOutput(
 
 public sealed record PresentInterviewQuestionInput(
     InterviewStateDto InterviewState,
-    IReadOnlyList<IAgentTool> AllTools,
     int MaxRounds,
     string? McpServerInstructions) : IInputType;
 
@@ -63,8 +60,7 @@ public sealed record PresentInterviewReportOutput(
 public sealed record GiveInterviewHintInput(
     InterviewQuestionDto Question,
     int TotalCount,
-    IReadOnlyList<ChatMessage> CurrentQuestionMessages,
-    IReadOnlyList<IAgentTool> AllTools,
+    IReadOnlyList<TurnMessage> CurrentQuestionMessages,
     int MaxRounds,
     string? McpServerInstructions) : IInputType;
 

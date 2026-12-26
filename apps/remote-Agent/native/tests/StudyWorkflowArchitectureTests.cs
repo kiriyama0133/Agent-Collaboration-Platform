@@ -72,7 +72,7 @@ public sealed class StudyWorkflowArchitectureTests
 
         var executor = new BuildCurriculumExecutor(runner, new LlmStructuredOutputParser(), new CurriculumValidator());
         var output = await executor.ExecuteAsync(
-            new BuildCurriculumInput([new ChatMessage(ChatRole.User, "学 MAF")], [], 6),
+            new BuildCurriculumInput([new TurnMessage("user", "学 MAF")], 6),
             ctx,
             CancellationToken.None);
 
@@ -140,7 +140,7 @@ public sealed class StudyWorkflowArchitectureTests
         var state = new LearningStateTransitionService().InitializeFromDecision(SampleProposal(), new StudyPlanDecisionDto(true));
 
         var result = await executor.ExecuteAsync(
-            new PresentUnitInput(state, [new ChatMessage(ChatRole.User, "开始")], [], 6, null, null),
+            new PresentUnitInput(state, [new TurnMessage("user", "开始")], 6, null, null),
             new InMemoryWorkflowExecutionContext(),
             CancellationToken.None);
 
@@ -159,7 +159,7 @@ public sealed class StudyWorkflowArchitectureTests
             with { Phase = "completed" };
 
         var output = await executor.ExecuteAsync(
-            new SynthesizeInput(state, [new ChatMessage(ChatRole.User, "总结")], [], 6, null, null),
+            new SynthesizeInput(state, [new TurnMessage("user", "总结")], 6, null, null),
             new InMemoryWorkflowExecutionContext(),
             CancellationToken.None);
 

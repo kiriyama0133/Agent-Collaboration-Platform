@@ -25,7 +25,7 @@ public sealed class PresentUnitExecutor(
 
         var output = new StringBuilder();
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafStudyPresenterAgent", instructions, input.BaseMessages, input.StudyTools, input.MaxRounds),
+            new AgentRunRequest("MafStudyPresenterAgent", instructions, input.BaseMessages, input.MaxRounds, input.ToolFilter),
             cancellationToken))
         {
             output.Append(update.TextDelta);

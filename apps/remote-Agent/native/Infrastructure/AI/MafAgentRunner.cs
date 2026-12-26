@@ -5,7 +5,7 @@ namespace Maf.Agent.Infrastructure;
 
 /// <summary>
 /// 基于 Microsoft Agent Framework (<c>ChatClientAgent</c>) 的 <see cref="IAgentRunner"/> 实现：
-/// 完整保留工具并发调用、上下文裁切中间件、思维链与 Token 观测轨迹，以及取消令牌语义。
+/// 在基础设施边界将纯应用层 <see cref="TurnMessage"/> 转换为 AI SDK <see cref="Microsoft.Extensions.AI.ChatMessage"/> 并执行流式推理。
 /// </summary>
 public sealed class MafAgentRunner(AgentBuilder agentBuilder) : IAgentRunner
 {
@@ -16,11 +16,11 @@ public sealed class MafAgentRunner(AgentBuilder agentBuilder) : IAgentRunner
         var agent = agentBuilder(
             request.AgentName,
             request.Instructions,
-            request.Tools,
-            request.MaxRounds,
-            request.ContextTrimmerOverride);
+            request.ToolFilter,
+            request.MaxRounds);
 
-        await foreach (var update in agent.RunStreamingAsync(request.Messages, cancellationToken: cancellationToken))
+        var sdkMessages = AgentMessageFactory.BuildMessages(request.Messages);
+        await foreach (var update in agent.RunStreamingAsync(sdkMessages, cancellationToken: cancellationToken))
         {
             if (!string.IsNullOrEmpty(update.Text))
             {

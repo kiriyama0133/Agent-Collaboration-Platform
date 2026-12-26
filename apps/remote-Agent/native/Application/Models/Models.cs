@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Maf.Agent.Domain;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application;
 
@@ -76,18 +75,6 @@ public sealed record ClientToolDeclaration(string Name, string Description, Json
 
 public sealed record ClientToolResult(string Result, bool Failed, IReadOnlyList<ChatAttachment>? Attachments = null);
 
-public interface IAgentTool
-{
-    AITool Definition { get; }
-    bool IsAvailable => true;
-}
-
-public interface IClientTool : IAgentTool
-{
-    JsonElement Parameters => default;
-    Task<ClientToolResult> InvokeAsync(string callId, IDictionary<string, object?>? arguments, CancellationToken cancellationToken);
-}
-
 public sealed record PlanStepDto(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("title")] string Title,
@@ -112,15 +99,6 @@ public sealed record PlanDecisionDto(
     [property: JsonPropertyName("selectedOptionId")] string? SelectedOptionId,
     [property: JsonPropertyName("selectedOptionLabel")] string? SelectedOptionLabel,
     [property: JsonPropertyName("customInput")] string? CustomInput);
-
-public interface IClientToolBroker
-{
-    void Register(string connectionId, string? projectId, IReadOnlyList<ClientToolDeclaration> declarations);
-    void Unregister(string connectionId);
-    IReadOnlyList<IAgentTool> Resolve(string connectionId, string? projectId);
-    Task<ClientToolResult> RequestAsync(string connectionId, string callId, string toolName, JsonElement? arguments, CancellationToken cancellationToken);
-    bool TryComplete(string connectionId, string callId, string result, bool failed, IReadOnlyList<ChatAttachment>? attachments = null);
-}
 
 public sealed record ChatTraceStep(
     string Kind,
@@ -375,42 +353,5 @@ public static class SessionContent
         }
 
         return null;
-    }
-
-    public static IReadOnlyList<ChatAttachment> ExtractAttachments(string contentJson)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(contentJson);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object
-                || !doc.RootElement.TryGetProperty("attachments", out var prop)
-                || prop.ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
-
-            var list = new List<ChatAttachment>();
-            foreach (var item in prop.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object) continue;
-                var name = item.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "image" : "image";
-                var mediaType = item.TryGetProperty("mediaType", out var mt) && mt.ValueKind == JsonValueKind.String ? mt.GetString() ?? string.Empty : string.Empty;
-                var dataUrl = item.TryGetProperty("dataUrl", out var du) && du.ValueKind == JsonValueKind.String ? du.GetString() ?? string.Empty : string.Empty;
-                var size = item.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var parsedSize) ? parsedSize : 0L;
-
-                var candidate = new ChatAttachment(name, mediaType, dataUrl, size);
-                if (candidate.IsSupportedImage && candidate.TryDecode() is { Length: > 0 })
-                {
-                    list.Add(candidate);
-                    if (list.Count >= ChatAttachment.MaxPerMessage) break;
-                }
-            }
-
-            return list;
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
     }
 }

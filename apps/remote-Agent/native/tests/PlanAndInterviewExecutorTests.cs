@@ -28,7 +28,7 @@ public sealed class PlanAndInterviewExecutorTests
 
         var buildExecutor = new BuildPlanExecutor(runner, new LlmStructuredOutputParser(), validator);
         var planOutput = await buildExecutor.ExecuteAsync(
-            new BuildPlanInput([new ChatMessage(ChatRole.User, "重构表单")], [], 5),
+            new BuildPlanInput([new TurnMessage("user", "重构表单")], 5),
             ctx,
             CancellationToken.None);
 
@@ -40,8 +40,7 @@ public sealed class PlanAndInterviewExecutorTests
         var execOutput = await executeExecutor.ExecuteAsync(
             new ExecutePlanInput(
                 new PlanDecisionDto(true, "opt_1", "推荐方案", "保留旧接口"),
-                [new ChatMessage(ChatRole.User, "重构表单")],
-                [],
+                [new TurnMessage("user", "重构表单")],
                 5,
                 null),
             ctx,
@@ -61,7 +60,7 @@ public sealed class PlanAndInterviewExecutorTests
 
         var executor = new GenerateInterviewQuestionsExecutor(runner, new LlmStructuredOutputParser(), new InterviewValidator());
         var output = await executor.ExecuteAsync(
-            new GenerateInterviewQuestionsInput("前端面试", 2, "mixed", ["网络"], null, ["事件循环"], [], 4),
+            new GenerateInterviewQuestionsInput("前端面试", 2, "mixed", ["网络"], null, ["事件循环"], 4),
             new InMemoryWorkflowExecutionContext(),
             CancellationToken.None);
 
@@ -72,7 +71,7 @@ public sealed class PlanAndInterviewExecutorTests
         var failingExecutor = new GenerateInterviewQuestionsExecutor(failingRunner, new LlmStructuredOutputParser(), new InterviewValidator());
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             failingExecutor.ExecuteAsync(
-                new GenerateInterviewQuestionsInput("前端面试", 2, "mixed", [], null, [], [], 4),
+                new GenerateInterviewQuestionsInput("前端面试", 2, "mixed", [], null, [], 4),
                 new InMemoryWorkflowExecutionContext(),
                 CancellationToken.None).AsTask());
     }
@@ -93,7 +92,7 @@ public sealed class PlanAndInterviewExecutorTests
             CurrentIndex: 0);
 
         var result = await executor.ExecuteAsync(
-            new PresentInterviewQuestionInput(state, [], 4, null),
+            new PresentInterviewQuestionInput(state, 4, null),
             new InMemoryWorkflowExecutionContext(),
             CancellationToken.None);
 

@@ -2,6 +2,7 @@ using System.Text;
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Interview.Contracts;
 using Maf.Agent.Application.Instructions;
+using Maf.Agent.Application.Services;
 
 namespace Maf.Agent.Application.Executors;
 
@@ -21,10 +22,10 @@ public sealed class GiveInterviewHintExecutor(
         var output = new StringBuilder();
 
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafInterviewHintAgent", instructions, input.CurrentQuestionMessages, input.AllTools, rounds),
+            new AgentRunRequest("MafInterviewHintAgent", instructions, input.CurrentQuestionMessages, rounds),
             cancellationToken))
         {
-            var clean = AgentMessageFactory.StripLeakedToolMarkupChunk(update.TextDelta);
+            var clean = ToolMarkupSanitizer.StripLeakedToolMarkupChunk(update.TextDelta);
             if (string.IsNullOrEmpty(clean)) continue;
             output.Append(clean);
             await eventPublisher.PublishAsync(ChatStreamEvents.MessageDelta(clean), cancellationToken);

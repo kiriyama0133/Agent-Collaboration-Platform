@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Channels;
+using Maf.Agent.Application;
 using Maf.Agent.Domain;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
-namespace Maf.Agent.Application;
+namespace Maf.Agent.Infrastructure;
 
 /// <summary>
 /// 将前端跨进程工具 (<see cref="IClientTool"/>) 与原生服务端工具适配为支持并发调用的 <see cref="AIFunction"/>。
@@ -20,7 +20,7 @@ internal static class AgentToolAdapters
     public static List<AITool> WrapAll(
         IReadOnlyList<IAgentTool> tools,
         AgentTurnState state,
-        ChannelWriter<ChatStreamEvent> writer,
+        IChatEventPublisher eventPublisher,
         ILogger logger)
     {
         var wrapped = new List<AITool>(tools.Count);
@@ -28,11 +28,11 @@ internal static class AgentToolAdapters
         {
             if (tool is IClientTool clientTool)
             {
-                wrapped.Add(new InvocableClientAIFunction(clientTool, state, writer, logger));
+                wrapped.Add(new InvocableClientAIFunction(clientTool, state, eventPublisher, logger));
             }
             else if (tool.Definition is AIFunction serverFn)
             {
-                wrapped.Add(new TracingServerAIFunction(serverFn, state, writer, logger));
+                wrapped.Add(new TracingServerAIFunction(serverFn, state, eventPublisher, logger));
             }
         }
         return wrapped;
@@ -45,7 +45,7 @@ internal static class AgentToolAdapters
         bool failed,
         FunctionInvocationContext? ctx,
         AgentTurnState state,
-        ChannelWriter<ChatStreamEvent> writer,
+        IChatEventPublisher eventPublisher,
         CancellationToken cancellationToken)
     {
         var iteration = ctx?.Iteration ?? state.CurrentRound;
@@ -56,7 +56,7 @@ internal static class AgentToolAdapters
         if (ctx is not null) ctx.Terminate = true;
         if (state.TryTripCircuitBreaker())
         {
-            await writer.WriteAsync(
+            await eventPublisher.PublishAsync(
                 ChatStreamEvents.Error("tool_stuck", $"连续 {MaxIdleRounds} 轮工具调用全部失败，本轮已中止"),
                 cancellationToken);
         }
@@ -65,7 +65,7 @@ internal static class AgentToolAdapters
     private sealed class InvocableClientAIFunction(
         IClientTool clientTool,
         AgentTurnState state,
-        ChannelWriter<ChatStreamEvent> writer,
+        IChatEventPublisher eventPublisher,
         ILogger logger) : AIFunction
     {
         public override string Name => clientTool.Definition.Name;
@@ -82,7 +82,7 @@ internal static class AgentToolAdapters
                 ? JsonSerializer.SerializeToElement(arguments, WireOptions)
                 : (JsonElement?)null;
 
-            await writer.WriteAsync(ChatStreamEvents.ToolCall(callId, Name, argsJson), cancellationToken);
+            await eventPublisher.PublishAsync(ChatStreamEvents.ToolCall(callId, Name, argsJson), cancellationToken);
             var sw = Stopwatch.StartNew();
             try
             {
@@ -94,13 +94,13 @@ internal static class AgentToolAdapters
 
                 if (outcome.Attachments is { Count: > 0 })
                 {
-                    state.RecordToolImage(callId, AgentMessageFactory.BuildSyntheticToolImageMessage(Name, outcome.Attachments));
+                    state.RecordToolImages(callId, Name, outcome.Attachments);
                 }
 
-                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, outcome.Failed), cancellationToken);
+                await eventPublisher.PublishAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, outcome.Failed), cancellationToken);
                 state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, resultText, sw.ElapsedMilliseconds, outcome.Failed));
 
-                await CheckToolHealthAsync(outcome.Failed, ctx, state, writer, cancellationToken);
+                await CheckToolHealthAsync(outcome.Failed, ctx, state, eventPublisher, cancellationToken);
                 return resultText;
             }
             catch (OperationCanceledException)
@@ -111,9 +111,9 @@ internal static class AgentToolAdapters
             {
                 logger.LogWarning(ex, "Client tool {ToolName} failed", Name);
                 var resultText = Clip(ex.Message);
-                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, true), cancellationToken);
+                await eventPublisher.PublishAsync(ChatStreamEvents.ToolResult(callId, Name, resultText, sw.ElapsedMilliseconds, true), cancellationToken);
                 state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, resultText, sw.ElapsedMilliseconds, true));
-                await CheckToolHealthAsync(true, ctx, state, writer, cancellationToken);
+                await CheckToolHealthAsync(true, ctx, state, eventPublisher, cancellationToken);
                 return resultText;
             }
         }
@@ -122,7 +122,7 @@ internal static class AgentToolAdapters
     private sealed class TracingServerAIFunction(
         AIFunction inner,
         AgentTurnState state,
-        ChannelWriter<ChatStreamEvent> writer,
+        IChatEventPublisher eventPublisher,
         ILogger logger) : DelegatingAIFunction(inner)
     {
         protected override async ValueTask<object?> InvokeCoreAsync(
@@ -135,7 +135,7 @@ internal static class AgentToolAdapters
                 ? JsonSerializer.SerializeToElement(arguments, WireOptions)
                 : (JsonElement?)null;
 
-            await writer.WriteAsync(ChatStreamEvents.ToolCall(callId, Name, argsJson), cancellationToken);
+            await eventPublisher.PublishAsync(ChatStreamEvents.ToolCall(callId, Name, argsJson), cancellationToken);
             var sw = Stopwatch.StartNew();
             try
             {
@@ -143,13 +143,20 @@ internal static class AgentToolAdapters
                 var (text, isError, images) = ExtractServerToolOutput(raw);
                 if (images.Count > 0)
                 {
-                    state.RecordToolImage(callId, AgentMessageFactory.BuildSyntheticDataImagesMessage(Name, images));
+                    var attachments = images
+                        .Select(img => new ChatAttachment(
+                            $"{Name}.png",
+                            img.MediaType ?? "image/png",
+                            img.Data,
+                            img.Data.Length))
+                        .ToList();
+                    state.RecordToolImages(callId, Name, attachments);
                 }
 
                 var clipped = Clip(text);
-                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, isError), cancellationToken);
+                await eventPublisher.PublishAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, isError), cancellationToken);
                 state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, isError));
-                await CheckToolHealthAsync(isError, ctx, state, writer, cancellationToken);
+                await CheckToolHealthAsync(isError, ctx, state, eventPublisher, cancellationToken);
                 return clipped;
             }
             catch (OperationCanceledException)
@@ -160,9 +167,9 @@ internal static class AgentToolAdapters
             {
                 logger.LogWarning(ex, "Server tool {ToolName} failed", Name);
                 var clipped = Clip(ex.Message);
-                await writer.WriteAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, true), cancellationToken);
+                await eventPublisher.PublishAsync(ChatStreamEvents.ToolResult(callId, Name, clipped, sw.ElapsedMilliseconds, true), cancellationToken);
                 state.AddStep(new ChatTraceStep("tool", null, Name, argsJson, clipped, sw.ElapsedMilliseconds, true));
-                await CheckToolHealthAsync(true, ctx, state, writer, cancellationToken);
+                await CheckToolHealthAsync(true, ctx, state, eventPublisher, cancellationToken);
                 return clipped;
             }
         }

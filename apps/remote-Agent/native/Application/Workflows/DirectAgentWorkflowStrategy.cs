@@ -2,16 +2,14 @@ using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Shared;
 using Maf.Agent.Application.Executors.Shared.Contracts;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application;
 
 /// <summary>
-/// 默认 Agent 直接执行模式策略（mode = "agent"）：
-/// 统一经由 <see cref="IAgentRunner"/> 与 <see cref="IChatEventPublisher"/> 执行；
+/// 默认 Agent 直接执行模式策略（mode = "agent"，纯应用层实现，零 MAF/AI SDK 依赖）：
 /// 当自动检测到本回合发生代码写操作时，复用共享的 <see cref="ProjectReviewExecutor"/> 执行结构与模式收尾审视。
 /// </summary>
-public sealed class DirectAgentWorkflowStrategy(IMafExecutorAdapter? executorAdapter = null) : IAgentWorkflowStrategy
+public sealed class DirectAgentWorkflowStrategy : IAgentWorkflowStrategy
 {
     public string Mode => "agent";
 
@@ -22,7 +20,6 @@ public sealed class DirectAgentWorkflowStrategy(IMafExecutorAdapter? executorAda
                 "MafRemoteAgent",
                 context.McpServerInstructions,
                 context.BaseMessages,
-                context.Tools,
                 context.State.MaxRounds),
             cancellationToken))
         {
@@ -41,19 +38,18 @@ public sealed class DirectAgentWorkflowStrategy(IMafExecutorAdapter? executorAda
             $"检测到代码写操作（{string.Join("、", changeSummary.WriteToolsUsed)}），启动结构与模式收尾审视…",
             null, null, null, 0, false));
 
-        var originalGoal = context.BaseMessages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
-        var reviewExecutor = new ProjectReviewExecutor(context.AgentRunner, context.EventPublisher);
-        var wfContext = executorAdapter?.CreateStandaloneContext() ?? NoOpWorkflowExecutionContext.Instance;
+        var originalGoal = context.BaseMessages.LastOrDefault(m =>
+            string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text ?? string.Empty;
 
+        var reviewExecutor = new ProjectReviewExecutor(context.AgentRunner, context.EventPublisher);
         var reviewOutput = await reviewExecutor.ExecuteAsync(
             new ProjectReviewInput(
                 OriginalGoal: originalGoal,
                 ExecutionSummary: context.State.GetAnswer(),
                 ModifiedFiles: changeSummary.ModifiedFiles,
-                Tools: context.Tools,
                 MaxRounds: context.State.MaxRounds,
                 McpServerInstructions: context.McpServerInstructions),
-            wfContext,
+            NoOpWorkflowExecutionContext.Instance,
             cancellationToken);
 
         if (!string.IsNullOrEmpty(reviewOutput.ReviewText))

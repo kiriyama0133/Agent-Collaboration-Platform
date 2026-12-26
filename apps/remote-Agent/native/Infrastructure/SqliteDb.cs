@@ -367,7 +367,13 @@ public sealed class SqliteSessionStore : ISessionStore
                     type = "message",
                     role = "user",
                     text = turn.UserText,
-                    attachments = turn.Attachments.Select(a => new { a.Name, a.MediaType, a.DataUrl, a.Size })
+                    attachments = turn.Attachments.Select(a => new
+                    {
+                        a.Name,
+                        a.MediaType,
+                        DataUrl = DataUrlAttachmentCodec.EncodeToDataUrl(a),
+                        a.Size
+                    })
                 }
                 : new { type = "message", role = "user", text = turn.UserText };
 

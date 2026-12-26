@@ -1,3 +1,4 @@
+using Maf.Agent.Application;
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors;
 using Maf.Agent.Application.Executors.Plan.Contracts;
@@ -5,9 +6,8 @@ using Maf.Agent.Application.Executors.Shared;
 using Maf.Agent.Application.Executors.Shared.Contracts;
 using Maf.Agent.Application.Services;
 using Microsoft.Agents.AI.Workflows;
-using Microsoft.Extensions.AI;
 
-namespace Maf.Agent.Application;
+namespace Maf.Agent.Infrastructure.Workflows.Maf;
 
 /// <summary>
 /// Plan 模式工作流编排器：
@@ -22,7 +22,6 @@ public sealed class AgentPlanWorkflow(
 
     public async Task ExecuteAsync(AgentWorkflowContext context, CancellationToken cancellationToken)
     {
-        var readOnlyTools = context.Tools.Where(t => IsReadOnlyToolName(t.Definition.Name)).ToList();
         var buildExecutor = new BuildPlanExecutor(context.AgentRunner, parser, validator);
         var executeExecutor = new ExecutePlanExecutor(context.AgentRunner, validator, context.EventPublisher);
         var reviewExecutor = new ProjectReviewExecutor(context.AgentRunner, context.EventPublisher);
@@ -30,7 +29,7 @@ public sealed class AgentPlanWorkflow(
         var plannerNode = executorAdapter.Bind<string, BuildPlanInput, BuildPlanOutput, PlanProposalDto>(
             buildExecutor,
             "PlannerExecutor",
-            (_, _, _) => ValueTask.FromResult(new BuildPlanInput(context.BaseMessages, readOnlyTools, context.State.MaxRounds)),
+            (_, _, _) => ValueTask.FromResult(new BuildPlanInput(context.BaseMessages, context.State.MaxRounds, IsReadOnlyToolName)),
             (output, _, _) =>
             {
                 context.State.AddStep(new ChatTraceStep(
@@ -51,7 +50,6 @@ public sealed class AgentPlanWorkflow(
                 return ValueTask.FromResult(new ExecutePlanInput(
                     Decision: decision,
                     BaseMessages: context.BaseMessages,
-                    AllTools: context.Tools,
                     MaxRounds: context.State.MaxRounds,
                     McpServerInstructions: context.McpServerInstructions));
             },
@@ -76,12 +74,11 @@ public sealed class AgentPlanWorkflow(
                     $"检测到代码写操作（{string.Join("、", changeSummary.WriteToolsUsed)}），启动结构与模式收尾审视…",
                     null, null, null, 0, false));
 
-                var originalGoal = context.BaseMessages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
+                var originalGoal = context.BaseMessages.LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text ?? string.Empty;
                 return ValueTask.FromResult(new ProjectReviewInput(
                     OriginalGoal: originalGoal,
                     ExecutionSummary: execOutput.OutputText,
                     ModifiedFiles: changeSummary.ModifiedFiles,
-                    Tools: context.Tools,
                     MaxRounds: context.State.MaxRounds,
                     McpServerInstructions: context.McpServerInstructions));
             },

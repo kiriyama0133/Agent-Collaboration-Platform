@@ -2,7 +2,6 @@ using System.Text;
 using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Shared.Contracts;
 using Maf.Agent.Application.Instructions;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors.Shared;
 
@@ -32,7 +31,7 @@ public sealed class ProjectReviewExecutor(
         var headerEmitted = false;
 
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafProjectReviewAgent", instructions, reviewMessages, input.Tools, rounds),
+            new AgentRunRequest("MafProjectReviewAgent", instructions, reviewMessages, rounds, input.ToolFilter),
             cancellationToken))
         {
             if (string.IsNullOrEmpty(update.TextDelta)) continue;
@@ -51,7 +50,7 @@ public sealed class ProjectReviewExecutor(
         return new ProjectReviewOutput(Executed: true, ReviewText: output.ToString());
     }
 
-    private static List<ChatMessage> BuildReviewMessages(ProjectReviewInput input)
+    private static List<TurnMessage> BuildReviewMessages(ProjectReviewInput input)
     {
         var filesSection = input.ModifiedFiles.Count > 0
             ? string.Join("\n", input.ModifiedFiles.Select(f => $"- {f}"))
@@ -76,6 +75,6 @@ public sealed class ProjectReviewExecutor(
             Please review the modified files against the original goal and engineering patterns, apply any necessary targeted cleanup, and present a concise review summary.
             """;
 
-        return [new ChatMessage(ChatRole.User, prompt)];
+        return [new TurnMessage("user", prompt)];
     }
 }

@@ -3,7 +3,6 @@ using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Interview.Contracts;
 using Maf.Agent.Application.Instructions;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors;
 
@@ -33,15 +32,15 @@ public sealed class EvaluateInterviewAnswerExecutor(
             Candidate Latest Response: {(input.IsCodeSubmitShortcut ? $"Candidate submitted code; please read `{q.FilePath}` and review the implementation." : input.LatestUserPrompt)}
             """;
 
-        var evalMessages = new List<ChatMessage>(input.CurrentQuestionMessages)
+        var evalMessages = new List<TurnMessage>(input.CurrentQuestionMessages)
         {
-            new(ChatRole.User, evalPrompt)
+            new("user", evalPrompt)
         };
 
         var rounds = Math.Min(MaxReviewRounds, Math.Max(1, input.MaxRounds));
         var rawEval = new StringBuilder();
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafInterviewEvaluator", InterviewInstructions.Evaluator, evalMessages, input.AllTools, rounds),
+            new AgentRunRequest("MafInterviewEvaluator", InterviewInstructions.Evaluator, evalMessages, rounds),
             cancellationToken))
         {
             rawEval.Append(update.TextDelta);

@@ -159,10 +159,10 @@ internal static class RuntimeHost
             var mcp = new McpToolManager(store, RingLog.CreateLogger<McpToolManager>());
             IAgentTool[] serverTools = [new GetCurrentTimeTool(), new WebSearchTool(searchClient, searchSettings)];
 
-            var sessions = new SessionService(store, aiSettings);
+            var sessions = new SessionService(store, aiSettings, DataUrlAttachmentCodec.ExtractFromContentJson);
             ITokenEstimator tokenEstimator = new HeuristicTokenEstimator();
-            IContextWindowTrimmer defaultTrimmer = new SlidingGroupContextTrimmer(tokenEstimator);
-            IContextWindowTrimmer interviewTrimmer = new InterviewContextTrimmer(defaultTrimmer, maxTrailingMessages: 4);
+            var defaultTrimmer = new SlidingGroupContextTrimmer(tokenEstimator);
+            var interviewTrimmer = new InterviewContextTrimmer(defaultTrimmer, maxTrailingMessages: 4);
             ILlmStructuredOutputParser outputParser = new LlmStructuredOutputParser();
             IStudyStateRepository studyStateRepo = new SessionStudyStateRepository(store);
             IInterviewStateRepository interviewStateRepo = new SessionInterviewStateRepository(store);
@@ -173,24 +173,27 @@ internal static class RuntimeHost
             IMafExecutorAdapter executorAdapter = new MafExecutorAdapter();
             IAgentWorkflowStrategy[] workflows =
             [
-                new DirectAgentWorkflowStrategy(executorAdapter),
+                new DirectAgentWorkflowStrategy(),
                 new AgentPlanWorkflow(outputParser, planValidator, executorAdapter),
                 new AgentStudyWorkflow(studyStateRepo, outputParser, studyTransitions, curriculumValidator, executorAdapter),
                 new AgentInterviewWorkflow(interviewStateRepo, interviewTrimmer, outputParser, interviewValidator, executorAdapter)
             ];
-            var runner = new AgentTurnRunner(
+            var runtimeFactory = new MafTurnRuntimeFactory(
                 clientProvider,
                 aiSettings,
-                store,
                 serverTools,
                 broker,
                 defaultTrimmer,
                 tokenEstimator,
-                workflows,
-                builder => new MafAgentRunner(builder),
-                writer => new ChannelChatEventPublisher(writer),
-                RingLog.CreateLogger<AgentTurnRunner>(),
+                RingLog.CreateLogger<MafTurnRuntimeFactory>(),
                 mcp);
+            var runner = new AgentTurnRunner(
+                store,
+                runtimeFactory,
+                defaultTrimmer,
+                workflows,
+                writer => new ChannelChatEventPublisher(writer),
+                RingLog.CreateLogger<AgentTurnRunner>());
 
             _current = new RuntimeServices(store, aiSettings, searchSettings, broker, mcp, sessions, studyStateRepo, interviewStateRepo, runner);
             return _current;

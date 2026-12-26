@@ -1,9 +1,9 @@
-using System.Threading.Channels;
+using Maf.Agent.Application;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
-namespace Maf.Agent.Application;
+namespace Maf.Agent.Infrastructure;
 
 internal sealed record ResolvedAgentCapabilities(
     List<IAgentTool> Tools,
@@ -16,7 +16,7 @@ internal sealed class AgentAgentFactory(
     IReadOnlyList<IAgentTool> serverTools,
     IClientToolBroker clientToolBroker,
     IMcpToolProvider? mcpTools,
-    IContextWindowTrimmer defaultContextTrimmer,
+    IChatMessageContextTrimmer defaultContextTrimmer,
     ITokenEstimator tokenEstimator,
     ILogger logger)
 {
@@ -46,11 +46,11 @@ internal sealed class AgentAgentFactory(
         IReadOnlyList<IAgentTool> tools,
         int maxRounds,
         AgentTurnState state,
-        ChannelWriter<ChatStreamEvent> writer,
-        IContextWindowTrimmer? contextTrimmerOverride = null)
+        IChatEventPublisher eventPublisher,
+        IChatMessageContextTrimmer? contextTrimmerOverride = null)
     {
         var activeTrimmer = contextTrimmerOverride ?? defaultContextTrimmer;
-        var wrappedTools = AgentToolAdapters.WrapAll(tools, state, writer, logger);
+        var wrappedTools = AgentToolAdapters.WrapAll(tools, state, eventPublisher, logger);
         // ChatClientBuilder 按“外 → 内”顺序注册：FunctionInvocation → ContextPreparation（短路/裁剪/预算）→ StreamTelemetry → RawClient
         var pipelineClient = new ChatClientBuilder(rawClient)
             .UseFunctionInvocation(loggerFactory: null, configure: fic =>
@@ -58,8 +58,8 @@ internal sealed class AgentAgentFactory(
                 fic.MaximumIterationsPerRequest = maxRounds;
                 fic.AllowConcurrentInvocation = true;
             })
-            .Use(inner => new AgentContextPreparationMiddleware(inner, state, activeTrimmer, tokenEstimator, writer))
-            .Use(inner => new AgentStreamTelemetryMiddleware(inner, state, writer))
+            .Use(inner => new AgentContextPreparationMiddleware(inner, state, activeTrimmer, tokenEstimator, eventPublisher))
+            .Use(inner => new AgentStreamTelemetryMiddleware(inner, state, eventPublisher))
             .Build();
 
         return new ChatClientAgent(

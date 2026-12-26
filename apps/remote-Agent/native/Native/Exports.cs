@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Maf.Agent.Application;
 using Maf.Agent.Domain;
+using Maf.Agent.Infrastructure;
 using Maf.Agent.Native.Presentation;
 using Microsoft.Extensions.Logging;
 using Microsoft.JavaScript.NodeApi;
@@ -456,7 +457,10 @@ internal static class ChatImpl
             var req = Json.Deserialize<StartChatRequest>(requestJson)
                 ?? throw new InputValidationException("start 需要 conversationId 与 prompt");
 
-            var attachments = req.Attachments?.Select(a => a is null ? null : new ChatAttachment(a.Name, a.MediaType, a.DataUrl, a.Size)).ToList();
+            var attachments = DataUrlAttachmentCodec.DecodeList(
+                req.Attachments,
+                a => (a.Name, a.MediaType, a.DataUrl, a.Size),
+                "attachments");
             var prepared = await RuntimeHost.Current.Sessions.PrepareTurnAsync(
                 req.ConversationId,
                 req.Prompt,
@@ -594,8 +598,9 @@ internal static class ChatImpl
                 throw new InputValidationException("callId 不能为空");
             }
 
-            var validatedAttachments = ChatAttachment.ValidateList(
-                req.Attachments?.Select(a => a is null ? null : new ChatAttachment(a.Name, a.MediaType, a.DataUrl, a.Size)).ToList(),
+            var validatedAttachments = DataUrlAttachmentCodec.DecodeList(
+                req.Attachments,
+                a => (a.Name, a.MediaType, a.DataUrl, a.Size),
                 "toolAttachments");
 
             var connId = string.IsNullOrWhiteSpace(req.Context?.ConnectionId) ? DefaultConnectionId : req.Context.ConnectionId;

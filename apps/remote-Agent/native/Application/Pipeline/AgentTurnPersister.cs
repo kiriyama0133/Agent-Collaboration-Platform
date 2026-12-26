@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Maf.Agent.Application.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Maf.Agent.Application;
@@ -21,7 +22,7 @@ internal sealed class AgentTurnPersister(ISessionStore store, ILogger logger)
             turn.ProjectId,
             model,
             question?.Text ?? string.Empty,
-            AgentMessageFactory.StripLeakedToolMarkup(state.GetAnswer()),
+            ToolMarkupSanitizer.StripLeakedToolMarkup(state.GetAnswer()),
             state.SnapshotSteps(),
             state.GetTotalUsageOrNull(),
             question?.Attachments);

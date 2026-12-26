@@ -3,7 +3,6 @@ using Maf.Agent.Application.Abstractions.Workflows;
 using Maf.Agent.Application.Executors.Plan.Contracts;
 using Maf.Agent.Application.Instructions;
 using Maf.Agent.Application.Services;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application.Executors;
 
@@ -33,15 +32,15 @@ public sealed class ExecutePlanExecutor(
             ?? validator.ValidateOrFallback(null, string.Empty);
 
         var approvalPrompt = validator.BuildApprovedExecutionPrompt(plan, input.Decision);
-        var execMessages = new List<ChatMessage>(input.BaseMessages)
+        var execMessages = new List<TurnMessage>(input.BaseMessages)
         {
-            new(ChatRole.User, approvalPrompt)
+            new("user", approvalPrompt)
         };
 
         var instructions = PlanInstructions.BuildExecutor(input.McpServerInstructions);
         var output = new StringBuilder();
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafExecutorAgent", instructions, execMessages, input.AllTools, input.MaxRounds),
+            new AgentRunRequest("MafExecutorAgent", instructions, execMessages, input.MaxRounds),
             cancellationToken))
         {
             output.Append(update.TextDelta);

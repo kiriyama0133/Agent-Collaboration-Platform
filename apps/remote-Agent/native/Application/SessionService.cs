@@ -33,7 +33,10 @@ public interface ISearchSettings
     SearchConfig Update(string? providerId, string? apiKey, string? endpoint, int maxResults);
 }
 
-public sealed class SessionService(ISessionStore store, IAiSettings aiSettings)
+public sealed class SessionService(
+    ISessionStore store,
+    IAiSettings aiSettings,
+    Func<string, IReadOnlyList<ChatAttachment>>? extractAttachments = null)
 {
     public Task<IReadOnlyList<SessionReadModel>> ListAsync(string? projectId, int? limit, CancellationToken cancellationToken = default)
         => store.ListAsync(projectId, Math.Clamp(limit ?? 50, 1, 200), cancellationToken);
@@ -120,13 +123,13 @@ public sealed class SessionService(ISessionStore store, IAiSettings aiSettings)
 
     private const int MaxHistoricalImageTurns = 3;
 
-    private static List<TurnMessage> BuildHistoryMessages(IReadOnlyList<SessionItemReadModel> history)
+    private List<TurnMessage> BuildHistoryMessages(IReadOnlyList<SessionItemReadModel> history)
     {
         var parsed = history
             .Select(item => (
                 item.Role,
                 Text: SessionContent.ExtractText(item.ContentJson),
-                Attachments: SessionContent.ExtractAttachments(item.ContentJson)))
+                Attachments: extractAttachments?.Invoke(item.ContentJson) ?? []))
             .ToList();
 
         var remainingImageTurns = MaxHistoricalImageTurns;

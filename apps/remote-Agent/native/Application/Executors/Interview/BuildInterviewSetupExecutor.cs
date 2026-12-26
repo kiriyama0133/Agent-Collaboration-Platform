@@ -24,7 +24,7 @@ public sealed class BuildInterviewSetupExecutor(
         var rawJson = new StringBuilder();
 
         await foreach (var update in agentRunner.RunStreamingAsync(
-            new AgentRunRequest("MafInterviewSetupPlanner", InterviewInstructions.SetupPlanner, input.IsolatedSetupMessages, input.RagTools, rounds),
+            new AgentRunRequest("MafInterviewSetupPlanner", InterviewInstructions.SetupPlanner, input.IsolatedSetupMessages, rounds, input.ToolFilter),
             cancellationToken))
         {
             rawJson.Append(update.TextDelta);

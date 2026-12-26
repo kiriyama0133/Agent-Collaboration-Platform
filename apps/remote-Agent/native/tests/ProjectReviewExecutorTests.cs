@@ -50,7 +50,6 @@ public sealed class ProjectReviewExecutorTests
             OriginalGoal: "遵循 Clean Architecture 重构 Service",
             ExecutionSummary: "已拆分 Service 与 Repository",
             ModifiedFiles: ["Application/Services/OrderService.cs"],
-            Tools: [],
             MaxRounds: 20);
 
         var output = await executor.ExecuteAsync(input, wfContext, CancellationToken.None);
@@ -69,8 +68,7 @@ public sealed class ProjectReviewExecutorTests
     [Fact]
     public async Task DirectAgentWorkflowStrategy_SkipsReviewWhenNoCodeChanges_AndTriggersWhenWriteOccurs()
     {
-        var adapter = new MafExecutorAdapter();
-        var strategy = new DirectAgentWorkflowStrategy(adapter);
+        var strategy = new DirectAgentWorkflowStrategy();
 
         // 1. 纯问答（无写操作）→ 只调用 1 次 AgentRunner，不触发审视
         var runnerReadOnly = new RecordingAgentRunner(["纯文本解答"]);
@@ -157,13 +155,13 @@ public sealed class ProjectReviewExecutorTests
             "重构测试",
             "gpt-4o",
             [new TurnMessage("user", "请按 Clean Architecture 重构代码")]),
-        BaseMessages: [new ChatMessage(ChatRole.User, "请按 Clean Architecture 重构代码")],
-        Tools: [],
+        BaseMessages: [new TurnMessage("user", "请按 Clean Architecture 重构代码")],
         McpServerInstructions: null,
         State: state,
         AgentRunner: runner,
         EventPublisher: publisher,
-        Waiters: new AgentWorkflowWaiters());
+        Waiters: new AgentWorkflowWaiters(),
+        AvailableToolNames: []);
 
     private sealed class RecordingAgentRunner(
         string[] responses,

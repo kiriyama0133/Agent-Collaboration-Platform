@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
 using Maf.Agent.Domain;
-using Microsoft.Extensions.AI;
 
 namespace Maf.Agent.Application;
 
@@ -11,8 +10,10 @@ public readonly record struct ToolBatchEvaluation(
     int ConsecutiveFailedRounds,
     bool ShouldTripCircuitBreaker);
 
+public sealed record PendingToolImages(string ToolName, IReadOnlyList<ChatAttachment> Attachments);
+
 /// <summary>
-/// 单轮会话执行的线程安全状态容器（零 I/O、零事件写入，支持并发工具调用与显式熔断）。
+/// 单轮会话执行的线程安全状态容器（零 I/O、零 AI SDK 依赖、支持并发工具调用与显式熔断）。
 /// </summary>
 public sealed class AgentTurnState(
     ProviderAdapter adapter,
@@ -26,7 +27,7 @@ public sealed class AgentTurnState(
 
     private readonly StringBuilder _answer = new();
     private readonly List<ChatTraceStep> _steps = [];
-    private readonly ConcurrentDictionary<string, ChatMessage> _toolImagesByCallId = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, PendingToolImages> _toolImagesByCallId = new(StringComparer.Ordinal);
     private readonly Dictionary<int, BatchProgress> _batches = [];
 
     private int _round;
@@ -60,7 +61,7 @@ public sealed class AgentTurnState(
 
     public void AddStep(ChatTraceStep step)
     {
-        lock (_stepsGate) _steps.Add(step); // lock (_stepGate) { _step.Add(step)}
+        lock (_stepsGate) _steps.Add(step);
     }
 
     public IReadOnlyList<ChatTraceStep> SnapshotSteps()
@@ -78,16 +79,16 @@ public sealed class AgentTurnState(
         lock (_usageGate) return _totalUsage.IsEmpty ? null : _totalUsage;
     }
 
-    public void RecordToolImage(string callId, ChatMessage syntheticImageMessage)
+    public void RecordToolImages(string callId, string toolName, IReadOnlyList<ChatAttachment> attachments)
     {
-        if (!string.IsNullOrEmpty(callId))
+        if (!string.IsNullOrEmpty(callId) && attachments.Count > 0)
         {
-            _toolImagesByCallId[callId] = syntheticImageMessage;
+            _toolImagesByCallId[callId] = new PendingToolImages(toolName, attachments);
         }
     }
 
-    public bool TryGetToolImage(string callId, out ChatMessage syntheticImageMessage)
-        => _toolImagesByCallId.TryGetValue(callId, out syntheticImageMessage!);
+    public bool TryGetToolImages(string callId, out PendingToolImages images)
+        => _toolImagesByCallId.TryGetValue(callId, out images!);
 
     /// <summary>
     /// 按模型轮次（iteration）聚合并发工具批次结果，仅更新计数与返回评估，不直接触发熔断。
@@ -128,7 +129,7 @@ public sealed class AgentTurnState(
         }
     }
 
-    /// <summary>Plan 模式从规划阶段切换到执行阶段时重置轮次、批次计数与规划期暂存截图。</summary>
+    /// <summary>阶段切换时重置轮次、批次计数与规划期暂存截图。</summary>
     public void ResetForNextPhase()
     {
         Interlocked.Exchange(ref _round, 0);
