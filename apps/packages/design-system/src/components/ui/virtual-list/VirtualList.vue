@@ -68,6 +68,8 @@ watch(
 )
 
 let frame = 0
+let overflowFrame = 0
+let scrollCheckFrame = 0
 
 function armInitialPin(durationMs = 450) {
   if (!props.followLatest) return
@@ -84,15 +86,27 @@ function updateOverflowState() {
   isOverflowing.value = element.scrollHeight - element.clientHeight > 64
 }
 
-/** rAF 合帧：流式期间每次测量都会调用，逐帧滚一条就够 */
+/** 延迟到下一帧读阶段检查溢出，避免在 DOM 写入后同步读 scrollHeight 触发强制样式重算 */
+function scheduleOverflowCheck() {
+  if (overflowFrame) return
+  overflowFrame = requestAnimationFrame(() => {
+    overflowFrame = 0
+    updateOverflowState()
+  })
+}
+
+/** rAF 合帧：先读 scrollHeight/clientHeight 再写 scrollTop（Read-then-Write），零强制回流 */
 function scrollToBottom(behavior: ScrollBehavior = 'auto') {
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
+    frame = 0
     const element = containerProps.ref.value
     if (!element) return
+    const scrollHeight = element.scrollHeight
+    const clientHeight = element.clientHeight
     following.value = true
-    element.scrollTo({ top: element.scrollHeight, behavior })
-    updateOverflowState()
+    isOverflowing.value = scrollHeight - clientHeight > 64
+    element.scrollTo({ top: scrollHeight, behavior })
   })
 }
 
@@ -119,15 +133,21 @@ useEventListener(
   containerProps.ref,
   'scroll',
   () => {
-    const element = containerProps.ref.value
-    if (!element) return
-    updateOverflowState()
-    if (!props.followLatest) return
-    if (performance.now() < pinToBottomUntil) {
-      return
-    }
-    // 留 48px 容差：底部亚像素误差不该被判成「用户上翻了」
-    following.value = element.scrollHeight - element.scrollTop - element.clientHeight < 48
+    if (scrollCheckFrame) return
+    scrollCheckFrame = requestAnimationFrame(() => {
+      scrollCheckFrame = 0
+      const element = containerProps.ref.value
+      if (!element) return
+      const scrollHeight = element.scrollHeight
+      const clientHeight = element.clientHeight
+      isOverflowing.value = scrollHeight - clientHeight > 64
+      if (!props.followLatest) return
+      if (performance.now() < pinToBottomUntil) {
+        return
+      }
+      // 留 48px 容差：底部亚像素误差不该被判成「用户上翻了」
+      following.value = scrollHeight - element.scrollTop - clientHeight < 48
+    })
   },
   { passive: true }
 )
@@ -155,8 +175,11 @@ function flushPendingMeasures() {
   }
 
   heights.value = next
-  updateOverflowState()
-  if (props.followLatest && following.value) scrollToBottom()
+  if (props.followLatest && following.value) {
+    scrollToBottom()
+  } else {
+    scheduleOverflowCheck()
+  }
 }
 
 function onMeasure(key: string, height: number) {
@@ -181,8 +204,8 @@ watch(
     // 整体替换时总高度可能没变，vueuse 不会自己重算可见区间
     void nextTick(() => {
       containerProps.onScroll()
-      updateOverflowState()
       if (props.followLatest) scrollToBottom()
+      else scheduleOverflowCheck()
     })
   }
 )
@@ -205,6 +228,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
   cancelAnimationFrame(measureFrame)
+  cancelAnimationFrame(overflowFrame)
+  cancelAnimationFrame(scrollCheckFrame)
 })
 
 function scrollToIndex(index: number) {
@@ -231,7 +256,7 @@ defineExpose({
     <div
       v-bind="containerProps"
       data-virtual-list
-      class="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+      class="min-h-0 flex-1 overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]"
     >
       <div v-bind="wrapperProps">
         <VirtualListItem

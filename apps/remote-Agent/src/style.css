@@ -5,3 +5,22 @@
 .monaco-host {
   min-height: 0;
 }
+
+/* 隔离流式 Markdown 渲染的样式重算边界 */
+.agent-markdown-host {
+  contain: layout style;
+}
+
+/* 已完成的历史消息与视口外代码块启用 content-visibility: auto，
+   让大量 Shiki 高亮 <span> 跳过每帧 UpdateLayoutTree；auto 关键字会记住实测高度避免滚动条跳动 */
+.agent-markdown-settled {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+.agent-markdown-host pre,
+.agent-markdown-host .code-block-container {
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}

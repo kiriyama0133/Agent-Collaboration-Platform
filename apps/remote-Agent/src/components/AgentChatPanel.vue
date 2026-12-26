@@ -171,7 +171,7 @@ function nameOf(path: string) {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-background [contain:layout_style]">
     <div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
       <Sparkles class="size-3.5 shrink-0 text-muted-foreground" />
       <span class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
@@ -288,6 +288,7 @@ function nameOf(path: string) {
       :items="messages"
       :item-key="keyOfMessage"
       :estimate-size="160"
+      :overscan="8"
       follow-latest
       class="min-h-0 flex-1"
     >
@@ -373,27 +374,32 @@ function nameOf(path: string) {
                 @decide="(decision) => store.decideInterviewSetup(message.id, decision)"
               />
 
-              <MarkdownRender
+              <div
                 v-if="message.content"
-                mode="chat"
-                :content="message.content"
-                :final="message.status === 'done' || message.status === 'failed'"
-                :is-dark="isDark"
-                :typewriter="false"
-                :smooth-streaming="false"
-                :parse-coalesce-ms="32"
-                :code-block-props="codeBlockProps"
-                node-virtual="auto"
-                :max-live-nodes="120"
-                :live-node-buffer="24"
-                :viewport-priority="true"
-                :defer-nodes-until-visible="true"
-                :batch-rendering="true"
-                :render-batch-size="24"
-                :render-batch-delay="16"
-                :render-batch-budget-ms="4"
-                :fade="false"
-              />
+                class="agent-markdown-host"
+                :class="{ 'agent-markdown-settled': message.status === 'done' || message.status === 'failed' }"
+              >
+                <MarkdownRender
+                  mode="chat"
+                  :content="message.content"
+                  :final="message.status === 'done' || message.status === 'failed'"
+                  :is-dark="isDark"
+                  :typewriter="false"
+                  :smooth-streaming="false"
+                  :parse-coalesce-ms="32"
+                  :code-block-props="codeBlockProps"
+                  node-virtual="auto"
+                  :max-live-nodes="120"
+                  :live-node-buffer="24"
+                  :viewport-priority="true"
+                  :defer-nodes-until-visible="true"
+                  :batch-rendering="true"
+                  :render-batch-size="24"
+                  :render-batch-delay="16"
+                  :render-batch-budget-ms="4"
+                  :fade="false"
+                />
+              </div>
 
               <div
                 v-if="message.status === 'failed'"

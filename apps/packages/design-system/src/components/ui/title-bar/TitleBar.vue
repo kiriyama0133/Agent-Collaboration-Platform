@@ -57,7 +57,7 @@ function toggleMaximize() {
           @error="iconFailed = true"
         />
         <Box v-else class="size-4 shrink-0 text-primary" />
-        <span class="truncate text-[13px] font-semibold tracking-tight text-foreground">
+        <span class="hidden truncate text-[13px] font-semibold tracking-tight text-foreground sm:inline">
           {{ props.title }}
         </span>
       </div>

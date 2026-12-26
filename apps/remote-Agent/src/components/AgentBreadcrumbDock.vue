@@ -64,27 +64,28 @@ function handleSegmentClick(seg: CrumbSegment) {
     aria-label="Workspace breadcrumb"
     class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
   >
-    <span class="shrink-0 text-border select-none">/</span>
+    <span class="hidden shrink-0 text-border select-none md:inline">/</span>
 
     <button
       v-if="currentProject"
       type="button"
-      class="inline-flex max-w-[180px] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      class="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-0 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:h-auto md:w-auto md:max-w-[180px] md:rounded md:px-1.5 md:py-0.5"
       :title="currentProject.path ? `CWD: ${currentProject.path}` : currentProject.name"
+      :aria-label="currentProject.name"
       @click="void handleCopyCwd()"
     >
-      <FolderOpen class="size-3 shrink-0 opacity-75" />
-      <span class="truncate">{{ currentProject.name }}</span>
+      <FolderOpen class="size-3.5 shrink-0 opacity-75 md:size-3" />
+      <span class="hidden truncate md:inline">{{ currentProject.name }}</span>
     </button>
-    <span v-else class="truncate px-1 text-xs text-muted-foreground/70">
+    <span v-else class="hidden truncate px-1 text-xs text-muted-foreground/70 md:inline">
       {{ t('agent.topBar.noProject') }}
     </span>
 
     <template v-for="seg in pathSegments" :key="seg.targetPath">
-      <ChevronRight class="size-3 shrink-0 text-muted-foreground/50" />
+      <ChevronRight class="hidden size-3 shrink-0 text-muted-foreground/50 lg:inline" />
       <button
         type="button"
-        class="max-w-[140px] cursor-pointer truncate rounded px-1 py-0.5 font-mono text-[11px] transition-colors hover:bg-accent hover:text-foreground"
+        class="hidden max-w-[140px] cursor-pointer truncate rounded px-1 py-0.5 font-mono text-[11px] transition-colors hover:bg-accent hover:text-foreground lg:inline-block"
         :class="seg.isFile ? 'font-medium text-foreground/85' : 'text-muted-foreground'"
         :title="seg.targetPath"
         @click="handleSegmentClick(seg)"

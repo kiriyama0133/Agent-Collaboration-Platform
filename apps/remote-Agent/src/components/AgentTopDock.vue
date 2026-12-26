@@ -38,11 +38,12 @@ async function handleNewProject() {
   <button
     type="button"
     :disabled="creating"
-    class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground/90 shadow-2xs transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+    class="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-background px-0 text-xs font-medium text-foreground/90 shadow-2xs transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50 lg:w-auto lg:px-2.5"
     title="新建 Agent 项目"
+    aria-label="新建 Agent 项目"
     @click="void handleNewProject()"
   >
     <FolderPlus class="size-3.5 shrink-0 text-primary" />
-    <span>新建 Agent 项目</span>
+    <span class="hidden lg:inline">新建 Agent 项目</span>
   </button>
 </template>

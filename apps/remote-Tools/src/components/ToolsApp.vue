@@ -307,10 +307,10 @@ async function handleOtaInstall() {
     @dragleave.prevent="handleDragLeave"
     @drop.prevent="handleDrop"
   >
-    <!-- 安装进行中轻量覆盖遮罩层 -->
+    <!-- 安装进行中轻量覆盖遮罩层（复用设计系统语义令牌，自动适配明暗主题） -->
     <div
       v-if="isInstallingBusy"
-      class="install-busy-overlay"
+      class="install-busy-overlay bg-background/80 text-foreground backdrop-blur-sm"
       role="status"
       aria-live="polite"
       aria-busy="true"
@@ -319,14 +319,14 @@ async function handleOtaInstall() {
       <div class="install-spinner-wrap">
         <svg class="spinner-ring" viewBox="0 0 48 48" fill="none" aria-hidden="true">
           <circle
-            class="spinner-track"
+            class="stroke-primary/20"
             cx="24"
             cy="24"
             r="22"
             stroke-width="2"
           />
           <circle
-            class="spinner-arc"
+            class="stroke-primary"
             cx="24"
             cy="24"
             r="22"
@@ -336,7 +336,7 @@ async function handleOtaInstall() {
           />
         </svg>
 
-        <div class="spinner-core">
+        <div class="spinner-core border border-primary/25 bg-primary/10 text-primary">
           <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <rect x="3" y="3" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.6" />
             <rect
@@ -357,10 +357,10 @@ async function handleOtaInstall() {
       </div>
 
       <div class="install-text-group">
-        <div class="install-title">
+        <div class="install-title text-foreground">
           {{ t('tools.dropInstall.busyTitle') }}<span class="install-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
         </div>
-        <div class="install-subtitle">
+        <div class="install-subtitle text-muted-foreground">
           {{
             installingPackageName
               ? t('tools.dropInstall.busySubtitleNamed', { name: installingPackageName })
@@ -892,12 +892,6 @@ async function handleOtaInstall() {
 
 <style scoped>
 .install-busy-overlay {
-  --brand-purple: #69499a;
-  --brand-purple-soft: #ede9f5;
-  --brand-purple-tint: #f5f2fa;
-  --brand-purple-border: #e2daee;
-  --overlay-bg: rgba(255, 255, 255, 0.82);
-
   position: absolute;
   inset: 0;
   z-index: 50;
@@ -906,20 +900,9 @@ async function handleOtaInstall() {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: var(--overlay-bg);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   cursor: wait;
   user-select: none;
   pointer-events: auto;
-}
-
-:global(.dark) .install-busy-overlay {
-  --brand-purple: #cbb4f6;
-  --brand-purple-soft: rgba(203, 180, 246, 0.16);
-  --brand-purple-tint: rgba(203, 180, 246, 0.1);
-  --brand-purple-border: rgba(203, 180, 246, 0.24);
-  --overlay-bg: rgba(20, 18, 24, 0.78);
 }
 
 .install-spinner-wrap {
@@ -939,24 +922,13 @@ async function handleOtaInstall() {
   animation: spinSmooth 1.4s cubic-bezier(0.5, 0.15, 0.5, 0.85) infinite;
 }
 
-.spinner-track {
-  stroke: var(--brand-purple-soft);
-}
-
-.spinner-arc {
-  stroke: var(--brand-purple);
-}
-
 .spinner-core {
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: var(--brand-purple-tint);
-  border: 1px solid var(--brand-purple-border);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--brand-purple);
 }
 
 .microapp-icon-tile {
@@ -974,7 +946,6 @@ async function handleOtaInstall() {
 .install-title {
   font-size: 14px;
   font-weight: 500;
-  color: var(--color-foreground, #1f2937);
   letter-spacing: 0.01em;
   display: inline-flex;
   align-items: baseline;
@@ -1004,7 +975,6 @@ async function handleOtaInstall() {
 
 .install-subtitle {
   font-size: 12px;
-  color: var(--color-muted-foreground, #6b7280);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;

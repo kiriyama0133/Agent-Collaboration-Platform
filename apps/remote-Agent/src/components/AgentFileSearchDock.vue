@@ -20,6 +20,7 @@ const { nodes, activePath, revealAndOpenFile } = useAgentWorkspace()
 
 const containerRef = ref<HTMLElement>()
 const inputRef = ref<HTMLInputElement>()
+const popoverInputRef = ref<HTMLInputElement>()
 const dropdownRef = ref<HTMLElement>()
 
 const query = ref('')
@@ -58,7 +59,7 @@ function syncDropdownPosition() {
   const el = containerRef.value
   if (!el) return
   const rect = el.getBoundingClientRect()
-  const width = Math.max(rect.width, 340)
+  const width = Math.min(Math.max(rect.width, 320), window.innerWidth - 24)
   const left = Math.max(12, Math.min(rect.left - (width - rect.width) / 2, window.innerWidth - width - 12))
   dropdownPos.value = {
     top: Math.round(rect.bottom + 6),
@@ -71,18 +72,31 @@ function openSearch() {
   syncDropdownPosition()
   open.value = true
   activeIndex.value = 0
-  void nextTick(() => inputRef.value?.focus())
+  void nextTick(() => {
+    const inlineInput = inputRef.value
+    if (inlineInput && inlineInput.offsetParent !== null) {
+      inlineInput.focus()
+    } else {
+      popoverInputRef.value?.focus()
+    }
+  })
 }
 
 function closeSearch() {
   open.value = false
   inputRef.value?.blur()
+  popoverInputRef.value?.blur()
 }
 
 function clearQuery() {
   query.value = ''
   activeIndex.value = 0
-  inputRef.value?.focus()
+  const inlineInput = inputRef.value
+  if (inlineInput && inlineInput.offsetParent !== null) {
+    inlineInput.focus()
+  } else {
+    popoverInputRef.value?.focus()
+  }
 }
 
 async function pickFile(file: MentionFile) {
@@ -147,8 +161,25 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="containerRef" class="relative flex items-center">
+    <!-- 窄窗口 (< md) 收敛为图标按钮 -->
+    <button
+      type="button"
+      class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border text-xs transition-colors md:hidden"
+      :class="
+        open
+          ? 'border-primary/60 bg-background text-primary ring-2 ring-primary/15'
+          : 'border-border/80 bg-muted/45 text-muted-foreground hover:border-border hover:bg-muted/70 hover:text-foreground'
+      "
+      :title="`${t('agent.topBar.searchPlaceholder')} (${shortcutLabel})`"
+      :aria-label="t('agent.topBar.searchPlaceholder')"
+      @click="openSearch"
+    >
+      <Search class="size-3.5 shrink-0" />
+    </button>
+
+    <!-- 常规宽度 (>= md) 展示完整搜索框 -->
     <div
-      class="flex h-7 w-[min(340px,32vw)] min-w-[200px] items-center gap-2 rounded-full border px-3 text-xs transition-colors"
+      class="hidden h-7 w-[min(340px,30vw)] min-w-[180px] items-center gap-2 rounded-full border px-3 text-xs transition-colors md:flex"
       :class="
         open
           ? 'border-primary/60 bg-background ring-2 ring-primary/15'
@@ -179,7 +210,7 @@ onBeforeUnmount(() => {
       </button>
       <kbd
         v-else
-        class="shrink-0 rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground"
+        class="hidden shrink-0 rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground lg:inline"
       >
         {{ shortcutLabel }}
       </kbd>
@@ -196,6 +227,28 @@ onBeforeUnmount(() => {
           width: `${dropdownPos.width}px`,
         }"
       >
+        <!-- 窄窗口 (< md) 在浮层顶部提供输入框 -->
+        <div class="flex items-center gap-2 border-b border-border px-3 py-2 md:hidden">
+          <Search class="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            ref="popoverInputRef"
+            v-model="query"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            :placeholder="t('agent.topBar.searchPlaceholder')"
+            class="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/75"
+            @keydown="onInputKeydown"
+          />
+          <button
+            v-if="query"
+            type="button"
+            class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+            @click.stop="clearQuery"
+          >
+            <X class="size-3" />
+          </button>
+        </div>
         <div v-if="!hasProject" class="px-3.5 py-5 text-center text-xs text-muted-foreground">
           {{ t('agent.topBar.searchNoProject') }}
         </div>

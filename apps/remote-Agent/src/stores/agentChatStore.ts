@@ -401,19 +401,57 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
     const reply = messages.value[messages.value.length - 1]
     taskReporter?.reportThinking()
 
+    // 流式增量按帧合批（rAF batching）：避免逐 token 触发响应式更新、setElementText 与 clearTimeout 抖动
+    let pendingContent = ''
+    let pendingThought = ''
+    let flushRaf = 0
+
+    function flushBufferedDeltas() {
+      if (flushRaf) {
+        cancelAnimationFrame(flushRaf)
+        flushRaf = 0
+      }
+      if (pendingThought.length > 0) {
+        const chunk = pendingThought
+        pendingThought = ''
+        const step = lastRunningStep(reply, 'thought')
+        if (step) step.content += chunk
+        else reply.steps.push({ id: crypto.randomUUID(), kind: 'thought', status: 'running', content: chunk })
+      }
+      if (pendingContent.length > 0) {
+        const chunk = pendingContent
+        pendingContent = ''
+        closeRunningSteps(reply, 'thought')
+        reply.content += chunk
+        if (reply.phase !== 'generating') {
+          reply.phase = 'generating'
+          taskReporter?.reportGenerating()
+        }
+      }
+    }
+
+    function scheduleDeltaFlush() {
+      if (flushRaf) return
+      flushRaf = requestAnimationFrame(() => {
+        flushRaf = 0
+        flushBufferedDeltas()
+      })
+    }
+
     const handlers: AgentTurnHandlers = {
       thoughtStart(thought) {
+        flushBufferedDeltas()
         closeRunningSteps(reply, 'thought')
         reply.steps.push({ id: crypto.randomUUID(), kind: 'thought', status: 'running', content: thought })
         reply.phase = 'thinking'
         taskReporter?.reportThinking()
       },
       thoughtDelta(thought) {
-        const step = lastRunningStep(reply, 'thought')
-        if (step) step.content += thought
-        else reply.steps.push({ id: crypto.randomUUID(), kind: 'thought', status: 'running', content: thought })
+        pendingThought += thought
+        scheduleDeltaFlush()
       },
       toolStart(callId, name, args) {
+        flushBufferedDeltas()
         closeRunningSteps(reply, 'thought')
         reply.steps.push({
           id: crypto.randomUUID(),
@@ -464,6 +502,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
         onFileChange?.(change)
       },
       planRequested(plan) {
+        flushBufferedDeltas()
         closeRunningSteps(reply)
         reply.plan = markRaw(plan)
         reply.planDecision = undefined
@@ -478,6 +517,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
         }
       },
       studyPlanRequested(plan) {
+        flushBufferedDeltas()
         closeRunningSteps(reply)
         reply.studyPlan = markRaw(plan)
         reply.studyPlanDecision = undefined
@@ -495,6 +535,7 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
         studyState.value = markRaw(nextState)
       },
       interviewSetupRequested(setup) {
+        flushBufferedDeltas()
         closeRunningSteps(reply)
         reply.interviewSetup = markRaw(setup)
         reply.interviewSetupDecision = undefined
@@ -512,10 +553,8 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
         interviewState.value = markRaw(nextState)
       },
       delta(delta) {
-        closeRunningSteps(reply, 'thought')
-        reply.content += delta
-        reply.phase = 'generating'
-        taskReporter?.reportGenerating()
+        pendingContent += delta
+        scheduleDeltaFlush()
       },
     }
 
@@ -540,12 +579,14 @@ export const useAgentChatStore = defineRemoteStore('remote-agent', 'chat', () =>
         handlers,
         controller.signal
       )
+      flushBufferedDeltas()
       closeRunningSteps(reply)
       reply.status = 'done'
       reply.phase = 'finished'
       reply.durationMs = Date.now() - reply.startedAt
       taskReporter?.reportFinished(reply.content)
     } catch (error) {
+      flushBufferedDeltas()
       closeRunningSteps(reply)
       if (controller.signal.aborted) {
         reply.status = 'done'
