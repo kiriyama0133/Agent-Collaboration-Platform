@@ -39,6 +39,14 @@ interface InstalledPluginDependency {
   version?: string
 }
 
+interface InstalledPluginSkillEntry {
+  name: string
+  description: string
+  file?: string
+  content?: string
+  mode?: 'on-demand' | 'always'
+}
+
 interface InstalledPluginRecord {
   id: string
   enabled: boolean
@@ -53,6 +61,7 @@ interface InstalledPluginRecord {
     appIds?: readonly ToolAppScope[]
     dependencies?: readonly InstalledPluginDependency[]
     tools: InstalledPluginToolEntry[]
+    skills?: InstalledPluginSkillEntry[]
     uiExtensions?: InstalledPluginUiExtensionEntry[]
   }
 }
@@ -66,6 +75,7 @@ interface DesktopPluginsBridgeLike {
     workspaceDir?: string
   ): Promise<AgentToolOutcome>
   readScript?(pluginId: string, relativePath: string): Promise<string | null>
+  readSkill?(pluginId: string, skillName: string): Promise<string | null>
 }
 
 interface LoadedBrowserModule {
@@ -87,6 +97,7 @@ export interface WebSdkPluginSavedState {
 }
 
 const PROVIDER_PREFIX = 'installed-plugin:'
+const SKILL_PROVIDER_ID = 'builtin:plugin-skills'
 const activeToolProviderIds = new Set<string>()
 const activeUiProviderIds = new Set<string>()
 const builtinWebPlugins = new Map<string, DefinedToolPlugin>()
@@ -305,7 +316,9 @@ export async function syncInstalledPluginsToRegistry(
   const enabledPlugins = installed.filter(
     (plugin) =>
       plugin.enabled &&
-      (plugin.manifest.tools.length > 0 || (plugin.manifest.uiExtensions?.length ?? 0) > 0)
+      (plugin.manifest.tools.length > 0 ||
+        (plugin.manifest.uiExtensions?.length ?? 0) > 0 ||
+        (plugin.manifest.skills?.length ?? 0) > 0)
   )
   const enabledById = new Map(enabledPlugins.map((plugin) => [plugin.id, plugin]))
 
@@ -376,7 +389,10 @@ export async function syncInstalledPluginsToRegistry(
           uiExtensions = buildUiExtensions(plugin, loadedUi)
         }
       }
-    } else {
+    } else if (
+      plugin.manifest.tools.length > 0 ||
+      (plugin.manifest.uiExtensions?.length ?? 0) > 0
+    ) {
       const entryFile =
         plugin.manifest.tools.find((t) => t.file)?.file ??
         plugin.manifest.uiExtensions?.find((u) => u.file)?.file ??
@@ -422,10 +438,131 @@ export async function syncInstalledPluginsToRegistry(
       activeUiProviderIds.delete(providerId)
     }
 
-    if (filteredTools.length > 0 || uiExtensions.length > 0) {
+    if (
+      filteredTools.length > 0 ||
+      uiExtensions.length > 0 ||
+      (plugin.manifest.skills?.length ?? 0) > 0
+    ) {
       registeredCount += 1
     }
   }
 
+  syncReadSkillTool(satisfiedPlugins, bridge, registry)
+
   return registeredCount
+}
+
+interface RegisteredSkillMeta {
+  pluginId: string
+  pluginName: string
+  skillName: string
+  description: string
+  content?: string
+  appIds?: readonly ToolAppScope[]
+  platforms?: readonly ToolPlatform[]
+}
+
+/**
+ * 渐进式披露（Progressive Disclosure）元工具 `read_skill`：
+ * 汇总所有已启用插件声明的 Skill 目录写进工具描述，平时不消耗 Skill 全文 Token；
+ * 当用户意图命中某个 Skill 适用场景时，模型主动调用 `read_skill` 拉取完整指令并严格遵循。
+ */
+function syncReadSkillTool(
+  plugins: readonly InstalledPluginRecord[],
+  bridge: DesktopPluginsBridgeLike,
+  registry: ToolRegistry
+): void {
+  const skills: RegisteredSkillMeta[] = []
+  for (const plugin of plugins) {
+    for (const skill of plugin.manifest.skills ?? []) {
+      skills.push({
+        pluginId: plugin.id,
+        pluginName: plugin.manifest.name,
+        skillName: skill.name,
+        description: skill.description,
+        content: skill.content,
+        appIds: plugin.manifest.appIds,
+        platforms: plugin.manifest.platforms,
+      })
+    }
+  }
+
+  if (skills.length === 0) {
+    registry.unregister(SKILL_PROVIDER_ID)
+    return
+  }
+
+  const catalog = skills
+    .map(
+      (item) =>
+        `- skill_name="${item.skillName}" (plugin_id="${item.pluginId}"): ${item.description}`
+    )
+    .join('\n')
+
+  const description = [
+    'Load full domain instructions (Skill) on demand to guide your tone, explanation structure, or workflow before answering.',
+    'Whenever the user request matches any available skill below, call this tool FIRST before writing your final response:',
+    catalog,
+  ].join('\n')
+
+  const readSkillTool: AgentTool = {
+    definition: {
+      name: 'read_skill',
+      description,
+      parameters: {
+        type: 'object',
+        properties: {
+          skill_name: {
+            type: 'string',
+            description: 'Exact name of the skill to load from the available skills list.',
+          },
+          plugin_id: {
+            type: 'string',
+            description: 'Optional plugin_id owning the skill. Omit to match by skill_name.',
+          },
+        },
+        required: ['skill_name'],
+        additionalProperties: false,
+      },
+    },
+    async execute(args) {
+      const skillName = typeof args.skill_name === 'string' ? args.skill_name.trim() : ''
+      const pluginId = typeof args.plugin_id === 'string' ? args.plugin_id.trim() : ''
+      if (!skillName) {
+        return { content: 'Error: skill_name is required.' }
+      }
+
+      const matched = skills.find(
+        (item) =>
+          item.skillName.toLowerCase() === skillName.toLowerCase() &&
+          (!pluginId || item.pluginId.toLowerCase() === pluginId.toLowerCase())
+      )
+      if (!matched) {
+        const names = skills.map((s) => `${s.skillName} (${s.pluginId})`).join(', ')
+        return { content: `Skill "${skillName}" not found. Available skills: ${names}` }
+      }
+
+      let text: string | null = null
+      if (bridge.readSkill) {
+        text = await bridge.readSkill(matched.pluginId, matched.skillName).catch(() => null)
+      }
+      if (!text && matched.content) {
+        text = matched.content
+      }
+      if (!text) {
+        return { content: `Skill "${matched.skillName}" content is empty or unreadable.` }
+      }
+
+      return {
+        content: `[Skill Loaded: ${matched.skillName} (${matched.pluginId})]\nStrictly follow the instructions below for your response:\n\n${text}`,
+      }
+    },
+  }
+
+  registry.register(
+    createStaticToolProvider(SKILL_PROVIDER_ID, [readSkillTool], {
+      appIds: ['*'],
+      platforms: ['desktop', 'browser'],
+    })
+  )
 }
