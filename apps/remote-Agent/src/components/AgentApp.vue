@@ -16,19 +16,17 @@ import {
   type SplitterPanel,
 } from '@agent/design-system'
 import { createRemoteTaskReporter, useRemoteHost } from '@kiriyama-agent/remote-sdk'
-import { activateProject } from '@agent/fs'
+import { activateProject } from '@agent/fs-node/client'
 import { detectRuntime } from '@agent/platform'
 import { setActiveWorkspaceDir, type AgentFileChange } from '@agent/tools'
 import {
   CircleAlert,
   ClipboardPaste,
   Copy,
-  Download,
   FileText,
   FilePlus2,
   FolderPlus,
   FolderTree,
-  Loader2,
   Pencil,
   RefreshCw,
   Save,
@@ -37,7 +35,6 @@ import {
   X,
 } from 'lucide-vue-next'
 import { useAgentWorkspace } from '../composables/useAgentWorkspace'
-import { useWorkspaceExport } from '../composables/useWorkspaceExport'
 import { registerProjectIdFallback, setProject } from '../services/agentSession'
 import { bindMafRuntime } from '../services/mafRuntime'
 import { useAgentChatStore } from '../stores/agentChatStore'
@@ -88,13 +85,12 @@ const { theme } = storeToRefs(globalStore)
 const projectStore = useAgentProjectStore()
 const chatStore = useAgentChatStore()
 chatStore.bindTaskReporter(createRemoteTaskReporter(useRemoteHost(), { appLabel: 'Agent' }))
-const { hasProject, current: currentProject } = storeToRefs(projectStore)
+const { hasProject } = storeToRefs(projectStore)
 registerProjectIdFallback(() => projectStore.currentId)
 
 /** 导出能力由平台给出，不靠「是不是浏览器」的猜测；桌面端文件本来就在磁盘上，没有导出 */
 const runtime = detectRuntime()
 const isDesktop = runtime.capabilities.storage === 'native'
-const { exporting, exportWorkspace } = useWorkspaceExport()
 
 /** 终端面板：命令记录在 store 里，开关面板不影响正在跑的命令 */
 const terminal = useAgentTerminalStore()
@@ -103,10 +99,6 @@ const terminalUnread = computed(() => terminal.sessions.some((session) => sessio
 
 // 面板打开过就算已读：新输出不再点亮按钮上的圆点
 watch(terminalOpen, (value) => terminal.setVisible(value), { immediate: true })
-
-function exportArchive() {
-  void exportWorkspace(currentProject.value?.name ?? 'workspace')
-}
 
 const {
   nodes,
@@ -536,18 +528,6 @@ watch(
                 <Button variant="ghost" size="sm" :disabled="!activePath || busy" @click="removeActive">
                   <Trash2 class="size-3.5" />
                   {{ t('agent.tree.delete') }}
-                </Button>
-                <Button
-                  v-if="runtime.capabilities.workspaceExport === 'archive'"
-                  variant="ghost"
-                  size="sm"
-                  :disabled="exporting || !hasProject"
-                  :title="t('agent.export.hint')"
-                  @click="exportArchive"
-                >
-                  <Loader2 v-if="exporting" class="size-3.5 animate-spin" />
-                  <Download v-else class="size-3.5" />
-                  {{ t('agent.export.action') }}
                 </Button>
                 <Button
                   v-if="runtime.capabilities.workspaceRefresh"

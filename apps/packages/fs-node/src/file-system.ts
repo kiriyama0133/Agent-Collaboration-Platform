@@ -1,5 +1,5 @@
 import { mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
-import type { FileEntry, FileSystem } from '@agent/fs'
+import type { FileEntry, FileSystem } from './client'
 import { isMissing, toNodeFileSystemError } from './errors'
 import { resolveInside } from './paths'
 

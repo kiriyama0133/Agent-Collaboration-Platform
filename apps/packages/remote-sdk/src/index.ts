@@ -5,21 +5,7 @@ export {
   type PluginUiMountProps,
   type SlotContextOf,
 } from '@kiriyama-agent/plugin-tool'
-export {
-  CAPABILITY_REGISTRY_KEY,
-  HOST_APPS_CAPABILITY_ID,
-  disposeRemoteCapabilities,
-  getRemoteCapability,
-  onCapabilitiesChange,
-  registerRemoteCapability,
-  useCapability,
-  useHostApps,
-  type CapabilityEntry,
-  type CapabilityRegistry,
-  type HostAppInfo,
-  type HostAppsCapability,
-  type HostToastOptions,
-} from './capabilities'
+
 export {
   createUnavailableMafBridge,
   DEFAULT_AGENT_ID,
@@ -51,41 +37,11 @@ export {
   type MafStartChatRequest,
   type MafToolDeclaration,
 } from '@agent/platform'
-export { createMafClient, type MafClient } from './maf'
+
+// --- Contracts ---
 export {
-  createStoreProxy,
-  migrateAppStore,
-  StoreAccessError,
-  useAppStore,
-  type StoreProxyExecutors,
-  type StoreProxyRunResult,
-} from './store'
-export {
-  defineRemoteStore,
-  disposeRemoteStores,
-  FONT_SIZE_PX,
-  globalStore,
-  pinia,
-  remoteStorageKey,
-  remoteStoreId,
-  useSharedState,
-  type FontSize,
-  type GlobalStoreInstance,
-  type GlobalUserProfile,
-  type LocaleCode,
-  type ThemeMode,
-  type UserStatus,
-} from './state'
-export {
-  createStandaloneHostContext,
-  provideRemoteHost,
   REMOTE_HOST_CONTEXT_KEY,
-  useRemoteHost,
-  useRequiredRemoteHost,
   type RemoteDockWidget,
-  type RemoteHostContext,
-  type RemoteIpcBridge,
-  type RemoteLifecycleHooks,
   type RemoteNavBadge,
   type RemoteNavBadgeDescriptor,
   type RemoteNavBadgeTone,
@@ -96,12 +52,10 @@ export {
   type RemoteToastAction,
   type RemoteToastOptions,
   type ShellSlotName,
-} from './hostContract'
-export {
-  createRemoteTaskReporter,
-  type RemoteTaskReporter,
-  type RemoteTaskReporterOptions,
-} from './taskActivity'
+} from './contracts/host'
+
+export type { RemoteTaskReporterOptions } from './contracts/taskActivity'
+
 export {
   defineRemoteApp,
   dockRegionSchema,
@@ -132,4 +86,63 @@ export {
   type RemoteAppNavSection,
   type RemoteAppPermission,
   type RemoteAppSettingsTab,
-} from './manifest'
+} from './contracts/manifest'
+
+// --- Interfaces ---
+export type {
+  RemoteHostContext,
+  RemoteIpcBridge,
+  RemoteLifecycleHooks,
+} from './interfaces/host'
+export type { MafClient } from './interfaces/maf'
+export type { StoreProxyExecutors, StoreProxyRunResult } from './interfaces/store'
+export type { RemoteTaskReporter } from './interfaces/taskActivity'
+
+// --- Capabilities ---
+export {
+  CAPABILITY_REGISTRY_KEY,
+  HOST_APPS_CAPABILITY_ID,
+  disposeRemoteCapabilities,
+  getRemoteCapability,
+  onCapabilitiesChange,
+  registerRemoteCapability,
+  useCapability,
+  useHostApps,
+  type CapabilityEntry,
+  type CapabilityRegistry,
+  type HostAppInfo,
+  type HostAppsCapability,
+  type HostToastOptions,
+} from './capabilities/registry'
+
+// --- Implementations ---
+export { createMafClient } from './maf/client'
+export {
+  createStoreProxy,
+  migrateAppStore,
+  StoreAccessError,
+  useAppStore,
+} from './store/sqlite'
+export {
+  defineRemoteStore,
+  disposeRemoteStores,
+  FONT_SIZE_PX,
+  globalStore,
+  pinia,
+  remoteStorageKey,
+  remoteStoreId,
+  useSharedState,
+  type FontSize,
+  type GlobalStoreInstance,
+  type GlobalUserProfile,
+  type LocaleCode,
+  type ThemeMode,
+  type UserStatus,
+} from './state/shared'
+export {
+  createStandaloneHostContext,
+  provideRemoteHost,
+  useRemoteHost,
+  useRequiredRemoteHost,
+} from './host/context'
+export { createRemoteTaskReporter } from './host/taskActivity'

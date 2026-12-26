@@ -1,12 +1,7 @@
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { globalStore } from '@agent/app-state'
-import {
-  clampChatLimits,
-  DEFAULT_CHAT_LIMITS,
-  hasDesktopBridge,
-  type AppSettings,
-} from '@agent/platform'
+import { loadChatLimits } from './useChatLimits'
 import {
   DEFAULT_AGENT_ID,
   type ChatAttachmentDto,
@@ -30,14 +25,7 @@ const MIN_LOADING_MS = 200
 let loadToken = 0
 
 async function resolveChatContextBudget(): Promise<number> {
-  const settingsBridge = hasDesktopBridge()
-    ? (window as { agentBridge?: { settings?: { get(): Promise<AppSettings> } } }).agentBridge
-        ?.settings
-    : undefined
-  if (!settingsBridge) return DEFAULT_CHAT_LIMITS.maxContextTokens
-
-  const current = await settingsBridge.get().catch(() => undefined)
-  return current ? clampChatLimits(current.chat).maxContextTokens : DEFAULT_CHAT_LIMITS.maxContextTokens
+  return loadChatLimits().maxContextTokens
 }
 
 export function useChatSession() {

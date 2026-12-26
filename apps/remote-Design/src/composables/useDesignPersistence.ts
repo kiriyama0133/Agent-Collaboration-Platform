@@ -1,20 +1,19 @@
-import { hasDesktopBridge, type DesignStorageBridge } from '@agent/platform'
+import { getMafClient } from '../services/mafRuntime'
 
 const STORAGE_KEY = 'agent.openpencil.fig-instances.v1'
 const IDB_NAME = 'agent-openpencil-storage'
 const IDB_VERSION = 1
 const IDB_STORE = 'canvas-figs'
 
-function getDesktopDesignBridge(): DesignStorageBridge | undefined {
-  if (!hasDesktopBridge()) return undefined
-  return (window as { agentBridge?: { design?: DesignStorageBridge } }).agentBridge?.design
+function hasNativeStorage(): boolean {
+  return getMafClient().bridge.isAvailable
 }
 
 export interface PersistedCanvasRecord {
   id: string
   name: string
   isPinned?: boolean
-  /** 兼容旧版 localStorage base64 字段；新数据全部写入 IndexedDB 避免 5MB 配额溢出 */
+  /** 兼容旧版 localStorage base64 字段；新数据全部写入原生磁盘或 IndexedDB 避免 5MB 配额溢出 */
   figBase64?: string
   updatedAt: number
 }
@@ -67,13 +66,15 @@ function openFigDatabase(): Promise<IDBDatabase | null> {
 }
 
 export async function saveCanvasFigBytes(canvasId: string, bytes: Uint8Array): Promise<boolean> {
-  const desktop = getDesktopDesignBridge()
-  if (desktop) {
+  if (hasNativeStorage()) {
     try {
-      await desktop.writeFig(canvasId, bytes)
+      await getMafClient().invoke('Storage.writeFig', {
+        canvasId,
+        base64: bytesToBase64(bytes),
+      })
       return true
     } catch (error) {
-      console.error('[openpencil] Desktop writeFig failed:', error)
+      console.error('[openpencil] Native Storage.writeFig failed:', error)
       return false
     }
   }
@@ -84,7 +85,6 @@ export async function saveCanvasFigBytes(canvasId: string, bytes: Uint8Array): P
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite')
       const store = tx.objectStore(IDB_STORE)
-      // 存独立拷贝，避免底层 ArrayBuffer 被外部复用或 detach
       const copy = new Uint8Array(bytes.byteLength)
       copy.set(bytes)
       store.put(copy, canvasId)
@@ -106,16 +106,15 @@ export async function saveCanvasFigBytes(canvasId: string, bytes: Uint8Array): P
 }
 
 export async function loadCanvasFigBytes(canvasId: string): Promise<ArrayBuffer | null> {
-  const desktop = getDesktopDesignBridge()
-  if (desktop) {
+  if (hasNativeStorage()) {
     try {
-      const bytes = await desktop.readFig(canvasId)
-      if (!bytes || bytes.byteLength === 0) return null
-      const copy = new Uint8Array(bytes.byteLength)
-      copy.set(bytes)
-      return copy.buffer
+      const res = await getMafClient().invoke<{ base64?: string | null }>('Storage.readFig', {
+        canvasId,
+      })
+      if (!res?.base64) return null
+      return base64ToArrayBuffer(res.base64)
     } catch (error) {
-      console.error('[openpencil] Desktop readFig failed:', error)
+      console.error('[openpencil] Native Storage.readFig failed:', error)
       return null
     }
   }
@@ -156,11 +155,12 @@ export async function loadCanvasFigBytes(canvasId: string): Promise<ArrayBuffer 
 }
 
 export async function deleteCanvasFigBytes(canvasId: string): Promise<void> {
-  const desktop = getDesktopDesignBridge()
-  if (desktop) {
-    await desktop.deleteFig(canvasId).catch((error) => {
-      console.error('[openpencil] Desktop deleteFig failed:', error)
-    })
+  if (hasNativeStorage()) {
+    await getMafClient()
+      .invoke('Storage.deleteFig', { canvasId })
+      .catch((error) => {
+        console.error('[openpencil] Native Storage.deleteFig failed:', error)
+      })
     return
   }
 
@@ -204,21 +204,23 @@ export function loadPersistedCanvases(): PersistedDesignState | null {
 }
 
 export async function loadPersistedCanvasesAsync(): Promise<PersistedDesignState | null> {
-  const desktop = getDesktopDesignBridge()
-  if (desktop) {
+  if (hasNativeStorage()) {
     try {
-      const manifest = await desktop.loadManifest()
+      const manifest = await getMafClient().invoke<PersistedDesignState | null>(
+        'Storage.loadManifest',
+        {}
+      )
       if (manifest && Array.isArray(manifest.canvases)) {
         return manifest
       }
     } catch (error) {
-      console.error('[openpencil] Desktop loadManifest failed:', error)
+      console.error('[openpencil] Native Storage.loadManifest failed:', error)
     }
   }
   return loadPersistedCanvases()
 }
 
-/** 仅在 localStorage 保存轻量元信息列表；桌面端同步写入原生磁盘 manifest.json */
+/** 仅在 localStorage 保存轻量元信息列表；桌面端经由 Maf.Design Native 同步写入原生磁盘 manifest.json */
 export function savePersistedCanvases(state: PersistedDesignState): void {
   const lightweight: PersistedDesignState = {
     activeCanvasId: state.activeCanvasId,
@@ -230,11 +232,12 @@ export function savePersistedCanvases(state: PersistedDesignState): void {
     })),
   }
 
-  const desktop = getDesktopDesignBridge()
-  if (desktop) {
-    void desktop.saveManifest(lightweight).catch((error) => {
-      console.error('[openpencil] Desktop saveManifest failed:', error)
-    })
+  if (hasNativeStorage()) {
+    void getMafClient()
+      .invoke('Storage.saveManifest', { manifest: lightweight })
+      .catch((error) => {
+        console.error('[openpencil] Native Storage.saveManifest failed:', error)
+      })
   }
 
   try {

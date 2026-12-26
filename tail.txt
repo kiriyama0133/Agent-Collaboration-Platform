@@ -1,0 +1,19 @@
+﻿platform`銆乣@kiriyama-agent/remote-sdk`銆乣@kiriyama-agent/plugin-tool`锛変繚鐣欏湪鎵撳寘鑼冨洿鍐咃紝鑰屽皢 `electron`銆乣node:sqlite`銆乣node-api-dotnet` 绛夊師鐢熻繍琛屾椂淇濇寔 external銆?
+---
+
+## 4. AI Coding Rules & Constraints / AI 缂栫爜寮哄埗瑙勮寖
+
+1. **Clean Architecture in Native Modules / 鍘熺敓妯″潡鍒嗗眰涓ユ牸鎬?*:
+   - **[EN]** Inside `apps/remote-*/native/`, `Domain` must have ZERO dependencies on `Infrastructure` or `Native`. Keep C# code concise, readable, and free of bloated fallback chains; add xUnit tests in `native/tests/` for every new runtime behavior.
+   - **[CN]** 鍚勫井搴旂敤 `native/` 鐩綍涓嬶紝`Domain` 灞備弗绂佷緷璧?`Infrastructure` 鎴?`Native`銆備紭鍏堝仛鍑忔硶锛屼繚鎸佷唬鐮佷笌娉ㄩ噴绠€鏄庢竻鏅帮紝鏉滅粷鍐椾綑鍏滃簳鍒嗘敮锛涙柊澧炶繍琛屾椂閫昏緫蹇呴』鍦?`native/tests/` 琛ュ厖 xUnit 鍗曟祴銆?2. **Database & Runtime Isolation / 鏁版嵁搴撲笌杩愯鏃跺己闅旂**:
+   - **[EN]** Never share SQLite files across micro-apps or put micro-app / MAF tables in `apps/desktop/src/main/db/schema.ts`. Each native module owns `<userData>/Maf.<App>/maf.db`; each frontend store consumer owns `<userData>/stores/<appId>.db`.
+   - **[CN]** 涓ョ璺ㄥ井搴旂敤鍏辩敤 SQLite 鏂囦欢锛屼弗绂佹妸寰簲鐢ㄦ垨 MAF 鐨勮〃濉炲叆瀹夸富 `apps/desktop/src/main/db/schema.ts`銆?3. **Micro-frontend & Capability Decoupling / 寰墠绔笌璺ㄥ簲鐢ㄨ兘鍔涜В鑰?*:
+   - **[EN]** Never import one micro-app's source files into `host-app` or another micro-app. Share contracts via `@agent/platform` / `@kiriyama-agent/remote-sdk`, UI via `@agent/design-system`, and live cross-app runtime services via `registerRemoteCapability` / `useCapability`.
+   - **[CN]** 涓ョ鍦ㄥ涓绘垨寰簲鐢ㄤ箣闂寸洿鎺ヨ法鐩綍 import 褰兼婧愮爜銆傚绾﹁蛋 `@agent/platform` 涓?`@kiriyama-agent/remote-sdk`锛岄€氱敤缁勪欢璧?`@agent/design-system`锛岃繍琛屾湡璺ㄥ簲鐢ㄨ兘鍔涗氦浜掕蛋 `registerRemoteCapability` / `useCapability`銆?4. **Oxlint Zero-Warning Gate & Side-Effect Isolation / 闈欐€佹鏌ラ浂璀﹀憡涓庡壇浣滅敤闅旂**:
+   - **[EN]** Enforced via `pnpm lint` (`oxlint -c ./.oxlintrc.json --deny-warnings apps`). `.vue` components are strictly forbidden from calling `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `localStorage`, or `sessionStorage` directly 鈥?encapsulate I/O inside `src/services/*`, `src/composables/use*.ts`, or SDK clients.
+   - **[CN]** 鎻愪氦鍓嶅繀椤婚€氳繃 `pnpm lint`锛? warning 闂ㄧ锛変笌 `pnpm typecheck:fe`銆俙.vue` 缁勪欢鍐呬弗绂佺洿鎺ヨ皟鐢?`fetch`銆乣WebSocket`銆乣localStorage` 绛夋祻瑙堝櫒搴曞眰 I/O锛屽繀椤诲皝瑁呰繘 `services`銆乣composables` 鎴?SDK 瀹㈡埛绔€?5. **Client Tool & Plan Waiter Idempotency / 寮傛鍥炲～骞傜瓑鎬?*:
+   - **[EN]** `SubmitToolResult` and `SubmitPlanDecision` return `bool` (`accepted`) and MUST NOT throw on late/unknown IDs after cancellation or window reload.
+   - **[CN]** `SubmitToolResult` 涓?`SubmitPlanDecision` 蹇呴』杩斿洖 `bool` 琛ㄧず鏄惁琚綋鍓嶅湪閫斿洖鍚堟帴鏀讹紝閬囧埌鍙栨秷鎴栭噸杞藉悗鐨勮繃鏈?ID 涓ョ鎶涘紓甯搞€?6. **Zero Hardcoding / 涓ョ纭紪鐮?*:
+   - **[EN]** Never hardcode ports/origins (use `apps/host-app/.env.*` via Vite `envDir`), context caps, round limits (read from `agentBridge.settings`), or mock fallback data in business code.
+   - **[CN]** 涓ョ鍦ㄤ笟鍔′唬鐮佷腑纭紪鐮佺鍙ｅ湴鍧€锛堢粺涓€璧?`apps/host-app/.env.*`锛夈€佽疆鏁?涓婁笅鏂囦笂闄愶紙缁熶竴璧拌缃寔涔呭寲锛夋垨鍏滃簳鍋囨暟鎹€?7. **Verification Checklist Before Finishing / 鏀瑰姩瀹屾垚鍓嶅繀璺戞牎楠?*:
+   - C# 鍘熺敓妯″潡鏀瑰姩锛歚dotnet test Platform.slnx -c Release`锛堣嫢闇€鍦ㄦ墦鍖呭井搴旂敤涓敓鏁堬紝鍚屾鎵ц `pnpm pack:remotes`锛夈€?   - 鍓嶇 / 鎻掍欢 / 妗岄潰澹虫敼鍔細`pnpm lint` + `pnpm typecheck:fe`锛堟秹鍙?Electron 涓昏繘绋嬫垨 preload 鏃舵墽琛?`pnpm --filter desktop build`锛夈€?

@@ -1,11 +1,8 @@
 import {
-  clampAgentLimits,
-  DEFAULT_AGENT_LIMITS,
   hasDesktopBridge,
-  type AgentLimits,
-  type AppSettings,
   type PluginsBridge,
 } from '@agent/platform'
+import { loadDesignLimits, type DesignLimits } from '../composables/useDesignLimits'
 import {
   isMafError,
   type ConversationDto,
@@ -50,15 +47,8 @@ toolRegistry.onChange(() => {
     .catch(() => undefined)
 })
 
-async function resolveDesignLimits(): Promise<AgentLimits> {
-  const settingsBridge = hasDesktopBridge()
-    ? (window as { agentBridge?: { settings?: { get(): Promise<AppSettings> } } }).agentBridge
-        ?.settings
-    : undefined
-  if (!settingsBridge) return DEFAULT_AGENT_LIMITS
-
-  const current = await settingsBridge.get().catch(() => undefined)
-  return current ? clampAgentLimits(current.design) : DEFAULT_AGENT_LIMITS
+async function resolveDesignLimits(): Promise<DesignLimits> {
+  return loadDesignLimits()
 }
 
 async function readInstalledOpenPencilSkill(): Promise<string | null> {

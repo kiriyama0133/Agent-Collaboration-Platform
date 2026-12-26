@@ -5,8 +5,7 @@ import {
   NATIVE_CHANNELS,
   STORE_CHANNELS,
   type AppSettings,
-  type DesignCanvasManifest,
-  type DesignStorageBridge,
+  type AppSettingsPatch,
   type DesktopPlatform,
   type HostPrivilegedBridge,
   type InstalledToolPluginDto,
@@ -19,7 +18,7 @@ import {
   type ShellTransport,
   type StoreQueryRequest,
 } from '@agent/platform'
-import type { FsRequest, ProjectRequest } from '@agent/fs/bridge'
+import type { FsRequest, ProjectRequest } from '@agent/fs-node/client'
 
 const shell: ShellTransport = (request: ShellRequest) => ipcRenderer.invoke('agent:shell', request)
 
@@ -51,19 +50,6 @@ const plugins: PluginsBridge = {
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 }
 
-const design: DesignStorageBridge = {
-  loadManifest: (): Promise<DesignCanvasManifest | null> =>
-    ipcRenderer.invoke('agent:design:load-manifest'),
-  saveManifest: (manifest: DesignCanvasManifest): Promise<void> =>
-    ipcRenderer.invoke('agent:design:save-manifest', manifest),
-  readFig: (canvasId: string): Promise<Uint8Array | null> =>
-    ipcRenderer.invoke('agent:design:read-fig', canvasId),
-  writeFig: (canvasId: string, bytes: Uint8Array): Promise<void> =>
-    ipcRenderer.invoke('agent:design:write-fig', canvasId, bytes),
-  deleteFig: (canvasId: string): Promise<void> =>
-    ipcRenderer.invoke('agent:design:delete-fig', canvasId),
-}
-
 /** 仅包含目录管理，不含按 appId 归属的私有文件/弹窗/外链调用 */
 const remoteApps: RemoteAppsBridge = {
   list: () => ipcRenderer.invoke('agent:remote-apps:list'),
@@ -85,10 +71,9 @@ const agentBridge = {
   projects: (request: ProjectRequest) => ipcRenderer.invoke('agent:projects', request),
   plugins,
   remoteApps,
-  design,
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('agent:settings:get'),
-    update: (patch: Partial<AppSettings>): Promise<AppSettings> =>
+    update: (patch: AppSettingsPatch): Promise<AppSettings> =>
       ipcRenderer.invoke('agent:settings:update', patch),
   },
   window: {

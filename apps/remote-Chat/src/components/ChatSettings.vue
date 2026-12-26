@@ -4,10 +4,11 @@ import { Cpu, Plug, Search, SlidersHorizontal } from 'lucide-vue-next'
 import { NumberInput, Switch, Tabs, toaster, type TabItem } from '@agent/design-system'
 import { McpSettingsPanel } from '@kiriyama-agent/remote-sdk/ui'
 import {
-  AGENT_LIMITS_BOUNDS,
+  CHAT_LIMITS_BOUNDS,
   DEFAULT_CHAT_LIMITS,
-  type SettingsBridge,
-} from '@agent/platform'
+  loadChatLimits,
+  saveChatLimits,
+} from '../composables/useChatLimits'
 import { bindMafRuntime, getMafClient } from '../services/mafRuntime'
 import ModelSection from './settings/ModelSection.vue'
 import SearchSection from './settings/SearchSection.vue'
@@ -31,41 +32,23 @@ const subTabItems: TabItem[] = [
 ]
 
 const maxContextTokens = ref(DEFAULT_CHAT_LIMITS.maxContextTokens)
-const lastCustomTokens = ref<number>(AGENT_LIMITS_BOUNDS.maxContextTokens.defaultEnabled)
+const lastCustomTokens = ref<number>(CHAT_LIMITS_BOUNDS.maxContextTokens.defaultEnabled)
 const saving = ref(false)
 
 const contextCapEnabled = computed(() => maxContextTokens.value > 0)
 
-function getSettingsBridge(): SettingsBridge | undefined {
-  if (typeof window === 'undefined') return undefined
-  return (window as { agentBridge?: { settings?: SettingsBridge } }).agentBridge?.settings
-}
-
-onMounted(async () => {
-  const bridge = getSettingsBridge()
-  if (bridge) {
-    try {
-      const all = await bridge.get()
-      const current = all.chat?.maxContextTokens ?? DEFAULT_CHAT_LIMITS.maxContextTokens
-      maxContextTokens.value = current
-      if (current > 0) lastCustomTokens.value = current
-    } catch {
-      // 忽略首次读取失败
-    }
-  }
+onMounted(() => {
+  const current = loadChatLimits().maxContextTokens
+  maxContextTokens.value = current
+  if (current > 0) lastCustomTokens.value = current
 })
 
 async function persistContextTokens(value: number) {
   if (!Number.isFinite(value)) return
   saving.value = true
   try {
-    const bridge = getSettingsBridge()
-    if (bridge) {
-      const updated = await bridge.update({ chat: { maxContextTokens: value } })
-      maxContextTokens.value = updated.chat.maxContextTokens
-    } else {
-      maxContextTokens.value = value <= 0 ? 0 : Math.round(value)
-    }
+    const updated = saveChatLimits({ maxContextTokens: value })
+    maxContextTokens.value = updated.maxContextTokens
     if (maxContextTokens.value > 0) {
       lastCustomTokens.value = maxContextTokens.value
       toaster.success({
@@ -125,8 +108,8 @@ function onToggleContextCap(enabled: boolean) {
             <span class="flex shrink-0 items-center gap-1.5">
               <NumberInput
                 :model-value="maxContextTokens"
-                :min="AGENT_LIMITS_BOUNDS.maxContextTokens.minEnabled"
-                :max="AGENT_LIMITS_BOUNDS.maxContextTokens.max"
+                :min="CHAT_LIMITS_BOUNDS.maxContextTokens.minEnabled"
+                :max="CHAT_LIMITS_BOUNDS.maxContextTokens.max"
                 :step="4000"
                 :disabled="saving"
                 class="w-36"

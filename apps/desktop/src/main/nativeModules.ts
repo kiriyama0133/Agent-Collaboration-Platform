@@ -21,6 +21,7 @@ const ALLOWED_NAMESPACES = new Set([
   'Ollama',
   'Document',
   'Search',
+  'Storage',
   'Diagnostics',
 ])
 const METHOD_PATTERN = /^([A-Za-z]\w*)\.([A-Za-z]\w*)$/

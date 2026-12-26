@@ -1,7 +1,6 @@
 import { app, BrowserWindow } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { openDatabase } from './db'
-import { createDesignStorage } from './design'
 import { createFileSystemBackend, createShellBackend } from './file-system'
 import { registerIpcHandlers, trackWindowState } from './ipc'
 import { createPluginManager, type PluginManager } from './plugins'
@@ -41,7 +40,6 @@ async function bootstrap(): Promise<void> {
   const plugins = createPluginManager(db)
   pluginManager = plugins
 
-  const design = createDesignStorage()
   const remoteApps = createRemoteAppManager(db, getStaticServerOrigin, () => mainWindow)
 
   const userData = app.getPath('userData')
@@ -58,7 +56,6 @@ async function bootstrap(): Promise<void> {
     createProjectHandler(db, () => mainWindow),
     settings,
     plugins,
-    design,
     remoteApps,
     native,
     store

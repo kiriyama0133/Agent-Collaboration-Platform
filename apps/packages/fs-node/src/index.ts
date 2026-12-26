@@ -36,3 +36,13 @@ export { errnoOf, isMissing, toNodeFileSystemError } from './errors'
 export { handleShellRequest } from './shell/handler'
 export { ShellError } from './shell/errors'
 export { createShellRunner, type ShellRunner, type ShellRunnerOptions } from './shell/runner'
+export type {
+  AgentProject,
+  FileEntry,
+  FileSystem,
+  FileSystemBackend,
+  FsRequest,
+  FsResult,
+  ProjectRequest,
+  ProjectResult,
+} from './client'

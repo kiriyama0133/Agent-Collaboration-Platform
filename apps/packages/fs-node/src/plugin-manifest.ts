@@ -1,9 +1,4 @@
-import {
-  generatePluginGuid,
-  z,
-  type PluginDependency,
-  type PluginManifest,
-} from '@kiriyama-agent/plugin-tool'
+import { z, type PluginManifest } from '@kiriyama-agent/plugin-tool'
 
 export interface FsNodePluginConfig extends Record<string, unknown> {
   rootDir?: string
@@ -57,13 +52,6 @@ export const FS_NODE_DELETE_ENTRY_SCHEMA = z
   })
   .strict()
 
-export const FS_CORE_DEPENDENCY: PluginDependency = {
-  id: 'com.kiriyama.fs',
-  guid: generatePluginGuid('com.kiriyama.fs', '1.0.0'),
-  name: 'Workspace Filesystem Core',
-  version: '1.0.0',
-}
-
 export const FS_NODE_MANIFEST_META = {
   id: 'com.kiriyama.fs-node',
   name: 'Node Local Filesystem',
@@ -75,7 +63,7 @@ export const FS_NODE_MANIFEST_META = {
   runtime: 'node' as const,
   platforms: ['desktop'] as PluginManifest['platforms'],
   appIds: ['remote-agent'] as PluginManifest['appIds'],
-  dependencies: [FS_CORE_DEPENDENCY] as PluginManifest['dependencies'],
+  dependencies: [] as PluginManifest['dependencies'],
   config: [
     {
       key: 'rootDir',

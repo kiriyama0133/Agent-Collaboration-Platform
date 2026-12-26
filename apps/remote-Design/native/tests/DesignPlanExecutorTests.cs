@@ -152,6 +152,36 @@ public sealed class DesignPlanExecutorTests
         Assert.Contains("Design-System-First", runner.Requests[0].Instructions ?? string.Empty);
     }
 
+    [Fact]
+    public async Task CanvasFileStorage_PersistsManifestAndFigBytesUnderOpenPencilCanvasesDir()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "maf-design-storage-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new CanvasFileStorage(tempDir);
+            Assert.Null(await storage.LoadManifestAsync());
+            Assert.Null(await storage.ReadFigBase64Async("c1"));
+
+            using var manifestDoc = System.Text.Json.JsonDocument.Parse("""{"activeCanvasId":"c1","canvases":[{"id":"c1","name":"Home","updatedAt":123}]}""");
+            await storage.SaveManifestAsync(manifestDoc.RootElement);
+            var loadedManifest = await storage.LoadManifestAsync();
+            Assert.NotNull(loadedManifest);
+            Assert.Equal("c1", loadedManifest.Value.GetProperty("activeCanvasId").GetString());
+
+            var sampleBase64 = Convert.ToBase64String([1, 2, 3, 4, 5]);
+            await storage.WriteFigBase64Async("../c1", sampleBase64);
+            Assert.Equal(sampleBase64, await storage.ReadFigBase64Async("../c1"));
+            Assert.True(File.Exists(Path.Combine(tempDir, "openpencil-canvases", "___c1.fig")));
+
+            await storage.DeleteFigAsync("../c1");
+            Assert.Null(await storage.ReadFigBase64Async("../c1"));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
     private sealed class RecordingDesignAgentRunner(params string[] responses) : IDesignAgentRunner
     {
         private int _index;

@@ -2,7 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { Check, FolderClosed, MoreHorizontal, PencilLine, Pin, PinOff, Trash2, X } from 'lucide-vue-next'
 import { Dropdown, type DropdownItem } from '@agent/design-system'
-import type { AgentProject } from '@agent/fs'
+import type { AgentProject } from '@agent/fs-node/client'
 import { useI18n } from '@agent/locales'
 
 interface Props {

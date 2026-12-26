@@ -1,6 +1,5 @@
 import { computed, onMounted, ref } from 'vue'
 import { toaster } from '@agent/design-system'
-import { fsPlugin } from '@agent/fs/plugin'
 import { useI18n } from '@agent/locales'
 import {
   hasDesktopBridge,
@@ -34,7 +33,6 @@ export interface BuiltinPluginEntry {
  * 遵循 @kiriyama-agent/plugin-tool 契约的统一插件目录（Web 模式下作为本地目录，Desktop 模式下由 SQLite 管理）
  */
 const REGISTERED_SDK_PLUGINS: readonly DefinedToolPlugin[] = [
-  fsPlugin,
   snapdomPlugin,
   openPencilPlugin,
 ]

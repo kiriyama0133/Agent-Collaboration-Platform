@@ -4,10 +4,11 @@ import { Cpu, Plug, SlidersHorizontal } from 'lucide-vue-next'
 import { NumberInput, Switch, Tabs, toaster, type TabItem } from '@agent/design-system'
 import { McpSettingsPanel } from '@kiriyama-agent/remote-sdk/ui'
 import {
-  AGENT_LIMITS_BOUNDS,
-  DEFAULT_AGENT_LIMITS,
-  type SettingsBridge,
-} from '@agent/platform'
+  DEFAULT_DESIGN_LIMITS,
+  DESIGN_LIMITS_BOUNDS,
+  loadDesignLimits,
+  saveDesignLimits,
+} from '../composables/useDesignLimits'
 import { bindMafRuntime, getMafClient } from '../services/mafRuntime'
 import ModelSection from './settings/ModelSection.vue'
 
@@ -28,49 +29,26 @@ const subTabItems: TabItem[] = [
   { value: 'limits', label: '运行约束', icon: SlidersHorizontal },
 ]
 
-const maxRounds = ref(DEFAULT_AGENT_LIMITS.maxRounds)
-const maxContextTokens = ref(DEFAULT_AGENT_LIMITS.maxContextTokens)
-const lastCustomTokens = ref<number>(AGENT_LIMITS_BOUNDS.maxContextTokens.defaultEnabled)
+const maxRounds = ref(DEFAULT_DESIGN_LIMITS.maxRounds)
+const maxContextTokens = ref(DEFAULT_DESIGN_LIMITS.maxContextTokens)
+const lastCustomTokens = ref<number>(DESIGN_LIMITS_BOUNDS.maxContextTokens.defaultEnabled)
 const saving = ref(false)
 
 const contextCapEnabled = computed(() => maxContextTokens.value > 0)
 
-function getSettingsBridge(): SettingsBridge | undefined {
-  if (typeof window === 'undefined') return undefined
-  return (window as { agentBridge?: { settings?: SettingsBridge } }).agentBridge?.settings
-}
-
-onMounted(async () => {
-  const bridge = getSettingsBridge()
-  if (bridge) {
-    try {
-      const all = await bridge.get()
-      maxRounds.value = all.design?.maxRounds ?? DEFAULT_AGENT_LIMITS.maxRounds
-      const currentBudget = all.design?.maxContextTokens ?? DEFAULT_AGENT_LIMITS.maxContextTokens
-      maxContextTokens.value = currentBudget
-      if (currentBudget > 0) lastCustomTokens.value = currentBudget
-    } catch {
-      // 忽略首次读取失败
-    }
-  }
+onMounted(() => {
+  const limits = loadDesignLimits()
+  maxRounds.value = limits.maxRounds
+  maxContextTokens.value = limits.maxContextTokens
+  if (limits.maxContextTokens > 0) lastCustomTokens.value = limits.maxContextTokens
 })
 
 async function commitRounds(value: number) {
   if (!Number.isFinite(value)) return
   saving.value = true
   try {
-    const bridge = getSettingsBridge()
-    if (bridge) {
-      const updated = await bridge.update({
-        design: {
-          maxRounds: value,
-          maxContextTokens: maxContextTokens.value,
-        },
-      })
-      maxRounds.value = updated.design.maxRounds
-    } else {
-      maxRounds.value = value
-    }
+    const updated = saveDesignLimits({ maxRounds: value, maxContextTokens: maxContextTokens.value })
+    maxRounds.value = updated.maxRounds
     toaster.success({ title: `已更新 OpenPencil 单轮最大轮数为 ${maxRounds.value} 轮` })
   } finally {
     saving.value = false
@@ -81,18 +59,8 @@ async function persistContextTokens(value: number) {
   if (!Number.isFinite(value)) return
   saving.value = true
   try {
-    const bridge = getSettingsBridge()
-    if (bridge) {
-      const updated = await bridge.update({
-        design: {
-          maxRounds: maxRounds.value,
-          maxContextTokens: value,
-        },
-      })
-      maxContextTokens.value = updated.design.maxContextTokens
-    } else {
-      maxContextTokens.value = value <= 0 ? 0 : Math.round(value)
-    }
+    const updated = saveDesignLimits({ maxRounds: maxRounds.value, maxContextTokens: value })
+    maxContextTokens.value = updated.maxContextTokens
     if (maxContextTokens.value > 0) {
       lastCustomTokens.value = maxContextTokens.value
       toaster.success({
@@ -127,14 +95,14 @@ function onToggleContextCap(enabled: boolean) {
           <span class="min-w-0 space-y-1">
             <span class="block text-sm font-medium text-foreground">单轮最大对话轮数</span>
             <span class="block text-xs leading-relaxed text-muted-foreground">
-              OpenPencil 设计助手单次任务允许模型连续调用画布绘制、布局审计与预览工具的最大轮次（{{ AGENT_LIMITS_BOUNDS.maxRounds.min }}–{{ AGENT_LIMITS_BOUNDS.maxRounds.max }} 轮）。
+              OpenPencil 设计助手单次任务允许模型连续调用画布绘制、布局审计与预览工具的最大轮次（{{ DESIGN_LIMITS_BOUNDS.maxRounds.min }}–{{ DESIGN_LIMITS_BOUNDS.maxRounds.max }} 轮）。
             </span>
           </span>
           <span class="flex shrink-0 items-center gap-1.5 pt-0.5">
             <NumberInput
               :model-value="maxRounds"
-              :min="AGENT_LIMITS_BOUNDS.maxRounds.min"
-              :max="AGENT_LIMITS_BOUNDS.maxRounds.max"
+              :min="DESIGN_LIMITS_BOUNDS.maxRounds.min"
+              :max="DESIGN_LIMITS_BOUNDS.maxRounds.max"
               :step="1"
               :disabled="saving"
               class="w-28"
@@ -170,8 +138,8 @@ function onToggleContextCap(enabled: boolean) {
               <span class="flex shrink-0 items-center gap-1.5">
                 <NumberInput
                   :model-value="maxContextTokens"
-                  :min="AGENT_LIMITS_BOUNDS.maxContextTokens.minEnabled"
-                  :max="AGENT_LIMITS_BOUNDS.maxContextTokens.max"
+                  :min="DESIGN_LIMITS_BOUNDS.maxContextTokens.minEnabled"
+                  :max="DESIGN_LIMITS_BOUNDS.maxContextTokens.max"
                   :step="4000"
                   :disabled="saving"
                   class="w-36"

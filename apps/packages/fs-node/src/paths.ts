@@ -1,5 +1,5 @@
 import { join, resolve, sep } from 'node:path'
-import { FileSystemError, normalizePath } from '@agent/fs'
+import { FileSystemError, normalizePath } from './client'
 
 /**
  * 把虚拟路径落到 root 下。这里是唯一的越界检查点——IPC 的入参来自渲染进程，

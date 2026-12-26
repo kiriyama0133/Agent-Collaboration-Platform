@@ -147,6 +147,7 @@ internal static class RuntimeHost
 
             var store = new SqliteSessionStore();
             store.Initialize(dataDir);
+            var canvasStorage = new CanvasFileStorage(dataDir);
 
             var aiSettings = new AiSettings(store);
             var clientProvider = new AiClientProvider();
@@ -175,7 +176,7 @@ internal static class RuntimeHost
                 RingLog.CreateLogger<DesignTurnRunner>(),
                 mcp);
 
-            _current = new RuntimeServices(store, aiSettings, broker, mcp, sessions, runner);
+            _current = new RuntimeServices(store, canvasStorage, aiSettings, broker, mcp, sessions, runner);
             return _current;
         }
     }
@@ -212,6 +213,7 @@ internal static class RuntimeHost
 
 internal sealed record RuntimeServices(
     SqliteSessionStore Store,
+    CanvasFileStorage CanvasStorage,
     AiSettings AiSettings,
     ClientToolBroker ToolBroker,
     McpToolManager Mcp,

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { getFileSystem, readTree, type FileNode } from '@agent/fs'
+import { getFileSystem, readTree, type FileNode } from '@agent/fs-node/client'
 
 export interface MentionFile {
   path: string

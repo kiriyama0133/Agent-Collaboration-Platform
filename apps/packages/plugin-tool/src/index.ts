@@ -1,41 +1,14 @@
 export { z } from 'zod'
+
+// --- Contracts ---
 export {
   CAPABILITY_REGISTRY_KEY,
   HOST_APPS_CAPABILITY_ID,
-  disposeAppCapabilities,
-  getCapability,
-  getCapabilityRegistry,
-  onCapabilitiesChange,
-  registerCapability,
   type CapabilityEntry,
-  type CapabilityRegistry,
   type HostAppInfo,
-  type HostAppsCapability,
   type HostToastOptions,
-} from './capabilities'
-export { generatePluginGuid } from './guid'
-export {
-  createStderrLogger,
-  type ToolContext,
-  type ToolLogger,
-} from './context'
-export {
-  definePlugin,
-  defineTool,
-  defineUiExtension,
-  normalizeToolResult,
-  zodToToolJsonSchema,
-  type AnyDefinedUiExtension,
-  type DefinedPlugin,
-  type DefinedTool,
-  type DefinedToolPlugin,
-  type DefinePluginOptions,
-  type DefineToolOptions,
-  type ToolExecutionResult,
-  type ToolFileChange,
-  type ToolImageOutput,
-  type ToolReturnValue,
-} from './define'
+} from './contracts/capabilities'
+
 export {
   parsePluginManifest,
   pluginAppIdSchema,
@@ -60,15 +33,54 @@ export {
   type PluginSkillMode,
   type PluginToolEntry,
   type PluginUiExtensionEntry,
-} from './manifest'
+} from './contracts/manifest'
+
+export type {
+  ToolExecutionResult,
+  ToolFileChange,
+  ToolImageOutput,
+  ToolReturnValue,
+} from './contracts/tool'
+
 export {
-  getPluginUiRuntime,
   PLUGIN_UI_RUNTIME_KEY,
   type DefinedUiExtension,
   type DefineUiExtensionOptions,
   type PluginSlotContextMap,
   type PluginSlotName,
   type PluginUiMountProps,
-  type PluginUiRuntimeBridge,
   type SlotContextOf,
-} from './uiContract'
+} from './contracts/ui'
+
+// --- Interfaces ---
+export type { CapabilityRegistry, HostAppsCapability } from './interfaces/capabilities'
+export type { ToolContext, ToolLogger } from './interfaces/context'
+export type {
+  AnyDefinedUiExtension,
+  DefinedPlugin,
+  DefinedTool,
+  DefinedToolPlugin,
+  DefinePluginOptions,
+  DefineToolOptions,
+} from './interfaces/plugin'
+export type { PluginUiRuntimeBridge } from './interfaces/ui'
+
+// --- Implementations ---
+export {
+  disposeAppCapabilities,
+  getCapability,
+  getCapabilityRegistry,
+  onCapabilitiesChange,
+  registerCapability,
+} from './capabilities/registry'
+
+export {
+  definePlugin,
+  defineTool,
+  defineUiExtension,
+  normalizeToolResult,
+  zodToToolJsonSchema,
+} from './plugin/define'
+export { generatePluginGuid } from './plugin/guid'
+export { createStderrLogger } from './plugin/logger'
+export { getPluginUiRuntime } from './ui/runtime'

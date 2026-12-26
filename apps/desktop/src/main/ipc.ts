@@ -1,13 +1,17 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
-import type { FileSystemBackend } from '@agent/fs'
-import type { FsRequest, ProjectRequest, ProjectResult } from '@agent/fs/bridge'
-import { handleFsRequest, handleShellRequest, type ShellRunner } from '@agent/fs-node'
+import {
+  handleFsRequest,
+  handleShellRequest,
+  type FileSystemBackend,
+  type FsRequest,
+  type ProjectRequest,
+  type ProjectResult,
+  type ShellRunner,
+} from '@agent/fs-node'
 import {
   NATIVE_CHANNELS,
   STORE_CHANNELS,
-  type AppSettings,
-  type DesignCanvasManifest,
-  type DesignStorageBridge,
+  type AppSettingsPatch,
   type ShellRequest,
   type StoreQueryRequest,
 } from '@agent/platform'
@@ -24,8 +28,8 @@ import type { AppStoreHost } from './store'
 const RESERVED_STORE_IDS = new Set(['maf', 'agent', 'chat', 'agent_sessions'])
 
 /**
- * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理、OpenPencil 画布存储、
- * 进程内原生模块、通用数据库九条通道。所有通道都由 preload 的 `agentBridge` 调用，
+ * IPC 面：文件系统、项目清单、命令执行、窗口控制、设置、插件管理、
+ * 进程内原生模块、通用数据库八条通道。所有通道都由 preload 的 `agentBridge` 调用，
  * 渲染进程拿不到 ipcRenderer 本身。
  */
 export function registerIpcHandlers(
@@ -34,7 +38,6 @@ export function registerIpcHandlers(
   handleProject: (request: ProjectRequest) => Promise<ProjectResult>,
   settings: SettingsStore,
   plugins: PluginManager,
-  design: DesignStorageBridge,
   remoteApps: RemoteAppManager,
   native: NativeModuleHost,
   store: AppStoreHost
@@ -45,7 +48,7 @@ export function registerIpcHandlers(
 
   // 主进程里那份缓存就是权威，这里读到的永远是夹好范围的值
   ipcMain.handle('agent:settings:get', () => settings.current())
-  ipcMain.handle('agent:settings:update', (_event, patch: Partial<AppSettings>) => settings.update(patch))
+  ipcMain.handle('agent:settings:update', (_event, patch: AppSettingsPatch) => settings.update(patch))
 
   // 自有工具插件安装 / 卸载 / 启停 / 配置持久化（SQLite + Drizzle ORM）
   ipcMain.handle('agent:plugins:list', () => plugins.list())
@@ -73,12 +76,6 @@ export function registerIpcHandlers(
   )
   ipcMain.handle('agent:plugins:read-script', (_event, pluginId: string, relativePath: string) =>
     plugins.readScript(pluginId, relativePath)
-  )
-
-  // OpenPencil 画布原生磁盘持久化（<userData>/openpencil-canvases/*.fig）
-  ipcMain.handle('agent:design:load-manifest', () => design.loadManifest())
-  ipcMain.handle('agent:design:save-manifest', (_event, manifest: DesignCanvasManifest) =>
-    design.saveManifest(manifest)
   )
 
   // 动态扩展微应用安装 / OTA 升级 / 回滚 / README / 受控原生权限通道
@@ -131,11 +128,6 @@ export function registerIpcHandlers(
   ipcMain.handle('agent:remote-apps:open-external', (_event, appId: string, url: string) =>
     remoteApps.openExternal(appId, url)
   )
-  ipcMain.handle('agent:design:read-fig', (_event, canvasId: string) => design.readFig(canvasId))
-  ipcMain.handle('agent:design:write-fig', (_event, canvasId: string, bytes: Uint8Array) =>
-    design.writeFig(canvasId, bytes)
-  )
-  ipcMain.handle('agent:design:delete-fig', (_event, canvasId: string) => design.deleteFig(canvasId))
 
   // 进程内原生模块：模块 id + 方法名 + JSON 载荷。宿主只转发，
   // 连接 id 与数据目录由这里补上——渲染进程自报的话，工具声明和流就能被别的应用认领

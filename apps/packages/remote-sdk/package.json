@@ -23,6 +23,7 @@
   "dependencies": {
     "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
+    "@agent/locales": "workspace:*",
     "@agent/platform": "workspace:*",
     "@agent/tools": "workspace:*",
     "@kiriyama-agent/plugin-tool": "workspace:*",

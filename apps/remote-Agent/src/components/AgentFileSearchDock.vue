@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { FileText, Search, X } from 'lucide-vue-next'
-import type { FileNode } from '@agent/fs'
+import type { FileNode } from '@agent/fs-node/client'
 import { useI18n } from '@agent/locales'
 import { useAgentWorkspace } from '../composables/useAgentWorkspace'
 import {

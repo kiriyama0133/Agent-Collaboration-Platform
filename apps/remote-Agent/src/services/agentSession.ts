@@ -1,12 +1,10 @@
-import { activeProject } from '@agent/fs'
+import { activeProject } from '@agent/fs-node/client'
 import {
-  clampAgentLimits,
-  DEFAULT_AGENT_LIMITS,
   DEFAULT_SHELL_LIMITS,
   hasDesktopBridge,
-  type AgentLimits,
   type ShellLimits,
 } from '@agent/platform'
+import { loadAgentLimits, type AgentLimits } from '../composables/useAgentLimits'
 import type { ConversationDto, ConversationMessageDto } from '@kiriyama-agent/remote-sdk'
 import {
   registerSdkPlugin,
@@ -43,7 +41,6 @@ function getSharedState(): SharedAgentSessionState {
 
 let suppressRegistrySync = false
 let shellLimits: ShellLimits = DEFAULT_SHELL_LIMITS
-let agentLimits: AgentLimits = DEFAULT_AGENT_LIMITS
 
 export function registerProjectIdFallback(getter: () => string | undefined): void {
   getSharedState().projectIdFallback = getter
@@ -112,13 +109,11 @@ async function refreshSettings(): Promise<void> {
   if (!current) return
 
   shellLimits = current.shell
-  agentLimits = clampAgentLimits(current.agent)
   registerShellPluginProvider(shellLimits)
 }
 
 export async function resolveAgentLimits(): Promise<AgentLimits> {
-  await refreshSettings()
-  return agentLimits
+  return loadAgentLimits()
 }
 
 export function getTool(name: string): AgentTool | undefined {

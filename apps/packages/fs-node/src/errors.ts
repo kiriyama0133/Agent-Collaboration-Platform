@@ -1,4 +1,4 @@
-import { FileSystemError, type FileSystemErrorCode } from '@agent/fs'
+import { FileSystemError, type FileSystemErrorCode } from './client'
 
 /**
  * errno → 端口错误码。业务侧只按 `code` 分支，所以这张表必须在边界上翻译完，

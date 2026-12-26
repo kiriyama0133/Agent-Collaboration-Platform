@@ -7,7 +7,6 @@ import vue from '@vitejs/plugin-vue'
  * 它们必须打进主进程产物——一旦留在 external，Electron 运行时会去 require 一个 .ts。
  */
 const WORKSPACE_PACKAGES = [
-  '@agent/fs',
   '@agent/fs-node',
   '@agent/platform',
   '@kiriyama-agent/plugin-tool',

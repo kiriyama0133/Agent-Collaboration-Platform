@@ -75,6 +75,9 @@ internal sealed record UpsertMcpRequest(
 
 internal sealed record ToggleMcpRequest(string Id, bool Enabled);
 internal sealed record RemoveMcpRequest(string Id);
+internal sealed record SaveManifestRequest(JsonElement Manifest);
+internal sealed record CanvasIdRequest(string CanvasId);
+internal sealed record WriteFigRequest(string CanvasId, string Base64);
 
 internal sealed record MessageWireDto(
     Guid Id,
@@ -113,6 +116,11 @@ public static class MafDesignModule
         "Mcp.upsert" => McpImpl.Upsert(payloadJson),
         "Mcp.setEnabled" => McpImpl.SetEnabled(payloadJson),
         "Mcp.remove" => McpImpl.Remove(payloadJson),
+        "Storage.loadManifest" => StorageImpl.LoadManifest(),
+        "Storage.saveManifest" => StorageImpl.SaveManifest(payloadJson),
+        "Storage.readFig" => StorageImpl.ReadFig(payloadJson),
+        "Storage.writeFig" => StorageImpl.WriteFig(payloadJson),
+        "Storage.deleteFig" => StorageImpl.DeleteFig(payloadJson),
         "Diagnostics.takeLogs" => Task.FromResult(DiagnosticsImpl.TakeLogs(payloadJson)),
         _ => Task.FromResult(Json.Fail("unsupported_method", $"Maf.Design 不支持方法: {method}"))
     };
@@ -707,6 +715,87 @@ internal static class McpImpl
                 ?? throw new InputValidationException("Mcp.remove 缺少请求体");
             var removed = await RuntimeHost.Current.Mcp.RemoveAsync(req.Id);
             return Json.Ok(new { removed });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+}
+
+internal static class StorageImpl
+{
+    public static async Task<string> LoadManifest()
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var manifest = await RuntimeHost.Current.CanvasStorage.LoadManifestAsync();
+            return Json.Ok(manifest);
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static async Task<string> SaveManifest(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var req = Json.Deserialize<SaveManifestRequest>(requestJson)
+                ?? throw new InputValidationException("Storage.saveManifest 缺少 manifest");
+            await RuntimeHost.Current.CanvasStorage.SaveManifestAsync(req.Manifest);
+            return Json.Ok(new { saved = true });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static async Task<string> ReadFig(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var req = Json.Deserialize<CanvasIdRequest>(requestJson)
+                ?? throw new InputValidationException("Storage.readFig 缺少 canvasId");
+            var base64 = await RuntimeHost.Current.CanvasStorage.ReadFigBase64Async(req.CanvasId);
+            return Json.Ok(new { base64 });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static async Task<string> WriteFig(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var req = Json.Deserialize<WriteFigRequest>(requestJson)
+                ?? throw new InputValidationException("Storage.writeFig 缺少请求体");
+            await RuntimeHost.Current.CanvasStorage.WriteFigBase64Async(req.CanvasId, req.Base64 ?? string.Empty);
+            return Json.Ok(new { saved = true });
+        }
+        catch (Exception ex)
+        {
+            return SettingsImpl.Fail(ex);
+        }
+    }
+
+    public static async Task<string> DeleteFig(string requestJson)
+    {
+        if (!RuntimeHost.IsInitialized) return SettingsImpl.NotInitialized();
+        try
+        {
+            var req = Json.Deserialize<CanvasIdRequest>(requestJson)
+                ?? throw new InputValidationException("Storage.deleteFig 缺少 canvasId");
+            await RuntimeHost.Current.CanvasStorage.DeleteFigAsync(req.CanvasId);
+            return Json.Ok(new { deleted = true });
         }
         catch (Exception ex)
         {

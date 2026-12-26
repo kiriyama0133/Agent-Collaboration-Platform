@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { activateProject, getProjectStore, type AgentProject } from '@agent/fs'
+import { activateProject, getProjectStore, type AgentProject } from '@agent/fs-node/client'
 import { setActiveWorkspaceDir } from '@agent/tools'
 import { loadPinnedProjectIds, savePinnedProjectIds } from '../composables/usePinnedProjects'
 import { registerProjectIdFallback, setProject } from '../services/agentSession'

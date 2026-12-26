@@ -5,7 +5,7 @@ import {
   readTextFile,
   removeEntry,
   writeTextFile,
-} from '@agent/fs'
+} from './client'
 import {
   definePlugin,
   defineTool,

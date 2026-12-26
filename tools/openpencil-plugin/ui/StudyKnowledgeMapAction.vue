@@ -64,7 +64,7 @@ async function handleSyncToCanvas() {
     if (!bridge && host) {
       const navigated = await host.navigate('remote-design')
       if (navigated) {
-        bridge = await waitForBridge()
+        bridge = (await waitForBridge()) ?? undefined
       }
     }
 

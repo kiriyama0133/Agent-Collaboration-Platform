@@ -1,24 +1,22 @@
 export {
   CAPABILITY_REGISTRY_KEY,
   HOST_APPS_CAPABILITY_ID,
-  getCapability,
-  onCapabilitiesChange,
   type CapabilityEntry,
-  type CapabilityRegistry,
   type HostAppInfo,
-  type HostAppsCapability,
   type HostToastOptions,
-} from './capabilities'
-export { defineUiExtension } from './define'
-export { useCapability } from './useCapability'
+} from './contracts/capabilities'
+export type { CapabilityRegistry, HostAppsCapability } from './interfaces/capabilities'
+export { getCapability, onCapabilitiesChange } from './capabilities/registry'
+export { useCapability } from './capabilities/useCapability'
+export { defineUiExtension } from './plugin/define'
 export {
-  getPluginUiRuntime,
   PLUGIN_UI_RUNTIME_KEY,
   type DefinedUiExtension,
   type DefineUiExtensionOptions,
   type PluginSlotContextMap,
   type PluginSlotName,
   type PluginUiMountProps,
-  type PluginUiRuntimeBridge,
   type SlotContextOf,
-} from './uiContract'
+} from './contracts/ui'
+export type { PluginUiRuntimeBridge } from './interfaces/ui'
+export { getPluginUiRuntime } from './ui/runtime'

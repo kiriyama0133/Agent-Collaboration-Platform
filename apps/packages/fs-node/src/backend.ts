@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises'
-import { FileSystemError, type FileSystemBackend } from '@agent/fs'
+import { FileSystemError, type FileSystemBackend } from './client'
 import { createNodeFileSystem } from './file-system'
 import { rootPath } from './paths'
 

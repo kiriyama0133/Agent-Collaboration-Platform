@@ -15,7 +15,7 @@ import {
   writeTextFile,
   type FileNode,
   type FileSystemErrorCode,
-} from '@agent/fs'
+} from '@agent/fs-node/client'
 import type { FileTreeMove } from '@agent/design-system'
 import { detectRuntime } from '@agent/platform'
 import type { AgentFileChange } from '@agent/tools'

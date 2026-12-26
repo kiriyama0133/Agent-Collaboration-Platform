@@ -1,5 +1,4 @@
-import type { FileSystem, FileSystemBackend } from '@agent/fs'
-import type { FsRequest, FsResult, FsScope } from '@agent/fs/bridge'
+import type { FileSystem, FileSystemBackend, FsRequest, FsResult, FsScope } from './client'
 import { toNodeFileSystemError } from './errors'
 
 /**

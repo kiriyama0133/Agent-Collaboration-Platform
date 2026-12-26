@@ -14,7 +14,6 @@
   "dependencies": {
     "@agent/app-state": "workspace:*",
     "@agent/design-system": "workspace:*",
-    "@agent/fs": "workspace:*",
     "@agent/locales": "workspace:*",
     "@agent/platform": "workspace:*",
     "@agent/tool-snapdom": "workspace:*",

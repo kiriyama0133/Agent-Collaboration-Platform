@@ -1,7 +1,11 @@
 import { join } from 'node:path'
 import { app } from 'electron'
-import { createNodeBackend, createShellRunner, type ShellRunner } from '@agent/fs-node'
-import type { FileSystemBackend } from '@agent/fs'
+import {
+  createNodeBackend,
+  createShellRunner,
+  type FileSystemBackend,
+  type ShellRunner,
+} from '@agent/fs-node'
 import type { ShellOutputEvent } from '@agent/platform'
 import type { AppDatabase } from './db'
 import { createProjectDirectoryResolver } from './projects'

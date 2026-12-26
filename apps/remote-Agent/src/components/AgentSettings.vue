@@ -6,8 +6,9 @@ import { McpSettingsPanel, type McpServerPreset } from '@kiriyama-agent/remote-s
 import {
   AGENT_LIMITS_BOUNDS,
   DEFAULT_AGENT_LIMITS,
-  type SettingsBridge,
-} from '@agent/platform'
+  loadAgentLimits,
+  saveAgentLimits,
+} from '../composables/useAgentLimits'
 import { bindMafRuntime, getMafClient } from '../services/mafRuntime'
 import ModelSection from './settings/ModelSection.vue'
 import SearchSection from './settings/SearchSection.vue'
@@ -65,42 +66,19 @@ const saving = ref(false)
 
 const contextCapEnabled = computed(() => maxContextTokens.value > 0)
 
-function getSettingsBridge(): SettingsBridge | undefined {
-  if (typeof window === 'undefined') return undefined
-  return (window as { agentBridge?: { settings?: SettingsBridge } }).agentBridge?.settings
-}
-
-onMounted(async () => {
-  const bridge = getSettingsBridge()
-  if (bridge) {
-    try {
-      const all = await bridge.get()
-      maxRounds.value = all.agent?.maxRounds ?? DEFAULT_AGENT_LIMITS.maxRounds
-      const currentBudget = all.agent?.maxContextTokens ?? DEFAULT_AGENT_LIMITS.maxContextTokens
-      maxContextTokens.value = currentBudget
-      if (currentBudget > 0) lastCustomTokens.value = currentBudget
-    } catch {
-      // 忽略首次读取失败
-    }
-  }
+onMounted(() => {
+  const limits = loadAgentLimits()
+  maxRounds.value = limits.maxRounds
+  maxContextTokens.value = limits.maxContextTokens
+  if (limits.maxContextTokens > 0) lastCustomTokens.value = limits.maxContextTokens
 })
 
 async function commitRounds(value: number) {
   if (!Number.isFinite(value)) return
   saving.value = true
   try {
-    const bridge = getSettingsBridge()
-    if (bridge) {
-      const updated = await bridge.update({
-        agent: {
-          maxRounds: value,
-          maxContextTokens: maxContextTokens.value,
-        },
-      })
-      maxRounds.value = updated.agent.maxRounds
-    } else {
-      maxRounds.value = value
-    }
+    const updated = saveAgentLimits({ maxRounds: value, maxContextTokens: maxContextTokens.value })
+    maxRounds.value = updated.maxRounds
     toaster.success({ title: `已更新单轮最大对话轮数为 ${maxRounds.value} 轮` })
   } finally {
     saving.value = false
@@ -111,18 +89,8 @@ async function persistContextTokens(value: number) {
   if (!Number.isFinite(value)) return
   saving.value = true
   try {
-    const bridge = getSettingsBridge()
-    if (bridge) {
-      const updated = await bridge.update({
-        agent: {
-          maxRounds: maxRounds.value,
-          maxContextTokens: value,
-        },
-      })
-      maxContextTokens.value = updated.agent.maxContextTokens
-    } else {
-      maxContextTokens.value = value <= 0 ? 0 : Math.round(value)
-    }
+    const updated = saveAgentLimits({ maxRounds: maxRounds.value, maxContextTokens: value })
+    maxContextTokens.value = updated.maxContextTokens
     if (maxContextTokens.value > 0) {
       lastCustomTokens.value = maxContextTokens.value
       toaster.success({
